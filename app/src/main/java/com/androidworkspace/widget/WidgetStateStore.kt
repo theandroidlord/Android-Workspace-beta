@@ -191,7 +191,7 @@ object WidgetStateStore {
         quotaInfo.groups.take(3).map { group ->
             val primaryWindow = group.windows.firstOrNull()
             WidgetQuotaGroup(
-                groupName = group.displayName,
+                groupName = group.groupName,
                 remainingFraction = primaryWindow?.remainingFraction ?: -1f,
                 resetsAtEpochMs = primaryWindow?.resetsAtEpochMs ?: 0L
             )

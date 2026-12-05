@@ -38,8 +38,8 @@ object WidgetSyncManager {
         val streamManager = StreamJsonManager.getInstance(appContext)
         val appSettings = AppSettings.getInstance(appContext)
         val modelRepo = DynamicModelRepository.getInstance(appContext)
-        val workspaceManager = WorkspaceManager.getInstance(appContext)
-        val authManager = AuthManager.getInstance(appContext)
+        val workspaceManager = WorkspaceManager(appContext)
+        val authManager = AuthManager(appContext)
 
         scope.launch {
             var lastSnapshot = WidgetStateStore.readSnapshot(appContext)
@@ -170,7 +170,7 @@ object WidgetSyncManager {
         val appContext = context.applicationContext
         scope.launch {
             runCatching {
-                val wm = WorkspaceManager.getInstance(appContext)
+                val wm = WorkspaceManager(appContext)
                 val activePath = AppSettings.getInstance(appContext).activeWorkspace.value
                 val prev = WidgetStateStore.readSnapshot(appContext)
                 val accessMap = prev.workspaces.associate { it.path to it.lastAccessedMs }

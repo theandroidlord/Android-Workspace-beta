@@ -416,7 +416,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun openUsageSheet() {
         _showUsageSheet.value = true
         viewModelScope.launch {
-            dynamicModelRepo.refreshModelsAndQuota(force = false)
+            dynamicModelRepo.refreshModelsAndQuota(forceRefresh = false)
         }
     }
 

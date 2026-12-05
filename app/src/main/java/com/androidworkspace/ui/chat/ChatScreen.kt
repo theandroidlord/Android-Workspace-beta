@@ -432,6 +432,8 @@ fun ChatScreen(
     var showPromptHistoryMenu by remember { mutableStateOf(false) }
     var quotedPassage by rememberSaveable { mutableStateOf<String?>(null) }
     var isQueueExpanded by rememberSaveable { mutableStateOf(false) }
+    var workspaceMentions by remember(activeWorkspace) { mutableStateOf<List<MentionCandidate>>(emptyList()) }
+    val composerFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(openSwarmSheetEvent) {
         if (openSwarmSheetEvent) {
@@ -451,8 +453,6 @@ fun ChatScreen(
             runCatching { composerFocusRequester.requestFocus() }
         }
     }
-    var workspaceMentions by remember(activeWorkspace) { mutableStateOf<List<MentionCandidate>>(emptyList()) }
-    val composerFocusRequester = remember { FocusRequester() }
 
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
