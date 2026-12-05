@@ -1,11 +1,5 @@
 <resources>
     <string name="app_name">Android WorkSpace</string>
-    <string name="widget_checklist_name">WorkSpace Live Steps</string>
-    <string name="widget_checklist_desc">Live task checklist &amp; quick chat launcher</string>
-    <string name="widget_swarm_name">WorkSpace Swarm Monitor</string>
-    <string name="widget_swarm_desc">Live multi-agent swarm progress &amp; engine pulse</string>
-    <string name="widget_quota_name">WorkSpace Quota Gauge</string>
-    <string name="widget_quota_desc">Remaining model quota &amp; session token usage</string>
-    <string name="widget_dock_name">WorkSpace Dock</string>
-    <string name="widget_dock_desc">One-tap workspace switcher &amp; terminal dock</string>
+    <string name="widget_quota_name">WorkSpace Quota &amp; Daily Tokens</string>
+    <string name="widget_quota_desc">Model quota limit &amp; daily token consumption at a glance</string>
 </resources>

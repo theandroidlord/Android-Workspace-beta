@@ -197,6 +197,10 @@ class StreamJsonManager private constructor(
     private val _latestTurnTokenUsage = MutableStateFlow(TokenUsage())
     val latestTurnTokenUsage: StateFlow<TokenUsage> = _latestTurnTokenUsage.asStateFlow()
 
+    private val _turnTokenUsageEvents = MutableSharedFlow<TokenUsage>(extraBufferCapacity = 16)
+    val turnTokenUsageEvents: SharedFlow<TokenUsage> = _turnTokenUsageEvents.asSharedFlow()
+    private var lastEmittedTurnUsageKey: String? = null
+
     private val _artifacts = MutableStateFlow<List<ArtifactItem>>(emptyList())
     val artifacts: StateFlow<List<ArtifactItem>> = _artifacts.asStateFlow()
 
@@ -1377,6 +1381,7 @@ class StreamJsonManager private constructor(
                     }
 
                     recalculateSessionTokenUsage()
+                    emitCompletedTurnUsageIfNew()
                     setGeneratingState(false, if (status == "SUCCESS") "Ready" else "Error: $status")
                     _liveVoiceEvents.tryEmit(
                         LiveVoiceStreamEvent.TurnCompleted(
@@ -1567,6 +1572,7 @@ class StreamJsonManager private constructor(
             }
             if (shouldRecalculateUsage) {
                 recalculateSessionTokenUsage()
+                emitCompletedTurnUsageIfNew()
             }
         }
     }
@@ -2764,6 +2770,16 @@ class StreamJsonManager private constructor(
         _sessionTokenUsage.value = calculated
         _latestTurnTokenUsage.value = latestTurn
         return calculated
+    }
+
+    private fun emitCompletedTurnUsageIfNew() {
+        val latestAgent = _messages.value.lastOrNull { it is ChatMessage.Agent && it.usage.totalTokens > 0 }
+            as? ChatMessage.Agent ?: return
+        val key = "${latestAgent.id}:${latestAgent.usage.totalTokens}"
+        if (key != lastEmittedTurnUsageKey) {
+            lastEmittedTurnUsageKey = key
+            _turnTokenUsageEvents.tryEmit(latestAgent.usage)
+        }
     }
 
     private fun isProcessAlive(p: Process?): Boolean {

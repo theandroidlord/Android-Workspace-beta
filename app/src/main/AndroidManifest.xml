@@ -78,30 +78,6 @@
         </provider>
 
         <receiver
-            android:name=".widget.LiveChecklistWidgetReceiver"
-            android:exported="true"
-            android:label="@string/widget_checklist_name">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/widget_live_checklist_info" />
-        </receiver>
-
-        <receiver
-            android:name=".widget.SwarmMonitorWidgetReceiver"
-            android:exported="true"
-            android:label="@string/widget_swarm_name">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/widget_swarm_monitor_info" />
-        </receiver>
-
-        <receiver
             android:name=".widget.TokenQuotaWidgetReceiver"
             android:exported="true"
             android:label="@string/widget_quota_name">
@@ -111,18 +87,6 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_token_quota_info" />
-        </receiver>
-
-        <receiver
-            android:name=".widget.WorkspaceDockWidgetReceiver"
-            android:exported="true"
-            android:label="@string/widget_dock_name">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/widget_workspace_dock_info" />
         </receiver>
     </application>
 

@@ -24,6 +24,8 @@ import androidx.glance.layout.padding
 import androidx.glance.layout.size
 import androidx.glance.layout.width
 import androidx.glance.material3.ColorProviders
+import androidx.glance.semantics.contentDescription
+import androidx.glance.semantics.semantics
 import androidx.glance.text.FontFamily
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
@@ -38,6 +40,7 @@ import com.androidworkspace.ui.theme.SemanticSuccessContainerDark
 import com.androidworkspace.ui.theme.SemanticSuccessContainerLight
 import com.androidworkspace.ui.theme.SemanticSuccessDark
 import com.androidworkspace.ui.theme.SemanticSuccessLight
+import java.util.Locale
 
 val AgyaGlanceColorProviders = ColorProviders(
     light = ExpressiveLightColorScheme,
@@ -138,10 +141,15 @@ object AgyaWidgetTypography {
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp
     )
+    val monoMetricHero = TextStyle(
+        fontFamily = FontFamily.Monospace,
+        fontWeight = FontWeight.Bold,
+        fontSize = 18.sp
+    )
     val monoMetric = TextStyle(
         fontFamily = FontFamily.Monospace,
         fontWeight = FontWeight.Bold,
-        fontSize = 16.sp
+        fontSize = 15.sp
     )
 }
 
@@ -163,7 +171,7 @@ fun WorkSpaceSquircleLogo(
     contentDescription: String? = null,
     modifier: GlanceModifier = GlanceModifier
 ) {
-    val innerSize = (size.value * 0.78f).dp
+    val innerSize = (size.value * 0.86f).dp
     Box(
         modifier = modifier
             .size(size)
@@ -184,13 +192,13 @@ fun AgyaWidgetHeader(
     statusLabel: String,
     statusColors: WidgetStatusColors,
     modifier: GlanceModifier = GlanceModifier,
-    logoSize: Dp = 26.dp
+    logoSize: Dp = 24.dp
 ) {
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        WorkSpaceSquircleLogo(size = logoSize, contentDescription = null)
+        WorkSpaceSquircleLogo(size = logoSize, contentDescription = "Android WorkSpace")
         Spacer(GlanceModifier.width(8.dp))
         Text(
             text = title,
@@ -205,7 +213,8 @@ fun AgyaWidgetHeader(
             modifier = GlanceModifier
                 .background(statusColors.container)
                 .cornerRadius(AgyaWidgetShapes.pillRadius)
-                .padding(horizontal = 8.dp, vertical = 3.dp),
+                .padding(horizontal = 8.dp, vertical = 3.dp)
+                .semantics { contentDescription = "Quota status: $statusLabel" },
             contentAlignment = Alignment.Center
         ) {
             Text(
@@ -219,10 +228,18 @@ fun AgyaWidgetHeader(
     }
 }
 
-fun formatCompactTokens(tokens: Int): String = when {
-    tokens >= 1_000_000 -> String.format("%.1fM tok", tokens / 1_000_000f)
-    tokens >= 1_000 -> String.format("%.1fk tok", tokens / 1_000f)
-    else -> "$tokens tok"
+fun formatCompactTokens(tokens: Int): String = formatCompactTokens(tokens.toLong())
+
+fun formatCompactTokens(tokens: Long): String = "${formatCompactCount(tokens)} tok"
+
+fun formatCompactCount(tokens: Long): String {
+    val safe = tokens.coerceAtLeast(0L)
+    return when {
+        safe >= 999_950_000L -> String.format(Locale.US, "%.1fB", safe / 1_000_000_000.0)
+        safe >= 999_950L -> String.format(Locale.US, "%.1fM", safe / 1_000_000.0)
+        safe >= 1_000L -> String.format(Locale.US, "%.1fk", safe / 1_000.0)
+        else -> "$safe"
+    }
 }
 
 fun formatResetCountdown(resetsAtEpochMs: Long, nowMs: Long = System.currentTimeMillis()): String {

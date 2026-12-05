@@ -1,7 +1,6 @@
 package com.androidworkspace.widget
 
-import com.androidworkspace.model.SwarmWorkerState
-import com.androidworkspace.model.WorkspaceFolder
+import com.androidworkspace.model.TokenUsage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -10,44 +9,27 @@ import org.junit.Test
 class WidgetStateStoreTest {
 
     @Test
-    fun `reconcileStaleProcessState downgrades active flags when ownerPid differs`() {
-        val snapshot = WidgetStateSnapshot(
-            ownerPid = 1001,
-            isGenerating = true,
-            swarmActive = true,
-            steps = listOf(
-                WidgetStepItem("Step 1", "done"),
-                WidgetStepItem("Step 2", "in_progress")
-            ),
-            swarmWorkers = listOf(
-                WidgetSwarmWorker("coder-1", SwarmWorkerState.WORKING.name, "Editing"),
-                WidgetSwarmWorker("reviewer", SwarmWorkerState.COMPLETED.name, "Done")
-            )
-        )
+    fun `accumulateDailyTurn sums tokens within same day and rolls over at midnight`() {
+        val initial = WidgetStateSnapshot(dailyDate = "2026-12-05")
+        val turn1 = TokenUsage(inputTokens = 1000, outputTokens = 500, thinkingTokens = 200, totalTokens = 1700)
+        val turn2 = TokenUsage(inputTokens = 300, outputTokens = 200, thinkingTokens = 100, totalTokens = 600)
 
-        val reconciled = WidgetStateStore.reconcileStaleProcessState(snapshot, currentPid = 2002)
+        val after1 = WidgetStateStore.accumulateDailyTurn(initial, turn1, today = "2026-12-05")
+        val after2 = WidgetStateStore.accumulateDailyTurn(after1, turn2, today = "2026-12-05")
 
-        assertFalse(reconciled.isGenerating)
-        assertFalse(reconciled.swarmActive)
-        assertEquals("pending", reconciled.steps[1].status)
-        assertEquals(SwarmWorkerState.STOPPED.name, reconciled.swarmWorkers[0].state)
-        assertEquals(SwarmWorkerState.COMPLETED.name, reconciled.swarmWorkers[1].state)
-    }
+        assertEquals("2026-12-05", after2.dailyDate)
+        assertEquals(1300L, after2.dailyInputTokens)
+        assertEquals(700L, after2.dailyOutputTokens)
+        assertEquals(300L, after2.dailyThinkingTokens)
+        assertEquals(2300L, after2.dailyTotalTokens)
+        assertEquals(2, after2.dailyTurnCount)
 
-    @Test
-    fun `reconcileStaleProcessState preserves active flags when ownerPid matches`() {
-        val snapshot = WidgetStateSnapshot(
-            ownerPid = 2002,
-            isGenerating = true,
-            swarmActive = true,
-            swarmWorkers = listOf(WidgetSwarmWorker("coder-1", SwarmWorkerState.WORKING.name))
-        )
-
-        val reconciled = WidgetStateStore.reconcileStaleProcessState(snapshot, currentPid = 2002)
-
-        assertTrue(reconciled.isGenerating)
-        assertTrue(reconciled.swarmActive)
-        assertEquals(SwarmWorkerState.WORKING.name, reconciled.swarmWorkers[0].state)
+        // Midnight rollover resets daily counters before adding new day's turn
+        val nextDay = WidgetStateStore.accumulateDailyTurn(after2, turn2, today = "2026-12-06")
+        assertEquals("2026-12-06", nextDay.dailyDate)
+        assertEquals(300L, nextDay.dailyInputTokens)
+        assertEquals(600L, nextDay.dailyTotalTokens)
+        assertEquals(1, nextDay.dailyTurnCount)
     }
 
     @Test
@@ -57,7 +39,7 @@ class WidgetStateStoreTest {
             WidgetQuotaGroup("Claude and GPT models", -1f, 0L)
         )
 
-        val gemini = WidgetStateStore.selectQuotaGroup(groups, "gemini-2.5-pro")
+        val gemini = WidgetStateStore.selectQuotaGroup(groups, "gemini-4-hydrogen-medium")
         assertEquals("Gemini Models", gemini?.groupName)
         assertTrue(gemini?.hasValidQuota == true)
         assertEquals(72, gemini?.remainingPercentInt)
@@ -68,50 +50,33 @@ class WidgetStateStoreTest {
     }
 
     @Test
-    fun `orderWorkspacesForDock puts active first then sorts by lastAccessed`() {
-        val folders = listOf(
-            WorkspaceFolder("1", "Alpha", "/ws/alpha", lastAccessed = 100L),
-            WorkspaceFolder("2", "Beta", "/ws/beta", lastAccessed = 500L),
-            WorkspaceFolder("3", "Gamma", "/ws/gamma", lastAccessed = 300L),
-            WorkspaceFolder("4", "Delta", "/ws/delta", lastAccessed = 900L),
-            WorkspaceFolder("5", "Epsilon", "/ws/epsilon", lastAccessed = 50L)
-        )
-
-        val ordered = WidgetStateStore.orderWorkspacesForDock(
-            folders = folders,
-            activeWorkspacePath = "/ws/alpha",
-            previousAccessMap = mapOf("/ws/gamma" to 700L)
-        )
-
-        assertEquals(4, ordered.size)
-        assertEquals("Alpha", ordered[0].name) // Active always first
-        assertEquals("Delta", ordered[1].name) // 900L
-        assertEquals("Gamma", ordered[2].name) // 700L from previousAccessMap
-        assertEquals("Beta", ordered[3].name)  // 500L
-    }
-
-    @Test
-    fun `json roundtrip preserves widget state`() {
+    fun `json roundtrip preserves quota and daily token state`() {
         val original = WidgetStateSnapshot(
-            ownerPid = 4242,
             updatedAtMs = 9999L,
             setupCompleted = true,
             hasCredentials = true,
-            conversationId = "conv-123",
-            isGenerating = false,
-            activeModel = "gemini-2.5-pro",
-            steps = listOf(WidgetStepItem("Build widgets", "in_progress")),
-            swarmActive = false,
-            swarmTitle = "Design",
-            swarmWorkers = listOf(WidgetSwarmWorker("ui-1", "COMPLETED", "Done")),
-            sessionTotalTokens = 18400,
+            activeModel = "gemini-4-hydrogen-medium",
+            dailyDate = "2026-12-05",
+            dailyInputTokens = 12000L,
+            dailyOutputTokens = 4400L,
+            dailyThinkingTokens = 2000L,
+            dailyTotalTokens = 18400L,
+            dailyTurnCount = 5,
+            sessionTotalTokens = 6200,
             quotaGroups = listOf(WidgetQuotaGroup("Gemini Models", 0.85f, 50000L)),
-            activeWorkspacePath = "/ws/beta",
-            activeWorkspaceName = "Beta",
-            workspaces = listOf(WidgetWorkspaceItem("w1", "Beta", "/ws/beta", lastAccessedMs = 1000L))
+            quotaRefreshedMs = 8888L
         )
 
         val decoded = WidgetStateStore.fromJson(WidgetStateStore.toJson(original))
         assertEquals(original, decoded)
+    }
+
+    @Test
+    fun `formatCompactCount avoids 1000k rollover and handles negative values`() {
+        assertEquals("0", formatCompactCount(-10L))
+        assertEquals("999", formatCompactCount(999L))
+        assertEquals("1.0k", formatCompactCount(1_000L))
+        assertEquals("1.0M", formatCompactCount(999_999L))
+        assertEquals("1.0B", formatCompactCount(999_999_999L))
     }
 }

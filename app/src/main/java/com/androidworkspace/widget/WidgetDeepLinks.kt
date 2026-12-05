@@ -3,21 +3,15 @@ package com.androidworkspace.widget
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import androidx.glance.GlanceId
 import androidx.glance.action.Action
-import androidx.glance.action.ActionParameters
-import androidx.glance.appwidget.action.ActionCallback
-import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.action.actionStartActivity
 import com.androidworkspace.MainActivity
-import com.androidworkspace.chat.StreamJsonManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Canonical deep-link routes and background ActionCallbacks for Android WorkSpace widgets.
- * Every route uses a distinct Intent.data URI so PendingIntent.filterEquals() never collides.
+ * Canonical deep-link routes for the Android WorkSpace Quota & Daily Tokens widget.
  */
 sealed class WidgetRequest {
     data object OpenChat : WidgetRequest()
@@ -44,18 +38,8 @@ object WidgetDeepLinkRouter {
         if (data.scheme != SCHEME || data.host != HOST) return
         val req = when (data.path) {
             "/chat" -> WidgetRequest.OpenChat
-            "/new_chat" -> WidgetRequest.NewChat
-            "/voice" -> WidgetRequest.OpenVoice
-            "/swarm" -> WidgetRequest.OpenSwarm
-            "/start_swarm" -> WidgetRequest.StartSwarm
             "/usage" -> WidgetRequest.OpenUsage
-            "/workspaces" -> WidgetRequest.OpenWorkspaces
-            "/terminal" -> WidgetRequest.OpenTerminal
             "/setup" -> WidgetRequest.OpenSetup
-            "/workspace" -> {
-                val path = data.getQueryParameter("path").orEmpty()
-                if (path.isNotBlank()) WidgetRequest.SwitchWorkspace(path) else WidgetRequest.OpenWorkspaces
-            }
             else -> null
         }
         if (req != null) {
@@ -69,48 +53,19 @@ object WidgetDeepLinkRouter {
         }
     }
 
-    fun buildIntent(context: Context, path: String, queryPath: String? = null): Intent {
-        val builder = Uri.Builder()
+    fun buildIntent(context: Context, path: String): Intent {
+        val uri = Uri.Builder()
             .scheme(SCHEME)
             .authority(HOST)
             .path(path)
-        if (!queryPath.isNullOrBlank()) {
-            builder.appendQueryParameter("path", queryPath)
-        }
+            .build()
         return Intent(context, MainActivity::class.java).apply {
             action = Intent.ACTION_VIEW
-            data = builder.build()
+            data = uri
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
     }
 
-    fun activityAction(context: Context, path: String, queryPath: String? = null): Action =
-        actionStartActivity(buildIntent(context, path, queryPath))
+    fun activityAction(context: Context, path: String): Action =
+        actionStartActivity(buildIntent(context, path))
 }
-
-/**
- * Background-safe ActionCallback for the Swarm Monitor "Stop" button.
- * Calls suspending stopSessionAndAwait() without invoking startService() or killing Terminal sessions.
- */
-class StopSwarmActionCallback : ActionCallback {
-    override suspend fun onAction(
-        context: Context,
-        glanceId: GlanceId,
-        parameters: ActionParameters
-    ) {
-        StreamJsonManager.getInstance(context).stopSessionAndAwait()
-        val prev = WidgetStateStore.readSnapshot(context)
-        val updated = prev.copy(
-            isGenerating = false,
-            swarmActive = false,
-            swarmWorkers = prev.swarmWorkers.map { w ->
-                if (w.state == "WORKING") w.copy(state = "STOPPED") else w
-            },
-            updatedAtMs = System.currentTimeMillis()
-        )
-        WidgetStateStore.writeSnapshot(context, updated)
-        WidgetSyncManager.updateAllWidgets(context)
-    }
-}
-
-fun stopSwarmAction(): Action = actionRunCallback<StopSwarmActionCallback>()

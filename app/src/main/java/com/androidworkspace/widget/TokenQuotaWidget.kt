@@ -1,7 +1,6 @@
 package com.androidworkspace.widget
 
 import android.content.Context
-import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -16,7 +15,9 @@ import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
 import androidx.glance.Image
 import androidx.glance.ImageProvider
+import androidx.glance.LocalContext
 import androidx.glance.LocalSize
+import androidx.glance.action.Action
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
@@ -29,16 +30,19 @@ import androidx.glance.layout.Box
 import androidx.glance.layout.Column
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
+import androidx.glance.layout.fillMaxHeight
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
 import androidx.glance.layout.padding
 import androidx.glance.layout.size
 import androidx.glance.layout.width
+import androidx.glance.semantics.contentDescription
+import androidx.glance.semantics.semantics
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import com.androidworkspace.R
-import com.androidworkspace.ui.theme.ExpressiveDarkColorScheme
-import com.androidworkspace.ui.theme.ExpressiveLightColorScheme
+import kotlin.math.cos
+import kotlin.math.sin
 
 class TokenQuotaWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = TokenQuotaWidget()
@@ -47,11 +51,11 @@ class TokenQuotaWidgetReceiver : GlanceAppWidgetReceiver() {
 class TokenQuotaWidget : GlanceAppWidget() {
 
     companion object {
-        private val SIZE_COMPACT = DpSize(110.dp, 110.dp)
-        private val SIZE_EXPANDED = DpSize(180.dp, 180.dp)
+        private val SIZE_2X2 = DpSize(110.dp, 110.dp)
+        private val SIZE_4X2 = DpSize(215.dp, 110.dp)
     }
 
-    override val sizeMode = SizeMode.Responsive(setOf(SIZE_COMPACT, SIZE_EXPANDED))
+    override val sizeMode = SizeMode.Responsive(setOf(SIZE_2X2, SIZE_4X2))
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val snapshot = WidgetStateStore.readSnapshot(context)
@@ -69,63 +73,128 @@ private fun TokenQuotaContent(
     snapshot: WidgetStateSnapshot
 ) {
     val size = LocalSize.current
-    val isDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-        Configuration.UI_MODE_NIGHT_YES
+    val glanceContext = LocalContext.current
+    val isWide4x2 = size.width >= 215.dp
+    val isAuthenticated = snapshot.setupCompleted && snapshot.hasCredentials
 
     val selectedGroup = WidgetStateStore.selectQuotaGroup(
         groups = snapshot.quotaGroups,
         activeModel = snapshot.activeModel
     )
-    // Crucial: QuotaWindow.remainingPercent defaults to 100f when remainingFraction == -1f.
-    // Always guard with hasValidQuota (remainingFraction >= 0f).
-    val hasQuota = selectedGroup != null && selectedGroup.hasValidQuota
+    // Guard against stale cached quota when signed out / setup incomplete,
+    // and against QuotaWindow.remainingPercent defaulting to 100f when remainingFraction == -1f.
+    val hasQuota = isAuthenticated && selectedGroup != null && selectedGroup.hasValidQuota
     val fraction = if (hasQuota) selectedGroup!!.remainingFraction.coerceIn(0f, 1f) else 0f
     val percentInt = if (hasQuota) selectedGroup!!.remainingPercentInt else 0
-    val isExhausted = hasQuota && percentInt <= 0
+    val isExhausted = hasQuota && (fraction <= 0f || percentInt <= 0)
+    val isLow = hasQuota && !isExhausted && percentInt in 1..25
 
-    val ringSizeDp = if (size.height >= 150.dp) 76.dp else 64.dp
+    val trackArgb = GlanceTheme.colors.outlineVariant.getColor(glanceContext).toArgb()
+    val activeArgb = when {
+        !hasQuota -> trackArgb
+        isExhausted -> GlanceTheme.colors.error.getColor(glanceContext).toArgb()
+        isLow -> AgyaWidgetColors.warning.accent.getColor(glanceContext).toArgb()
+        else -> GlanceTheme.colors.primary.getColor(glanceContext).toArgb()
+    }
+
     val gaugeBitmap = renderQuotaArcBitmap(
         fraction = fraction,
         hasQuota = hasQuota,
-        isDark = isDark
+        isExhausted = isExhausted,
+        trackColorArgb = trackArgb,
+        activeColorArgb = activeArgb
     )
 
     val groupLabel = selectedGroup?.groupName
         ?.replace(" Models", "", ignoreCase = true)
         ?.replace(" models", "", ignoreCase = true)
         ?.ifBlank { "Quota" }
-        ?: snapshot.activeModel.ifBlank { "Quota" }
+        ?: snapshot.activeModel.ifBlank { "WorkSpace Quota" }
 
-    val resetText = if (hasQuota) {
-        formatResetCountdown(selectedGroup!!.resetsAtEpochMs).ifBlank { "Synced" }
-    } else if (!snapshot.setupCompleted || !snapshot.hasCredentials) {
-        "Sign in to sync"
-    } else {
-        "Tap to sync"
+    val resetText = when {
+        hasQuota -> formatResetCountdown(selectedGroup!!.resetsAtEpochMs)
+            .ifBlank { if (isExhausted) "Limit reached" else "Synced" }
+        !snapshot.setupCompleted -> "Finish setup"
+        !snapshot.hasCredentials -> "Sign in to sync"
+        else -> "Tap to sync"
     }
 
-    val isAuthenticated = snapshot.setupCompleted && snapshot.hasCredentials
     val primaryAction = if (isAuthenticated) {
         WidgetDeepLinkRouter.activityAction(context, "/usage")
     } else {
         WidgetDeepLinkRouter.activityAction(context, "/setup")
     }
 
+    if (isWide4x2) {
+        WideQuotaAndDailyTokens4x2(
+            snapshot = snapshot,
+            groupLabel = groupLabel,
+            hasQuota = hasQuota,
+            percentInt = percentInt,
+            isExhausted = isExhausted,
+            isLow = isLow,
+            isAuthenticated = isAuthenticated,
+            resetText = resetText,
+            gaugeBitmap = gaugeBitmap,
+            primaryAction = primaryAction
+        )
+    } else {
+        CompactQuotaAndDailyTokens2x2(
+            snapshot = snapshot,
+            groupLabel = groupLabel,
+            hasQuota = hasQuota,
+            percentInt = percentInt,
+            isExhausted = isExhausted,
+            isLow = isLow,
+            isAuthenticated = isAuthenticated,
+            resetText = resetText,
+            gaugeBitmap = gaugeBitmap,
+            primaryAction = primaryAction
+        )
+    }
+}
+
+@Composable
+private fun CompactQuotaAndDailyTokens2x2(
+    snapshot: WidgetStateSnapshot,
+    groupLabel: String,
+    hasQuota: Boolean,
+    percentInt: Int,
+    isExhausted: Boolean,
+    isLow: Boolean,
+    isAuthenticated: Boolean,
+    resetText: String,
+    gaugeBitmap: Bitmap,
+    primaryAction: Action
+) {
+    val gaugeSubLabel = when {
+        isExhausted -> "Limit"
+        isLow -> "Low"
+        hasQuota -> "left"
+        else -> "No data"
+    }
+    val gaugeSemanticDesc = if (hasQuota) {
+        "$percentInt percent quota $gaugeSubLabel. $resetText"
+    } else {
+        "Quota unavailable. $resetText"
+    }
+
     Column(
-        modifier = GlanceModifier.agyaWidgetRoot(AgyaWidgetSpacing.outerPaddingCompact)
+        modifier = GlanceModifier
+            .agyaWidgetRoot(8.dp)
+            .clickable(primaryAction)
     ) {
         // Header: Brand Squircle + Active Model Group
         Row(
             modifier = GlanceModifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            WorkSpaceSquircleLogo(size = 24.dp, contentDescription = null)
-            Spacer(GlanceModifier.width(8.dp))
+            WorkSpaceSquircleLogo(size = 22.dp, contentDescription = "Android WorkSpace")
+            Spacer(GlanceModifier.width(6.dp))
             Text(
                 text = groupLabel,
-                style = AgyaWidgetTypography.labelMedium.copy(
-                    color = GlanceTheme.colors.onSurface,
-                    fontWeight = FontWeight.Medium
+                style = AgyaWidgetTypography.titleSmall.copy(
+                    color = GlanceTheme.colors.onSurface
                 ),
                 maxLines = 1,
                 modifier = GlanceModifier.defaultWeight()
@@ -137,35 +206,32 @@ private fun TokenQuotaContent(
             modifier = GlanceModifier
                 .fillMaxWidth()
                 .defaultWeight()
-                .clickable(primaryAction),
+                .semantics { contentDescription = gaugeSemanticDesc },
             contentAlignment = Alignment.Center
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(
-                    modifier = GlanceModifier.size(ringSizeDp),
+                    modifier = GlanceModifier.size(54.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Image(
                         provider = ImageProvider(gaugeBitmap),
-                        contentDescription = if (hasQuota) "$percentInt percent quota remaining" else "Quota unavailable",
-                        modifier = GlanceModifier.size(ringSizeDp)
+                        contentDescription = null,
+                        modifier = GlanceModifier.size(54.dp)
                     )
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
                             text = if (hasQuota) "$percentInt%" else "--%",
-                            style = AgyaWidgetTypography.monoMetric.copy(
-                                color = if (hasQuota) GlanceTheme.colors.onSurface else GlanceTheme.colors.onSurfaceVariant
+                            style = AgyaWidgetTypography.labelLarge.copy(
+                                color = if (hasQuota) GlanceTheme.colors.onSurface else GlanceTheme.colors.onSurfaceVariant,
+                                fontWeight = FontWeight.Bold
                             ),
                             maxLines = 1
                         )
                         Text(
-                            text = when {
-                                isExhausted -> "Limit"
-                                hasQuota -> "left"
-                                else -> "No data"
-                            },
+                            text = gaugeSubLabel,
                             style = AgyaWidgetTypography.labelSmall.copy(
-                                color = GlanceTheme.colors.onSurfaceVariant
+                                color = if (isExhausted) GlanceTheme.colors.error else GlanceTheme.colors.onSurfaceVariant
                             ),
                             maxLines = 1
                         )
@@ -181,73 +247,347 @@ private fun TokenQuotaContent(
             }
         }
 
-        Spacer(GlanceModifier.height(4.dp))
+        Spacer(GlanceModifier.height(2.dp))
 
-        // Bottom 48dp Pill: Session Tokens or Offline/Sign-in Recovery
-        val showOfflinePill = !isAuthenticated && snapshot.sessionTotalTokens <= 0
-        val pillBg = if (showOfflinePill) {
+        // Bottom Daily Token / Recovery Pill (natural height so gauge isn't crushed at 110dp)
+        val hasDailyUsage = snapshot.dailyTotalTokens > 0L
+        val showSetupPill = !snapshot.setupCompleted && !hasDailyUsage
+        val showOfflinePill = !isAuthenticated && !hasDailyUsage
+        val pillBg = if (showSetupPill || showOfflinePill) {
             GlanceTheme.colors.secondaryContainer
         } else {
             GlanceTheme.colors.surfaceVariant
         }
-        val pillFg = if (showOfflinePill) {
+        val pillFg = if (showSetupPill || showOfflinePill) {
             GlanceTheme.colors.onSecondaryContainer
         } else {
             GlanceTheme.colors.onSurface
         }
-        val pillLabel = if (showOfflinePill) {
-            "Offline · Sign in"
-        } else {
-            formatCompactTokens(snapshot.sessionTotalTokens)
+        val pillLabel = when {
+            showSetupPill -> "Finish setup"
+            showOfflinePill -> "Offline · Sign in"
+            else -> "Today: ${formatCompactCount(snapshot.dailyTotalTokens)}"
+        }
+        val pillSemanticDesc = when {
+            showSetupPill -> "Setup incomplete. Tap to finish setup"
+            showOfflinePill -> "Offline. Tap to sign in"
+            else -> "Used today: ${snapshot.dailyTotalTokens} tokens"
         }
 
         Row(
             modifier = GlanceModifier
                 .fillMaxWidth()
-                .height(48.dp)
                 .background(pillBg)
-                .cornerRadius(AgyaWidgetShapes.innerCardRadius)
-                .clickable(primaryAction)
-                .padding(horizontal = 10.dp),
+                .cornerRadius(AgyaWidgetShapes.compactTileRadius)
+                .padding(horizontal = 8.dp, vertical = 5.dp)
+                .semantics { contentDescription = pillSemanticDesc },
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Image(
                 provider = ImageProvider(
-                    if (showOfflinePill) R.drawable.ic_widget_error else R.drawable.ic_widget_token
+                    if (showSetupPill || showOfflinePill) R.drawable.ic_widget_error else R.drawable.ic_widget_token
                 ),
                 contentDescription = null,
                 colorFilter = ColorFilter.tint(pillFg),
-                modifier = GlanceModifier.size(15.dp)
+                modifier = GlanceModifier.size(13.dp)
             )
-            Spacer(GlanceModifier.width(6.dp))
+            Spacer(GlanceModifier.width(5.dp))
             Text(
                 text = pillLabel,
-                style = AgyaWidgetTypography.labelMedium.copy(color = pillFg),
+                style = AgyaWidgetTypography.labelSmall.copy(
+                    color = pillFg,
+                    fontWeight = FontWeight.Medium
+                ),
                 maxLines = 1
             )
         }
     }
 }
 
+@Composable
+private fun WideQuotaAndDailyTokens4x2(
+    snapshot: WidgetStateSnapshot,
+    groupLabel: String,
+    hasQuota: Boolean,
+    percentInt: Int,
+    isExhausted: Boolean,
+    isLow: Boolean,
+    isAuthenticated: Boolean,
+    resetText: String,
+    gaugeBitmap: Bitmap,
+    primaryAction: Action
+) {
+    val statusLabel = when {
+        !snapshot.setupCompleted -> "Setup"
+        !isAuthenticated -> "Offline"
+        isExhausted -> "Limit"
+        isLow -> "Low"
+        hasQuota -> "Synced"
+        else -> "No data"
+    }
+    val statusColors = when {
+        !snapshot.setupCompleted -> AgyaWidgetColors.warning
+        !isAuthenticated -> AgyaWidgetColors.neutral()
+        isExhausted -> AgyaWidgetColors.error()
+        isLow -> AgyaWidgetColors.warning
+        hasQuota -> AgyaWidgetColors.success
+        else -> AgyaWidgetColors.neutral()
+    }
+
+    val hasUsage = snapshot.dailyTotalTokens > 0L || snapshot.dailyTurnCount > 0
+    val gaugeSubLabel = when {
+        isExhausted -> "Limit"
+        isLow -> "Low"
+        hasQuota -> "left"
+        else -> "No data"
+    }
+    val gaugeSemanticDesc = if (hasQuota) {
+        "$percentInt percent quota $gaugeSubLabel. $resetText"
+    } else {
+        "Quota unavailable. $resetText"
+    }
+
+    Column(
+        modifier = GlanceModifier
+            .agyaWidgetRoot(AgyaWidgetSpacing.outerPaddingCompact)
+            .clickable(primaryAction)
+    ) {
+        AgyaWidgetHeader(
+            title = "$groupLabel · Quota",
+            statusLabel = statusLabel,
+            statusColors = statusColors,
+            logoSize = 24.dp
+        )
+        Spacer(GlanceModifier.height(4.dp))
+
+        Row(
+            modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Left: Quota Arc Gauge + Reset Countdown
+            Column(
+                modifier = GlanceModifier
+                    .width(78.dp)
+                    .fillMaxHeight()
+                    .semantics { contentDescription = gaugeSemanticDesc },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = GlanceModifier.size(56.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Image(
+                        provider = ImageProvider(gaugeBitmap),
+                        contentDescription = null,
+                        modifier = GlanceModifier.size(56.dp)
+                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = if (hasQuota) "$percentInt%" else "--%",
+                            style = AgyaWidgetTypography.monoMetric.copy(
+                                color = if (hasQuota) GlanceTheme.colors.onSurface else GlanceTheme.colors.onSurfaceVariant
+                            ),
+                            maxLines = 1
+                        )
+                        Text(
+                            text = gaugeSubLabel,
+                            style = AgyaWidgetTypography.labelSmall.copy(
+                                color = if (isExhausted) GlanceTheme.colors.error else GlanceTheme.colors.onSurfaceVariant
+                            ),
+                            maxLines = 1
+                        )
+                    }
+                }
+                Text(
+                    text = resetText,
+                    style = AgyaWidgetTypography.labelSmall.copy(
+                        color = GlanceTheme.colors.onSurfaceVariant
+                    ),
+                    maxLines = 1
+                )
+            }
+
+            Spacer(GlanceModifier.width(8.dp))
+
+            // Right: Tonal Daily Token Consumption Card
+            Column(
+                modifier = GlanceModifier
+                    .defaultWeight()
+                    .fillMaxHeight()
+                    .background(GlanceTheme.colors.surfaceVariant)
+                    .cornerRadius(AgyaWidgetShapes.innerCardRadius)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = GlanceModifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Image(
+                        provider = ImageProvider(R.drawable.ic_widget_token),
+                        contentDescription = null,
+                        colorFilter = ColorFilter.tint(GlanceTheme.colors.primary),
+                        modifier = GlanceModifier.size(13.dp)
+                    )
+                    Spacer(GlanceModifier.width(4.dp))
+                    Text(
+                        text = "Used Today",
+                        style = AgyaWidgetTypography.labelSmall.copy(
+                            color = GlanceTheme.colors.onSurfaceVariant
+                        ),
+                        maxLines = 1,
+                        modifier = GlanceModifier.defaultWeight()
+                    )
+                    if (hasUsage) {
+                        Text(
+                            text = "${snapshot.dailyTurnCount} turns",
+                            style = AgyaWidgetTypography.labelSmall.copy(
+                                color = GlanceTheme.colors.onSurfaceVariant
+                            ),
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                Spacer(GlanceModifier.height(2.dp))
+
+                when {
+                    !snapshot.setupCompleted && !hasUsage -> {
+                        Text(
+                            text = "Finish setup",
+                            style = AgyaWidgetTypography.titleSmall.copy(
+                                color = GlanceTheme.colors.onSurface
+                            ),
+                            maxLines = 1
+                        )
+                        Spacer(GlanceModifier.height(2.dp))
+                        Text(
+                            text = "Track daily token usage",
+                            style = AgyaWidgetTypography.labelSmall.copy(
+                                color = GlanceTheme.colors.onSurfaceVariant
+                            ),
+                            maxLines = 1
+                        )
+                    }
+                    !isAuthenticated && !hasUsage -> {
+                        Text(
+                            text = "Sign in to track",
+                            style = AgyaWidgetTypography.titleSmall.copy(
+                                color = GlanceTheme.colors.onSurface
+                            ),
+                            maxLines = 1
+                        )
+                        Spacer(GlanceModifier.height(2.dp))
+                        Text(
+                            text = "Daily tokens & turns",
+                            style = AgyaWidgetTypography.labelSmall.copy(
+                                color = GlanceTheme.colors.onSurfaceVariant
+                            ),
+                            maxLines = 1
+                        )
+                    }
+                    !hasUsage -> {
+                        Text(
+                            text = "0 tok",
+                            style = AgyaWidgetTypography.monoMetricHero.copy(
+                                color = GlanceTheme.colors.onSurfaceVariant
+                            ),
+                            maxLines = 1
+                        )
+                        Spacer(GlanceModifier.height(2.dp))
+                        Text(
+                            text = "No usage recorded today",
+                            style = AgyaWidgetTypography.labelSmall.copy(
+                                color = GlanceTheme.colors.onSurfaceVariant
+                            ),
+                            maxLines = 1
+                        )
+                    }
+                    else -> {
+                        Text(
+                            text = formatCompactTokens(snapshot.dailyTotalTokens),
+                            style = AgyaWidgetTypography.monoMetricHero.copy(
+                                color = GlanceTheme.colors.onSurface
+                            ),
+                            maxLines = 1,
+                            modifier = GlanceModifier.semantics {
+                                contentDescription = "${snapshot.dailyTotalTokens} tokens used today"
+                            }
+                        )
+                        Spacer(GlanceModifier.height(3.dp))
+                        Row(
+                            modifier = GlanceModifier
+                                .fillMaxWidth()
+                                .semantics {
+                                    contentDescription = "Input ${snapshot.dailyInputTokens} tokens, Output ${snapshot.dailyOutputTokens} tokens, Thinking ${snapshot.dailyThinkingTokens} tokens"
+                                },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TokenBreakdownCell(
+                                label = "In",
+                                count = snapshot.dailyInputTokens,
+                                modifier = GlanceModifier.defaultWeight()
+                            )
+                            TokenBreakdownCell(
+                                label = "Out",
+                                count = snapshot.dailyOutputTokens,
+                                modifier = GlanceModifier.defaultWeight()
+                            )
+                            TokenBreakdownCell(
+                                label = "Thk",
+                                count = snapshot.dailyThinkingTokens,
+                                modifier = GlanceModifier.defaultWeight()
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TokenBreakdownCell(
+    label: String,
+    count: Long,
+    modifier: GlanceModifier = GlanceModifier
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "$label ",
+            style = AgyaWidgetTypography.labelSmall.copy(
+                color = GlanceTheme.colors.onSurfaceVariant,
+                fontWeight = FontWeight.Normal
+            ),
+            maxLines = 1
+        )
+        Text(
+            text = formatCompactCount(count),
+            style = AgyaWidgetTypography.labelSmall.copy(
+                color = GlanceTheme.colors.onSurface,
+                fontWeight = FontWeight.Bold
+            ),
+            maxLines = 1
+        )
+    }
+}
+
 private fun renderQuotaArcBitmap(
     fraction: Float,
     hasQuota: Boolean,
-    isDark: Boolean
+    isExhausted: Boolean,
+    trackColorArgb: Int,
+    activeColorArgb: Int
 ): Bitmap {
     val sizePx = 240
-    val strokePx = 22f
+    val strokePx = 20f
     val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
-
-    val scheme = if (isDark) ExpressiveDarkColorScheme else ExpressiveLightColorScheme
-    val trackColor = scheme.outlineVariant.toArgb()
-    val activeColor = when {
-        !hasQuota -> trackColor
-        fraction <= 0f -> scheme.error.toArgb()
-        fraction <= 0.25f -> scheme.tertiary.toArgb()
-        else -> scheme.primary.toArgb()
-    }
 
     val pad = strokePx / 2f + 4f
     val rect = RectF(pad, pad, sizePx - pad, sizePx - pad)
@@ -256,18 +596,52 @@ private fun renderQuotaArcBitmap(
         style = Paint.Style.STROKE
         strokeWidth = strokePx
         strokeCap = Paint.Cap.ROUND
-        color = trackColor
+        color = if (isExhausted) {
+            (activeColorArgb and 0x00FFFFFF) or (0x47 shl 24)
+        } else {
+            (trackColorArgb and 0x00FFFFFF) or (0x8C shl 24)
+        }
     }
-    canvas.drawArc(rect, 140f, 260f, false, trackPaint)
+    canvas.drawArc(rect, 135f, 270f, false, trackPaint)
 
-    if (hasQuota && fraction > 0f) {
+    if (hasQuota) {
+        val tickAngleRad = Math.toRadians((135f + 270f * 0.25f).toDouble())
+        val radius = (sizePx / 2f) - pad
+        val cx = sizePx / 2f
+        val cy = sizePx / 2f
+        val innerR = radius - strokePx * 0.35f
+        val outerR = radius + strokePx * 0.35f
+        val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+            strokeCap = Paint.Cap.ROUND
+            color = (trackColorArgb and 0x00FFFFFF) or (0xB3 shl 24)
+        }
+        canvas.drawLine(
+            (cx + innerR * cos(tickAngleRad)).toFloat(),
+            (cy + innerR * sin(tickAngleRad)).toFloat(),
+            (cx + outerR * cos(tickAngleRad)).toFloat(),
+            (cy + outerR * sin(tickAngleRad)).toFloat(),
+            tickPaint
+        )
+    }
+
+    if (hasQuota && !isExhausted && fraction > 0f) {
         val activePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = strokePx
             strokeCap = Paint.Cap.ROUND
-            color = activeColor
+            color = activeColorArgb
         }
-        canvas.drawArc(rect, 140f, 260f * fraction.coerceIn(0f, 1f), false, activePaint)
+        canvas.drawArc(rect, 135f, 270f * fraction.coerceIn(0f, 1f), false, activePaint)
+    } else if (isExhausted) {
+        val capPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = strokePx
+            strokeCap = Paint.Cap.ROUND
+            color = activeColorArgb
+        }
+        canvas.drawArc(rect, 135f, 1f, false, capPaint)
     }
 
     return bitmap
