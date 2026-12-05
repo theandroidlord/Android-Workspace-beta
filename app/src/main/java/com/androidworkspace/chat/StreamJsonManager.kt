@@ -2672,6 +2672,18 @@ class StreamJsonManager private constructor(
         }
     }
 
+    /**
+     * Suspending variant of [stopSession] for background widget ActionCallbacks so the
+     * process is actually terminated before the broadcast/callback finishes.
+     */
+    suspend fun stopSessionAndAwait() = withContext(Dispatchers.IO) {
+        flushPendingAgentDeltaSync()
+        sessionGeneration.incrementAndGet()
+        sessionMutex.withLock {
+            stopSessionLocked()
+        }
+    }
+
     private fun stopSessionLocked() {
         turnStartNs.set(0L)
         flushPendingAgentDeltaSync()

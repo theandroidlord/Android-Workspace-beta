@@ -391,6 +391,8 @@ fun ChatScreen(
     val sessionTokenUsage by viewModel.sessionTokenUsage.collectAsState()
     val showContextSheet by viewModel.showContextSheet.collectAsState()
     val showUsageSheet by viewModel.showUsageSheet.collectAsState()
+    val openSwarmSheetEvent by viewModel.openSwarmSheetEvent.collectAsState()
+    val prefillPromptEvent by viewModel.prefillPromptEvent.collectAsState()
     val showDiffSheet by viewModel.showDiffSheet.collectAsState()
     val codeSearchQuery by viewModel.codeSearchQuery.collectAsState()
     val showRenameDialog by viewModel.showRenameDialog.collectAsState()
@@ -430,6 +432,25 @@ fun ChatScreen(
     var showPromptHistoryMenu by remember { mutableStateOf(false) }
     var quotedPassage by rememberSaveable { mutableStateOf<String?>(null) }
     var isQueueExpanded by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(openSwarmSheetEvent) {
+        if (openSwarmSheetEvent) {
+            showSwarmSheet = true
+            viewModel.consumeOpenSwarmSheet()
+        }
+    }
+
+    LaunchedEffect(prefillPromptEvent) {
+        val pending = prefillPromptEvent
+        if (pending != null) {
+            inputText = TextFieldValue(
+                text = pending,
+                selection = androidx.compose.ui.text.TextRange(pending.length)
+            )
+            viewModel.consumePrefillPrompt()
+            runCatching { composerFocusRequester.requestFocus() }
+        }
+    }
     var workspaceMentions by remember(activeWorkspace) { mutableStateOf<List<MentionCandidate>>(emptyList()) }
     val composerFocusRequester = remember { FocusRequester() }
 

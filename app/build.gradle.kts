@@ -119,6 +119,10 @@ dependencies {
     // Chrome Custom Tabs for OAuth & Browser Delegation (Phase 4)
     implementation("androidx.browser:browser:1.8.0")
 
+    // Jetpack Glance (Material Design 3 Home Screen Widgets)
+    implementation(libs.androidx.glance.appwidget)
+    implementation(libs.androidx.glance.material3)
+
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }
