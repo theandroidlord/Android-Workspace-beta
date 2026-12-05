@@ -2773,12 +2773,14 @@ class StreamJsonManager private constructor(
     }
 
     private fun emitCompletedTurnUsageIfNew() {
-        val latestAgent = _messages.value.lastOrNull { it is ChatMessage.Agent && it.usage.totalTokens > 0 }
-            as? ChatMessage.Agent ?: return
-        val key = "${latestAgent.id}:${latestAgent.usage.totalTokens}"
+        val latestAgent = _messages.value.lastOrNull {
+            it is ChatMessage.Agent && (it.usage?.totalTokens ?: 0) > 0
+        } as? ChatMessage.Agent ?: return
+        val usage = latestAgent.usage ?: return
+        val key = "${latestAgent.id}:${usage.totalTokens}"
         if (key != lastEmittedTurnUsageKey) {
             lastEmittedTurnUsageKey = key
-            _turnTokenUsageEvents.tryEmit(latestAgent.usage)
+            _turnTokenUsageEvents.tryEmit(usage)
         }
     }
 

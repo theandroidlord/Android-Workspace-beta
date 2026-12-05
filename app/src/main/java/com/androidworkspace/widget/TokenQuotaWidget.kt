@@ -89,7 +89,7 @@ private fun TokenQuotaContent(
     val isExhausted = hasQuota && (fraction <= 0f || percentInt <= 0)
     val isLow = hasQuota && !isExhausted && percentInt in 1..25
 
-    val trackArgb = GlanceTheme.colors.outlineVariant.getColor(glanceContext).toArgb()
+    val trackArgb = GlanceTheme.colors.outline.getColor(glanceContext).toArgb()
     val activeArgb = when {
         !hasQuota -> trackArgb
         isExhausted -> GlanceTheme.colors.error.getColor(glanceContext).toArgb()
