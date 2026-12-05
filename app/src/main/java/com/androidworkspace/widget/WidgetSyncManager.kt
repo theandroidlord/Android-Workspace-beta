@@ -40,6 +40,7 @@ object WidgetSyncManager {
         val modelRepo = DynamicModelRepository.getInstance(appContext)
         val workspaceManager = WorkspaceManager(appContext)
         val authManager = AuthManager(appContext)
+        val homeDir = com.androidworkspace.runtime.EnvironmentBootstrapper(appContext).homeDir
 
         scope.launch {
             var lastSnapshot = WidgetStateStore.readSnapshot(appContext)
@@ -117,7 +118,7 @@ object WidgetSyncManager {
                     ownerPid = Process.myPid(),
                     updatedAtMs = now,
                     setupCompleted = setupCompleted,
-                    hasCredentials = authManager.hasSavedCredentialsInFiles(),
+                    hasCredentials = authManager.hasSavedCredentials(homeDir),
                     conversationId = streamManager.conversationId.value,
                     isGenerating = isGenerating,
                     activeModel = resolvedModel,
