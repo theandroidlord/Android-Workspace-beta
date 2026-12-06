@@ -255,3 +255,17 @@ fun formatResetCountdown(resetsAtEpochMs: Long, nowMs: Long = System.currentTime
         else -> "Resets ${minutes.coerceAtLeast(1)}m"
     }
 }
+
+fun formatCompactResetCountdown(resetsAtEpochMs: Long, nowMs: Long = System.currentTimeMillis()): String {
+    if (resetsAtEpochMs <= 0L) return ""
+    val diffMs = resetsAtEpochMs - nowMs
+    if (diffMs <= 0L) return "soon"
+    val totalMinutes = diffMs / 60_000L
+    val hours = totalMinutes / 60L
+    val minutes = totalMinutes % 60L
+    return when {
+        hours >= 24 -> "${hours / 24}d${hours % 24}h"
+        hours > 0 -> "${hours}h${minutes}m"
+        else -> "${minutes.coerceAtLeast(1)}m"
+    }
+}

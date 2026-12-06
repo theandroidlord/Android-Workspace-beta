@@ -3,7 +3,11 @@ package com.androidworkspace.widget
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.glance.GlanceId
 import androidx.glance.action.Action
+import androidx.glance.action.ActionParameters
+import androidx.glance.appwidget.action.ActionCallback
+import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.action.actionStartActivity
 import com.androidworkspace.MainActivity
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -11,7 +15,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Canonical deep-link routes for the Android WorkSpace Quota & Daily Tokens widget.
+ * Canonical deep-link routes and ActionCallbacks for the Android WorkSpace Quota & Daily Tokens widget.
  */
 sealed class WidgetRequest {
     data object OpenChat : WidgetRequest()
@@ -69,3 +73,19 @@ object WidgetDeepLinkRouter {
     fun activityAction(context: Context, path: String): Action =
         actionStartActivity(buildIntent(context, path))
 }
+
+/**
+ * Triggers a manual quota refresh on WidgetSyncManager's supervisor scope and returns
+ * immediately so BroadcastReceiver.goAsync() never hits an ANR timeout.
+ */
+class RefreshQuotaActionCallback : ActionCallback {
+    override suspend fun onAction(
+        context: Context,
+        glanceId: GlanceId,
+        parameters: ActionParameters
+    ) {
+        WidgetSyncManager.requestManualRefresh(context.applicationContext)
+    }
+}
+
+fun refreshQuotaAction(): Action = actionRunCallback<RefreshQuotaActionCallback>()
