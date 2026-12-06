@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="200dp"
+    android:height="10dp"
+    android:viewportWidth="200"
+    android:viewportHeight="10">
+    <!-- Track -->
+    <path
+        android:fillColor="#FF282937"
+        android:pathData="M5,0 L195,0 A5,5 0 0 1 200,5 A5,5 0 0 1 195,10 L5,10 A5,5 0 0 1 0,5 A5,5 0 0 1 5,0 Z" />
+    <!-- 95% Blue Fill -->
+    <path
+        android:fillColor="#FF2E9BFF"
+        android:pathData="M5,0 L185,0 A5,5 0 0 1 190,5 A5,5 0 0 1 185,10 L5,10 A5,5 0 0 1 0,5 A5,5 0 0 1 5,0 Z" />
+</vector>
