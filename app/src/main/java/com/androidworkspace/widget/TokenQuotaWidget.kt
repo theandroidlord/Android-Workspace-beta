@@ -3,8 +3,9 @@ package com.androidworkspace.widget
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.DashPathEffect
 import android.graphics.Paint
-import android.graphics.RectF
+import android.graphics.Path
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.DpSize
@@ -43,6 +44,7 @@ import androidx.glance.semantics.semantics
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import com.androidworkspace.R
+import kotlin.math.sin
 
 class TokenQuotaWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = TokenQuotaWidget()
@@ -152,53 +154,67 @@ private fun buildRefreshPillSpec(
     context: Context,
     snapshot: WidgetStateSnapshot,
     isAuthenticated: Boolean
-): RefreshPillSpec = when {
-    !snapshot.setupCompleted -> RefreshPillSpec(
-        label = "Setup",
-        iconRes = R.drawable.ic_widget_error,
-        colors = AgyaWidgetColors.warning,
-        semanticDesc = "Setup incomplete. Tap to finish setup",
-        action = WidgetDeepLinkRouter.activityAction(context, "/setup")
-    )
-    !isAuthenticated -> RefreshPillSpec(
-        label = "Offline",
-        iconRes = R.drawable.ic_widget_error,
-        colors = AgyaWidgetColors.neutral(),
-        semanticDesc = "Offline. Tap to sign in",
-        action = WidgetDeepLinkRouter.activityAction(context, "/setup")
-    )
-    snapshot.refreshState == WidgetRefreshState.SYNCING -> RefreshPillSpec(
-        label = "Syncing...",
-        iconRes = R.drawable.ic_widget_sync,
-        colors = AgyaWidgetColors.primary(),
-        semanticDesc = "Syncing quota",
-        action = refreshQuotaAction()
-    )
-    snapshot.refreshState == WidgetRefreshState.SYNCED -> RefreshPillSpec(
-        label = "Synced",
-        iconRes = R.drawable.ic_widget_check,
-        colors = AgyaWidgetColors.success,
-        semanticDesc = "Quota synced",
-        action = refreshQuotaAction()
-    )
-    snapshot.refreshState == WidgetRefreshState.ERROR -> RefreshPillSpec(
-        label = "Retry",
-        iconRes = R.drawable.ic_widget_error,
-        colors = AgyaWidgetColors.error(),
-        semanticDesc = "Quota refresh failed. Tap to retry",
-        action = refreshQuotaAction()
-    )
-    else -> RefreshPillSpec(
-        label = "Refresh",
-        iconRes = R.drawable.ic_widget_refresh,
-        colors = WidgetStatusColors(
-            accent = GlanceTheme.colors.onSurfaceVariant,
-            container = GlanceTheme.colors.surfaceVariant,
-            onContainer = GlanceTheme.colors.onSurfaceVariant
-        ),
-        semanticDesc = "Refresh quota",
-        action = refreshQuotaAction()
-    )
+): RefreshPillSpec {
+    val lastStamp = if (snapshot.quotaRefreshedMs > 0L) {
+        ". Last updated ${formatLastRefreshedStamp(snapshot.quotaRefreshedMs)}"
+    } else {
+        ". Tap to load"
+    }
+    return when {
+        !snapshot.setupCompleted -> RefreshPillSpec(
+            label = "Setup",
+            iconRes = R.drawable.ic_widget_error,
+            colors = AgyaWidgetColors.warning,
+            semanticDesc = "Setup incomplete. Tap to finish setup",
+            action = WidgetDeepLinkRouter.activityAction(context, "/setup")
+        )
+        !isAuthenticated -> RefreshPillSpec(
+            label = "Offline",
+            iconRes = R.drawable.ic_widget_error,
+            colors = AgyaWidgetColors.neutral(),
+            semanticDesc = "Offline. Tap to sign in",
+            action = WidgetDeepLinkRouter.activityAction(context, "/setup")
+        )
+        snapshot.refreshState == WidgetRefreshState.SYNCING -> RefreshPillSpec(
+            label = "Syncing...",
+            iconRes = R.drawable.ic_widget_sync,
+            colors = AgyaWidgetColors.primary(),
+            semanticDesc = "Syncing quota",
+            action = refreshQuotaAction()
+        )
+        snapshot.refreshState == WidgetRefreshState.SYNCED -> RefreshPillSpec(
+            label = "Synced",
+            iconRes = R.drawable.ic_widget_check,
+            colors = AgyaWidgetColors.success,
+            semanticDesc = "Quota synced",
+            action = refreshQuotaAction()
+        )
+        snapshot.refreshState == WidgetRefreshState.ERROR -> RefreshPillSpec(
+            label = "Retry",
+            iconRes = R.drawable.ic_widget_error,
+            colors = AgyaWidgetColors.error(),
+            semanticDesc = "Quota refresh failed. Tap to retry",
+            action = refreshQuotaAction()
+        )
+        snapshot.quotaRefreshedMs <= 0L -> RefreshPillSpec(
+            label = "Refresh",
+            iconRes = R.drawable.ic_widget_refresh,
+            colors = AgyaWidgetColors.primary(),
+            semanticDesc = "Refresh quota. Tap to load",
+            action = refreshQuotaAction()
+        )
+        else -> RefreshPillSpec(
+            label = "Refresh",
+            iconRes = R.drawable.ic_widget_refresh,
+            colors = WidgetStatusColors(
+                accent = GlanceTheme.colors.onSurfaceVariant,
+                container = GlanceTheme.colors.surfaceVariant,
+                onContainer = GlanceTheme.colors.onSurfaceVariant
+            ),
+            semanticDesc = "Refresh quota$lastStamp",
+            action = refreshQuotaAction()
+        )
+    }
 }
 
 @Composable
@@ -217,12 +233,12 @@ private fun CompactQuotaAndDailyTokens2x2(
 ) {
     Column(
         modifier = GlanceModifier
-            .agyaWidgetRoot(padding = 6.dp)
+            .agyaWidgetRoot(padding = 7.dp)
             .clickable(primaryAction)
     ) {
         // Header: 18dp Squircle + Group Label + Compact Icon-Only Refresh Pill
         Row(
-            modifier = GlanceModifier.fillMaxWidth().padding(horizontal = 2.dp),
+            modifier = GlanceModifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             WorkSpaceSquircleLogo(size = 18.dp, contentDescription = "Android WorkSpace")
@@ -257,9 +273,9 @@ private fun CompactQuotaAndDailyTokens2x2(
 
         Spacer(GlanceModifier.height(4.dp))
 
-        // Middle: Both 5h and Weekly Quota Bars
+        // Middle: Both 5h and Weekly Wavy Quota Bars
         Column(
-            modifier = GlanceModifier.fillMaxWidth().defaultWeight().padding(horizontal = 2.dp),
+            modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             QuotaWindowRow(
@@ -267,6 +283,7 @@ private fun CompactQuotaAndDailyTokens2x2(
                 spokenLabel = "5 hour quota",
                 window = fiveHour,
                 isAuthenticated = isAuthenticated,
+                isWide4x2 = false,
                 trackArgb = trackArgb,
                 primaryArgb = primaryArgb,
                 warningArgb = warningArgb,
@@ -278,6 +295,7 @@ private fun CompactQuotaAndDailyTokens2x2(
                 spokenLabel = "Weekly quota",
                 window = weekly,
                 isAuthenticated = isAuthenticated,
+                isWide4x2 = false,
                 trackArgb = trackArgb,
                 primaryArgb = primaryArgb,
                 warningArgb = warningArgb,
@@ -291,16 +309,18 @@ private fun CompactQuotaAndDailyTokens2x2(
         val hasDailyUsage = snapshot.dailyTotalTokens > 0L
         val showSetupPill = !snapshot.setupCompleted && !hasDailyUsage
         val showOfflinePill = !isAuthenticated && !hasDailyUsage
-        val pillBg = if (showSetupPill || showOfflinePill) {
+        val isRecovery = showSetupPill || showOfflinePill
+        val pillBg = if (isRecovery) {
             GlanceTheme.colors.secondaryContainer
         } else {
             GlanceTheme.colors.surfaceVariant
         }
-        val pillFg = if (showSetupPill || showOfflinePill) {
+        val pillFg = if (isRecovery) {
             GlanceTheme.colors.onSecondaryContainer
         } else {
             GlanceTheme.colors.onSurface
         }
+        val iconTint = if (isRecovery) pillFg else GlanceTheme.colors.primary
         val pillLabel = when {
             showSetupPill -> "Finish setup"
             showOfflinePill -> "Offline · Sign in"
@@ -324,10 +344,10 @@ private fun CompactQuotaAndDailyTokens2x2(
         ) {
             Image(
                 provider = ImageProvider(
-                    if (showSetupPill || showOfflinePill) R.drawable.ic_widget_error else R.drawable.ic_widget_token
+                    if (isRecovery) R.drawable.ic_widget_error else R.drawable.ic_widget_token
                 ),
                 contentDescription = null,
-                colorFilter = ColorFilter.tint(pillFg),
+                colorFilter = ColorFilter.tint(iconTint),
                 modifier = GlanceModifier.size(12.dp)
             )
             Spacer(GlanceModifier.width(4.dp))
@@ -406,16 +426,16 @@ private fun WideQuotaAndDailyTokens4x2(
             }
         }
 
-        Spacer(GlanceModifier.height(6.dp))
+        Spacer(GlanceModifier.height(5.dp))
 
         Row(
             modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Left Pane: Both 5h & Weekly Quota Bars (uncarded on widgetBackground)
+            // Left Pane: Both 5h & Weekly Wavy Quota Bars + Last-Refreshed Stamp
             Column(
                 modifier = GlanceModifier
-                    .width(98.dp)
+                    .width(96.dp)
                     .fillMaxHeight(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -424,22 +444,36 @@ private fun WideQuotaAndDailyTokens4x2(
                     spokenLabel = "5 hour quota",
                     window = fiveHour,
                     isAuthenticated = isAuthenticated,
+                    isWide4x2 = true,
                     trackArgb = trackArgb,
                     primaryArgb = primaryArgb,
                     warningArgb = warningArgb,
                     errorArgb = errorArgb
                 )
-                Spacer(GlanceModifier.height(8.dp))
+                Spacer(GlanceModifier.height(5.dp))
                 QuotaWindowRow(
                     shortLabel = "Wk",
                     spokenLabel = "Weekly quota",
                     window = weekly,
                     isAuthenticated = isAuthenticated,
+                    isWide4x2 = true,
                     trackArgb = trackArgb,
                     primaryArgb = primaryArgb,
                     warningArgb = warningArgb,
                     errorArgb = errorArgb
                 )
+                if (isAuthenticated) {
+                    Spacer(GlanceModifier.height(3.dp))
+                    Text(
+                        text = formatLastRefreshedStamp(snapshot.quotaRefreshedMs),
+                        style = AgyaWidgetTypography.labelSmall.copy(
+                            color = GlanceTheme.colors.onSurfaceVariant,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Normal
+                        ),
+                        maxLines = 1
+                    )
+                }
             }
 
             Spacer(GlanceModifier.width(8.dp))
@@ -477,7 +511,8 @@ private fun WideQuotaAndDailyTokens4x2(
                         Text(
                             text = "${snapshot.dailyTurnCount}t",
                             style = AgyaWidgetTypography.labelSmall.copy(
-                                color = GlanceTheme.colors.onSurfaceVariant
+                                color = GlanceTheme.colors.onSurfaceVariant,
+                                fontSize = 10.sp
                             ),
                             maxLines = 1
                         )
@@ -520,13 +555,24 @@ private fun WideQuotaAndDailyTokens4x2(
                         )
                     }
                     !hasUsage -> {
-                        Text(
-                            text = "0 tok",
-                            style = AgyaWidgetTypography.monoMetricHero.copy(
-                                color = GlanceTheme.colors.onSurfaceVariant
-                            ),
-                            maxLines = 1
-                        )
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Text(
+                                text = "0",
+                                style = AgyaWidgetTypography.monoMetricHero.copy(
+                                    fontSize = 16.sp,
+                                    color = GlanceTheme.colors.onSurfaceVariant
+                                ),
+                                maxLines = 1
+                            )
+                            Text(
+                                text = " tok",
+                                style = AgyaWidgetTypography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    color = GlanceTheme.colors.onSurfaceVariant
+                                ),
+                                maxLines = 1
+                            )
+                        }
                         Text(
                             text = "No usage today",
                             style = AgyaWidgetTypography.labelSmall.copy(
@@ -536,17 +582,30 @@ private fun WideQuotaAndDailyTokens4x2(
                         )
                     }
                     else -> {
-                        Text(
-                            text = formatCompactTokens(snapshot.dailyTotalTokens),
-                            style = AgyaWidgetTypography.monoMetricHero.copy(
-                                color = GlanceTheme.colors.onSurface
-                            ),
-                            maxLines = 1,
+                        Row(
                             modifier = GlanceModifier.semantics {
                                 contentDescription = "${snapshot.dailyTotalTokens} tokens used today across ${snapshot.dailyTurnCount} turns"
-                            }
-                        )
-                        Spacer(GlanceModifier.height(2.dp))
+                            },
+                            verticalAlignment = Alignment.Bottom
+                        ) {
+                            Text(
+                                text = formatCompactCount(snapshot.dailyTotalTokens),
+                                style = AgyaWidgetTypography.monoMetricHero.copy(
+                                    fontSize = 16.sp,
+                                    color = GlanceTheme.colors.onSurface
+                                ),
+                                maxLines = 1
+                            )
+                            Text(
+                                text = " tok",
+                                style = AgyaWidgetTypography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    color = GlanceTheme.colors.onSurfaceVariant
+                                ),
+                                maxLines = 1
+                            )
+                        }
+                        Spacer(GlanceModifier.height(3.dp))
                         Row(
                             modifier = GlanceModifier
                                 .fillMaxWidth()
@@ -584,6 +643,7 @@ private fun QuotaWindowRow(
     spokenLabel: String,
     window: WidgetQuotaWindow?,
     isAuthenticated: Boolean,
+    isWide4x2: Boolean,
     trackArgb: Int,
     primaryArgb: Int,
     warningArgb: Int,
@@ -610,10 +670,12 @@ private fun QuotaWindowRow(
         else -> primaryArgb
     }
 
-    val barBitmap = renderLinearQuotaBarBitmap(
+    val barHeight = if (isWide4x2) 11.dp else 9.dp
+    val barBitmap = renderWavyQuotaBarBitmap(
         fraction = fraction,
         hasQuota = hasQuota,
         isExhausted = isExhausted,
+        isWide4x2 = isWide4x2,
         trackColorArgb = trackArgb,
         activeColorArgb = activeArgb
     )
@@ -648,7 +710,8 @@ private fun QuotaWindowRow(
                 text = shortLabel,
                 style = AgyaWidgetTypography.labelSmall.copy(
                     color = GlanceTheme.colors.onSurfaceVariant,
-                    fontSize = 10.sp
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium
                 ),
                 maxLines = 1
             )
@@ -658,11 +721,12 @@ private fun QuotaWindowRow(
                 style = AgyaWidgetTypography.labelSmall.copy(
                     color = when {
                         isExhausted -> GlanceTheme.colors.error
+                        isLow -> AgyaWidgetColors.warning.accent
                         hasQuota -> GlanceTheme.colors.onSurface
                         else -> GlanceTheme.colors.onSurfaceVariant
                     },
                     fontWeight = FontWeight.Bold,
-                    fontSize = 10.sp
+                    fontSize = 11.sp
                 ),
                 maxLines = 1
             )
@@ -671,7 +735,8 @@ private fun QuotaWindowRow(
                 text = resetCompact,
                 style = AgyaWidgetTypography.labelSmall.copy(
                     color = GlanceTheme.colors.onSurfaceVariant,
-                    fontSize = 10.sp
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Normal
                 ),
                 maxLines = 1
             )
@@ -681,7 +746,7 @@ private fun QuotaWindowRow(
             provider = ImageProvider(barBitmap),
             contentDescription = null,
             contentScale = ContentScale.FillBounds,
-            modifier = GlanceModifier.fillMaxWidth().height(4.dp)
+            modifier = GlanceModifier.fillMaxWidth().height(barHeight)
         )
     }
 }
@@ -692,16 +757,13 @@ private fun TokenBreakdownCell(
     count: Long,
     modifier: GlanceModifier = GlanceModifier
 ) {
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
+    Column(modifier = modifier) {
         Text(
-            text = "$label ",
+            text = label,
             style = AgyaWidgetTypography.labelSmall.copy(
                 color = GlanceTheme.colors.onSurfaceVariant,
                 fontWeight = FontWeight.Normal,
-                fontSize = 10.sp
+                fontSize = 9.sp
             ),
             maxLines = 1
         )
@@ -717,52 +779,128 @@ private fun TokenBreakdownCell(
     }
 }
 
-private fun renderLinearQuotaBarBitmap(
+/**
+ * Renders a 4x-supersampled MD3 Expressive wavy progress indicator matching the target
+ * dp aspect ratio of 2x2 (94x9dp) and 4x2 (96x11dp).
+ */
+private fun renderWavyQuotaBarBitmap(
     fraction: Float,
     hasQuota: Boolean,
     isExhausted: Boolean,
+    isWide4x2: Boolean,
     trackColorArgb: Int,
     activeColorArgb: Int
 ): Bitmap {
-    val widthPx = 240
-    val heightPx = 12
+    val scale = 4f
+    val targetWidthDp = if (isWide4x2) 96f else 94f
+    val targetHeightDp = if (isWide4x2) 11f else 9f
+
+    val widthPx = (targetWidthDp * scale).toInt()
+    val heightPx = (targetHeightDp * scale).toInt()
     val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
-    val radius = heightPx / 2f
 
-    val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-        color = if (isExhausted) {
-            (activeColorArgb and 0x00FFFFFF) or (0x40 shl 24)
-        } else {
-            (trackColorArgb and 0x00FFFFFF) or (0x59 shl 24)
-        }
-    }
-    canvas.drawRoundRect(RectF(0f, 0f, widthPx.toFloat(), heightPx.toFloat()), radius, radius, trackPaint)
+    val strokePx = (if (isWide4x2) 3.5f else 3.0f) * scale
+    val trackStrokePx = strokePx * 0.85f
+    val halfStroke = strokePx / 2f
+    val halfTrackStroke = trackStrokePx / 2f
+    val amplitudePx = (if (isWide4x2) 2.75f else 2.25f) * scale
+    val wavelengthPx = (if (isWide4x2) 20f else 18f) * scale
+    val stopGapPx = (if (isWide4x2) 4.0f else 3.5f) * scale
 
-    if (hasQuota && !isExhausted && fraction > 0f) {
-        val fillWidth = (widthPx * fraction.coerceIn(0f, 1f)).coerceAtLeast(heightPx.toFloat())
-        val activePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = activeColorArgb
-        }
-        canvas.drawRoundRect(RectF(0f, 0f, fillWidth, heightPx.toFloat()), radius, radius, activePaint)
-    } else if (isExhausted) {
-        val capPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = activeColorArgb
-        }
-        canvas.drawRoundRect(RectF(0f, 0f, heightPx.toFloat(), heightPx.toFloat()), radius, radius, capPaint)
-    }
+    val centerY = heightPx / 2f
+    val marginX = 2f
+    val startX = halfStroke + marginX
+    val endX = widthPx - halfStroke - marginX
+    val usableWidth = (endX - startX).coerceAtLeast(1f)
+    val clampedFraction = fraction.coerceIn(0f, 1f)
+    val progressX = startX + usableWidth * clampedFraction
 
-    // Subtle 25% low-quota threshold marker
-    if (hasQuota) {
-        val markerX = widthPx * 0.25f
-        val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = (trackColorArgb and 0x00FFFFFF) or (0x99 shl 24)
+    when {
+        !hasQuota -> {
+            val dottedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 2.5f * scale
+                strokeCap = Paint.Cap.ROUND
+                color = (trackColorArgb and 0x00FFFFFF) or (0x66 shl 24)
+                pathEffect = DashPathEffect(floatArrayOf(1f, 5.5f * scale), 0f)
+            }
+            canvas.drawLine(startX, centerY, endX, centerY, dottedPaint)
         }
-        canvas.drawRect(markerX - 1f, 0f, markerX + 1f, heightPx.toFloat(), tickPaint)
+        isExhausted -> {
+            val dashedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = trackStrokePx
+                strokeCap = Paint.Cap.ROUND
+                color = (activeColorArgb and 0x00FFFFFF) or (0x59 shl 24)
+                pathEffect = DashPathEffect(floatArrayOf(4f * scale, 4f * scale), 0f)
+            }
+            canvas.drawLine(startX, centerY, endX, centerY, dashedPaint)
+
+            val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.FILL
+                color = activeColorArgb
+            }
+            canvas.drawCircle(startX, centerY, halfStroke, dotPaint)
+        }
+        else -> {
+            val isFull = clampedFraction >= 0.995f
+            val waveEndX = if (isFull) {
+                endX
+            } else {
+                (progressX - stopGapPx / 2f - halfStroke).coerceAtLeast(startX)
+            }
+
+            // Smooth sinusoidal active wave
+            val wavePath = Path()
+            val stepPx = 2f
+            val twoPiOverLambda = (2.0 * Math.PI / wavelengthPx).toFloat()
+            wavePath.moveTo(startX, centerY)
+            var x = startX + stepPx
+            while (x < waveEndX) {
+                val y = centerY - amplitudePx * sin((x - startX) * twoPiOverLambda)
+                wavePath.lineTo(x, y)
+                x += stepPx
+            }
+            val endY = centerY - amplitudePx * sin((waveEndX - startX) * twoPiOverLambda)
+            wavePath.lineTo(waveEndX, endY)
+
+            val activePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = strokePx
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+                color = activeColorArgb
+            }
+            canvas.drawPath(wavePath, activePaint)
+
+            // Remaining flat track with clean stop-gap
+            if (!isFull) {
+                val trackStartX = maxOf(
+                    progressX + stopGapPx / 2f + halfTrackStroke,
+                    waveEndX + halfStroke + stopGapPx + halfTrackStroke
+                )
+                if (trackStartX <= endX) {
+                    val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE
+                        strokeWidth = trackStrokePx
+                        strokeCap = Paint.Cap.ROUND
+                        color = (trackColorArgb and 0x00FFFFFF) or (0x55 shl 24)
+                    }
+                    canvas.drawLine(trackStartX, centerY, endX, centerY, trackPaint)
+
+                    // Subtle 25% threshold dot on unfilled track
+                    val thresholdX = startX + usableWidth * 0.25f
+                    if (thresholdX >= trackStartX && thresholdX <= endX) {
+                        val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            style = Paint.Style.FILL
+                            color = (trackColorArgb and 0x00FFFFFF) or (0x99 shl 24)
+                        }
+                        canvas.drawCircle(thresholdX, centerY, 1.5f * scale, tickPaint)
+                    }
+                }
+            }
+        }
     }
 
     return bitmap

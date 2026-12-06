@@ -40,6 +40,10 @@ import com.androidworkspace.ui.theme.SemanticSuccessContainerDark
 import com.androidworkspace.ui.theme.SemanticSuccessContainerLight
 import com.androidworkspace.ui.theme.SemanticSuccessDark
 import com.androidworkspace.ui.theme.SemanticSuccessLight
+import java.text.DateFormat
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 
 val AgyaGlanceColorProviders = ColorProviders(
@@ -267,5 +271,23 @@ fun formatCompactResetCountdown(resetsAtEpochMs: Long, nowMs: Long = System.curr
         hours >= 24 -> "${hours / 24}d${hours % 24}h"
         hours > 0 -> "${hours}h${minutes}m"
         else -> "${minutes.coerceAtLeast(1)}m"
+    }
+}
+
+fun formatLastRefreshedStamp(
+    refreshedMs: Long,
+    nowMs: Long = System.currentTimeMillis()
+): String {
+    if (refreshedMs <= 0L) return "Tap Refresh"
+    val calNow = Calendar.getInstance().apply { timeInMillis = nowMs }
+    val calRef = Calendar.getInstance().apply { timeInMillis = refreshedMs }
+    val sameDay = calNow.get(Calendar.YEAR) == calRef.get(Calendar.YEAR) &&
+        calNow.get(Calendar.DAY_OF_YEAR) == calRef.get(Calendar.DAY_OF_YEAR)
+    return if (sameDay) {
+        val timeFmt = DateFormat.getTimeInstance(DateFormat.SHORT, Locale.getDefault())
+        "↻ ${timeFmt.format(Date(refreshedMs))}"
+    } else {
+        val dateFmt = SimpleDateFormat("MMM d", Locale.getDefault())
+        "↻ ${dateFmt.format(Date(refreshedMs))}"
     }
 }

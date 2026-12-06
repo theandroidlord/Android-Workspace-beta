@@ -48,19 +48,19 @@ object WidgetSyncManager {
         val authManager = AuthManager(appContext)
         val homeDir = EnvironmentBootstrapper(appContext).homeDir
 
-        // 1. Accumulate live completed turn tokens into today's persistent daily counter
+        // 1. Silently accumulate live completed turn tokens into today's persistent daily counter
+        // (no automatic widget UI update; user taps Refresh to update widget on demand)
         scope.launch {
             streamManager.turnTokenUsageEvents.collect { turnUsage ->
                 storeMutex.withLock {
                     val current = WidgetStateStore.readSnapshot(appContext)
                     val updated = WidgetStateStore.accumulateDailyTurn(current, turnUsage)
                     WidgetStateStore.writeSnapshot(appContext, updated)
-                    updateWidgets(appContext)
                 }
             }
         }
 
-        // 2. Sync quota, active model, session tokens, and auth/setup flags
+        // 2. Silently persist quota, active model, session tokens, and auth/setup flags
         scope.launch {
             combine(
                 streamManager.activeModel,
@@ -93,7 +93,6 @@ object WidgetSyncManager {
                             quotaRefreshedMs = slice.quotaRefreshedMs
                         )
                         WidgetStateStore.writeSnapshot(appContext, updated)
-                        updateWidgets(appContext)
                     }
                 }
         }
@@ -161,6 +160,9 @@ object WidgetSyncManager {
                 else -> WidgetRefreshState.ERROR
             }
 
+            val streamManager = StreamJsonManager.getInstance(appContext)
+            val resolvedModel = streamManager.activeModel.value?.takeIf { it.isNotBlank() }
+                ?: appSettings.selectedModel.value
             storeMutex.withLock {
                 val cur = WidgetStateStore.readSnapshot(appContext)
                 WidgetStateStore.writeSnapshot(
@@ -169,6 +171,7 @@ object WidgetSyncManager {
                         updatedAtMs = System.currentTimeMillis(),
                         setupCompleted = appSettings.setupCompleted.value,
                         hasCredentials = authManager.hasSavedCredentials(homeDir),
+                        activeModel = resolvedModel,
                         quotaGroups = WidgetStateStore.mapQuotaGroups(latestQuota),
                         quotaRefreshedMs = latestQuota.lastRefreshedMs,
                         refreshState = targetState,
