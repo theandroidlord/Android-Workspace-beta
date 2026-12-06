@@ -267,24 +267,26 @@ private fun CompactM3QuotaWidget(
             modifier = GlanceModifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            WorkSpaceSquircleLogo(size = 18.dp, contentDescription = "Android WorkSpace")
-            Spacer(GlanceModifier.width(6.dp))
-            Text(
-                text = groupLabel,
-                style = AgyaWidgetTypography.labelMedium.copy(
-                    color = GlanceTheme.colors.onSurface,
-                    fontWeight = FontWeight.Bold
-                ),
-                maxLines = 1,
-                modifier = GlanceModifier.defaultWeight()
-            )
+            WorkSpaceSquircleLogo(size = 24.dp, contentDescription = "Android WorkSpace")
+            Spacer(GlanceModifier.width(5.dp))
+            Box(
+                modifier = GlanceModifier.defaultWeight(),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                WidgetTitleShadowBadge(
+                    title = groupLabel,
+                    fontSizeSp = 12f,
+                    horizontalPadding = 6.dp,
+                    verticalPadding = 3.dp
+                )
+            }
             Spacer(GlanceModifier.width(4.dp))
             Box(
                 modifier = GlanceModifier
                     .background(refreshPill.colors.container)
                     .cornerRadius(AgyaWidgetShapes.pillRadius)
                     .let { base -> if (refreshPill.action != null) base.clickable(refreshPill.action) else base }
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
                     .semantics { contentDescription = refreshPill.semanticDesc },
                 contentAlignment = Alignment.Center
             ) {
@@ -379,7 +381,7 @@ private fun CompactM3QuotaWidget(
                 text = pillLabel,
                 style = AgyaWidgetTypography.labelSmall.copy(
                     color = pillFg,
-                    fontWeight = FontWeight.Medium
+                    fontWeight = FontWeight.Bold
                 ),
                 maxLines = 1
             )
@@ -410,22 +412,24 @@ private fun WideM3QuotaWidget(
             .agyaWidgetRoot(padding = 12.dp)
             .clickable(primaryAction)
     ) {
-        // Header: Brand squircle + M3 title + Tonal status/refresh pill
+        // Header: Brand squircle + shadowed custom-font title badge + Tonal status/refresh pill
         Row(
             modifier = GlanceModifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            WorkSpaceSquircleLogo(size = 22.dp, contentDescription = "Android WorkSpace")
+            WorkSpaceSquircleLogo(size = 28.dp, contentDescription = "Android WorkSpace")
             Spacer(GlanceModifier.width(8.dp))
-            Text(
-                text = groupLabel,
-                style = AgyaWidgetTypography.titleSmall.copy(
-                    color = GlanceTheme.colors.onSurface,
-                    fontWeight = FontWeight.Bold
-                ),
-                maxLines = 1,
-                modifier = GlanceModifier.defaultWeight()
-            )
+            Box(
+                modifier = GlanceModifier.defaultWeight(),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                WidgetTitleShadowBadge(
+                    title = groupLabel,
+                    fontSizeSp = 14f,
+                    horizontalPadding = 9.dp,
+                    verticalPadding = 4.dp
+                )
+            }
             Spacer(GlanceModifier.width(8.dp))
             Row(
                 modifier = GlanceModifier
@@ -447,7 +451,7 @@ private fun WideM3QuotaWidget(
                     text = refreshPill.label,
                     style = AgyaWidgetTypography.labelSmall.copy(
                         color = refreshPill.colors.onContainer,
-                        fontWeight = FontWeight.Medium
+                        fontWeight = FontWeight.Bold
                     ),
                     maxLines = 1
                 )
@@ -536,7 +540,8 @@ private fun WideM3QuotaWidget(
                     Text(
                         text = "Used Today",
                         style = AgyaWidgetTypography.labelSmall.copy(
-                            color = GlanceTheme.colors.onSecondaryContainer
+                            color = GlanceTheme.colors.onSecondaryContainer,
+                            fontWeight = FontWeight.Bold
                         ),
                         maxLines = 1,
                         modifier = GlanceModifier.defaultWeight()
@@ -546,7 +551,8 @@ private fun WideM3QuotaWidget(
                             text = "${dailyCounters.turnCount}t",
                             style = AgyaWidgetTypography.labelSmall.copy(
                                 color = GlanceTheme.colors.onSecondaryContainer,
-                                fontSize = 10.sp
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
                             ),
                             maxLines = 1
                         )
@@ -768,7 +774,7 @@ private fun M3QuotaWindowRow(
                 style = AgyaWidgetTypography.labelSmall.copy(
                     color = GlanceTheme.colors.onSurfaceVariant,
                     fontSize = if (isWide4x2) 11.sp else 10.sp,
-                    fontWeight = FontWeight.Medium
+                    fontWeight = FontWeight.Bold
                 ),
                 maxLines = 1
             )
@@ -793,7 +799,7 @@ private fun M3QuotaWindowRow(
                 style = AgyaWidgetTypography.labelSmall.copy(
                     color = GlanceTheme.colors.onSurfaceVariant,
                     fontSize = 10.sp,
-                    fontWeight = FontWeight.Normal
+                    fontWeight = FontWeight.Medium
                 ),
                 maxLines = 1
             )
@@ -824,7 +830,7 @@ private fun TokenBreakdownCell(
             text = label,
             style = AgyaWidgetTypography.labelSmall.copy(
                 color = GlanceTheme.colors.onSecondaryContainer,
-                fontWeight = FontWeight.Normal,
+                fontWeight = FontWeight.Medium,
                 fontSize = 10.sp
             ),
             maxLines = 1

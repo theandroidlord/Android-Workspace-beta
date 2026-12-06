@@ -1,25 +1,37 @@
 package com.androidworkspace.widget
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.os.Build
+import androidx.annotation.FontRes
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.res.ResourcesCompat
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
 import androidx.glance.Image
 import androidx.glance.ImageProvider
+import androidx.glance.LocalContext
 import androidx.glance.appwidget.appWidgetBackground
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.background
 import androidx.glance.color.ColorProvider
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
+import androidx.glance.layout.ContentScale
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
 import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
+import androidx.glance.layout.height
 import androidx.glance.layout.padding
 import androidx.glance.layout.size
 import androidx.glance.layout.width
@@ -45,6 +57,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.ceil
 
 val AgyaGlanceColorProviders = ColorProviders(
     light = ExpressiveLightColorScheme,
@@ -175,7 +188,7 @@ fun WorkSpaceSquircleLogo(
     contentDescription: String? = null,
     modifier: GlanceModifier = GlanceModifier
 ) {
-    val innerSize = (size.value * 0.86f).dp
+    val innerSize = (size.value * 0.88f).dp
     Box(
         modifier = modifier
             .size(size)
@@ -188,6 +201,82 @@ fun WorkSpaceSquircleLogo(
             modifier = GlanceModifier.size(innerSize)
         )
     }
+}
+
+/**
+ * Renders bold widget title text using the app's custom Product Sans Bold font inside
+ * a bordered shadow-type box (`bg_widget_title_shadow_box`).
+ *
+ * RemoteViews TextView in the launcher process cannot load `res/font/*.ttf` directly, so
+ * 4x-supersampled Canvas bitmap rendering guarantees true custom typography across all launchers.
+ */
+@Composable
+fun WidgetTitleShadowBadge(
+    title: String,
+    fontSizeSp: Float,
+    horizontalPadding: Dp = 8.dp,
+    verticalPadding: Dp = 4.dp,
+    modifier: GlanceModifier = GlanceModifier
+) {
+    val glanceContext = LocalContext.current
+    val textColorArgb = GlanceTheme.colors.onSurface.getColor(glanceContext).toArgb()
+    val scale = 4f
+    val titleBitmap = remember(title, textColorArgb, fontSizeSp) {
+        renderWidgetCustomFontBitmap(
+            context = glanceContext,
+            text = title,
+            fontResId = R.font.product_sans_bold,
+            fontSizeSp = fontSizeSp,
+            textColorArgb = textColorArgb,
+            scale = scale
+        )
+    }
+    val widthDp = (titleBitmap.width / scale).dp
+    val heightDp = (titleBitmap.height / scale).dp
+
+    Box(
+        modifier = modifier
+            .background(ImageProvider(R.drawable.bg_widget_title_shadow_box))
+            .padding(horizontal = horizontalPadding, vertical = verticalPadding)
+            .semantics { contentDescription = title },
+        contentAlignment = Alignment.Center
+    ) {
+        Image(
+            provider = ImageProvider(titleBitmap),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = GlanceModifier
+                .width(widthDp)
+                .height(heightDp)
+        )
+    }
+}
+
+private fun renderWidgetCustomFontBitmap(
+    context: Context,
+    text: String,
+    @FontRes fontResId: Int,
+    fontSizeSp: Float,
+    textColorArgb: Int,
+    scale: Float = 4f
+): Bitmap {
+    val typeface = runCatching {
+        ResourcesCompat.getFont(context, fontResId)
+    }.getOrNull() ?: Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = textColorArgb
+        textSize = fontSizeSp * scale
+        this.typeface = typeface
+        isSubpixelText = true
+    }
+    val fm = paint.fontMetrics
+    val textWidth = ceil(paint.measureText(text).toDouble()).toInt().coerceAtLeast(1)
+    val textHeight = ceil((fm.descent - fm.ascent).toDouble()).toInt().coerceAtLeast(1)
+    val bitmap = Bitmap.createBitmap(textWidth, textHeight, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    canvas.drawText(text, 0f, -fm.ascent, paint)
+    return bitmap
 }
 
 @Composable

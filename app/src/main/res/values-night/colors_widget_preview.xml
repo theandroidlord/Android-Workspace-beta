@@ -10,4 +10,7 @@
     <color name="widget_preview_tertiary">#D0BCFF</color>
     <color name="widget_preview_track">#458E9099</color>
     <color name="widget_preview_outline">#338E9099</color>
+    <color name="widget_title_box_bg">#232732</color>
+    <color name="widget_title_box_border">#4D8E9099</color>
+    <color name="widget_title_box_shadow">#66000000</color>
 </resources>
