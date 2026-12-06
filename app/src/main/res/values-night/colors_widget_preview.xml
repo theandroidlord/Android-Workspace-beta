@@ -6,4 +6,5 @@
     <color name="widget_preview_on_surface_variant">#C4C6D0</color>
     <color name="widget_preview_primary">#A8C7FA</color>
     <color name="widget_preview_track">#558E9099</color>
+    <color name="widget_preview_outline">#338E9099</color>
 </resources>
