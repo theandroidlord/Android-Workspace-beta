@@ -25,6 +25,27 @@ enum class QuotaWindowKind {
     UNKNOWN
 }
 
+enum class WidgetModelFamily {
+    GEMINI,
+    CLAUDE_GPT
+}
+
+data class DailyTokenCounters(
+    val inputTokens: Long = 0L,
+    val outputTokens: Long = 0L,
+    val thinkingTokens: Long = 0L,
+    val totalTokens: Long = 0L,
+    val turnCount: Int = 0
+) {
+    fun addTurn(usage: TokenUsage): DailyTokenCounters = copy(
+        inputTokens = inputTokens + usage.inputTokens.coerceAtLeast(0),
+        outputTokens = outputTokens + usage.outputTokens.coerceAtLeast(0),
+        thinkingTokens = thinkingTokens + usage.thinkingTokens.coerceAtLeast(0),
+        totalTokens = totalTokens + usage.totalTokens.coerceAtLeast(0),
+        turnCount = turnCount + 1
+    )
+}
+
 data class WidgetQuotaWindow(
     val label: String = "",
     val remainingFraction: Float = -1f,
@@ -55,27 +76,28 @@ data class WidgetQuotaGroup(
 }
 
 /**
- * Persisted, process-death-safe snapshot for the Android WorkSpace Quota & Daily Tokens widget.
+ * Persisted, process-death-safe snapshot for Gemini & Claude/GPT Quota + Daily Token widgets.
  * Uses org.json + atomic file replacement (zero reflection, R8-safe).
  */
 data class WidgetStateSnapshot(
-    val schemaVersion: Int = 3,
+    val schemaVersion: Int = 4,
     val updatedAtMs: Long = 0L,
     val setupCompleted: Boolean = false,
     val hasCredentials: Boolean = false,
     val activeModel: String = "",
     val dailyDate: String = "",
-    val dailyInputTokens: Long = 0L,
-    val dailyOutputTokens: Long = 0L,
-    val dailyThinkingTokens: Long = 0L,
-    val dailyTotalTokens: Long = 0L,
-    val dailyTurnCount: Int = 0,
-    val sessionTotalTokens: Int = 0,
+    val dailyGemini: DailyTokenCounters = DailyTokenCounters(),
+    val dailyClaude: DailyTokenCounters = DailyTokenCounters(),
     val quotaGroups: List<WidgetQuotaGroup> = emptyList(),
     val quotaRefreshedMs: Long = 0L,
     val refreshState: WidgetRefreshState = WidgetRefreshState.IDLE,
     val refreshStateUpdatedAtMs: Long = 0L
-)
+) {
+    fun dailyCountersFor(family: WidgetModelFamily): DailyTokenCounters = when (family) {
+        WidgetModelFamily.GEMINI -> dailyGemini
+        WidgetModelFamily.CLAUDE_GPT -> dailyClaude
+    }
+}
 
 object WidgetStateStore {
     private const val TAG = "WidgetStateStore"
@@ -132,6 +154,23 @@ object WidgetStateStore {
         }
     }
 
+    fun classifyModelFamily(modelName: String): WidgetModelFamily {
+        val lower = modelName.lowercase()
+        return if (
+            lower.contains("claude") ||
+            lower.contains("gpt") ||
+            lower.contains("sonnet") ||
+            lower.contains("opus") ||
+            lower.contains("haiku") ||
+            lower.contains("o1") ||
+            lower.contains("o3")
+        ) {
+            WidgetModelFamily.CLAUDE_GPT
+        } else {
+            WidgetModelFamily.GEMINI
+        }
+    }
+
     internal fun reconcileStaleRefreshState(
         snapshot: WidgetStateSnapshot,
         nowMs: Long = System.currentTimeMillis()
@@ -153,20 +192,24 @@ object WidgetStateStore {
     internal fun accumulateDailyTurn(
         current: WidgetStateSnapshot,
         turnUsage: TokenUsage,
+        modelName: String,
         today: String = todayKey(),
         nowMs: Long = System.currentTimeMillis()
     ): WidgetStateSnapshot {
         val base = rolloverDailyIfNeeded(current, today)
         if (turnUsage.totalTokens <= 0) return base
-        return base.copy(
-            updatedAtMs = nowMs,
-            dailyDate = today,
-            dailyInputTokens = base.dailyInputTokens + turnUsage.inputTokens.coerceAtLeast(0),
-            dailyOutputTokens = base.dailyOutputTokens + turnUsage.outputTokens.coerceAtLeast(0),
-            dailyThinkingTokens = base.dailyThinkingTokens + turnUsage.thinkingTokens.coerceAtLeast(0),
-            dailyTotalTokens = base.dailyTotalTokens + turnUsage.totalTokens.coerceAtLeast(0),
-            dailyTurnCount = base.dailyTurnCount + 1
-        )
+        return when (classifyModelFamily(modelName)) {
+            WidgetModelFamily.GEMINI -> base.copy(
+                updatedAtMs = nowMs,
+                dailyDate = today,
+                dailyGemini = base.dailyGemini.addTurn(turnUsage)
+            )
+            WidgetModelFamily.CLAUDE_GPT -> base.copy(
+                updatedAtMs = nowMs,
+                dailyDate = today,
+                dailyClaude = base.dailyClaude.addTurn(turnUsage)
+            )
+        }
     }
 
     internal fun rolloverDailyIfNeeded(
@@ -176,34 +219,26 @@ object WidgetStateStore {
         if (snapshot.dailyDate == today) return snapshot
         return snapshot.copy(
             dailyDate = today,
-            dailyInputTokens = 0L,
-            dailyOutputTokens = 0L,
-            dailyThinkingTokens = 0L,
-            dailyTotalTokens = 0L,
-            dailyTurnCount = 0
+            dailyGemini = DailyTokenCounters(),
+            dailyClaude = DailyTokenCounters()
         )
     }
 
-    fun selectQuotaGroup(
+    fun selectQuotaGroupForFamily(
         groups: List<WidgetQuotaGroup>,
-        activeModel: String
+        family: WidgetModelFamily
     ): WidgetQuotaGroup? {
         if (groups.isEmpty()) return null
-        val lowerModel = activeModel.lowercase()
-        val matched = when {
-            lowerModel.contains("claude") || lowerModel.contains("gpt") ||
-                lowerModel.contains("sonnet") || lowerModel.contains("opus") ->
-                groups.firstOrNull {
-                    val g = it.groupName.lowercase()
-                    g.contains("claude") || g.contains("gpt")
-                }
-            lowerModel.contains("gemini") || lowerModel.contains("hydrogen") ->
-                groups.firstOrNull { it.groupName.lowercase().contains("gemini") }
-            else -> null
+        return when (family) {
+            WidgetModelFamily.GEMINI -> groups.firstOrNull {
+                val g = it.groupName.lowercase()
+                g.contains("gemini") || g.contains("hydrogen")
+            }
+            WidgetModelFamily.CLAUDE_GPT -> groups.firstOrNull {
+                val g = it.groupName.lowercase()
+                g.contains("claude") || g.contains("gpt")
+            }
         }
-        return matched
-            ?: groups.filter { it.hasValidQuota }.minByOrNull { it.effectiveFraction }
-            ?: groups.firstOrNull()
     }
 
     internal fun classifyQuotaWindow(
@@ -302,6 +337,25 @@ object WidgetStateStore {
         )
     }
 
+    private fun countersToJson(c: DailyTokenCounters): JSONObject = JSONObject().apply {
+        put("inputTokens", c.inputTokens)
+        put("outputTokens", c.outputTokens)
+        put("thinkingTokens", c.thinkingTokens)
+        put("totalTokens", c.totalTokens)
+        put("turnCount", c.turnCount)
+    }
+
+    private fun countersFromJson(obj: JSONObject?): DailyTokenCounters {
+        if (obj == null) return DailyTokenCounters()
+        return DailyTokenCounters(
+            inputTokens = obj.optLong("inputTokens", 0L),
+            outputTokens = obj.optLong("outputTokens", 0L),
+            thinkingTokens = obj.optLong("thinkingTokens", 0L),
+            totalTokens = obj.optLong("totalTokens", 0L),
+            turnCount = obj.optInt("turnCount", 0)
+        )
+    }
+
     internal fun toJson(s: WidgetStateSnapshot): String {
         val root = JSONObject().apply {
             put("schemaVersion", s.schemaVersion)
@@ -310,12 +364,8 @@ object WidgetStateStore {
             put("hasCredentials", s.hasCredentials)
             put("activeModel", s.activeModel)
             put("dailyDate", s.dailyDate)
-            put("dailyInputTokens", s.dailyInputTokens)
-            put("dailyOutputTokens", s.dailyOutputTokens)
-            put("dailyThinkingTokens", s.dailyThinkingTokens)
-            put("dailyTotalTokens", s.dailyTotalTokens)
-            put("dailyTurnCount", s.dailyTurnCount)
-            put("sessionTotalTokens", s.sessionTotalTokens)
+            put("dailyGemini", countersToJson(s.dailyGemini))
+            put("dailyClaude", countersToJson(s.dailyClaude))
             put("quotaRefreshedMs", s.quotaRefreshedMs)
             put("refreshState", s.refreshState.name)
             put("refreshStateUpdatedAtMs", s.refreshStateUpdatedAtMs)
@@ -325,12 +375,8 @@ object WidgetStateStore {
                         put("groupName", g.groupName)
                         put("remainingFraction", g.remainingFraction.toDouble())
                         put("resetsAtEpochMs", g.resetsAtEpochMs)
-                        g.fiveHour?.let { w ->
-                            put("fiveHour", windowToJson(w))
-                        }
-                        g.weekly?.let { w ->
-                            put("weekly", windowToJson(w))
-                        }
+                        g.fiveHour?.let { put("fiveHour", windowToJson(it)) }
+                        g.weekly?.let { put("weekly", windowToJson(it)) }
                     })
                 }
             })
@@ -375,18 +421,14 @@ object WidgetStateStore {
         }.getOrDefault(WidgetRefreshState.IDLE)
 
         return WidgetStateSnapshot(
-            schemaVersion = obj.optInt("schemaVersion", 3),
+            schemaVersion = obj.optInt("schemaVersion", 4),
             updatedAtMs = obj.optLong("updatedAtMs", 0L),
             setupCompleted = obj.optBoolean("setupCompleted", false),
             hasCredentials = obj.optBoolean("hasCredentials", false),
             activeModel = obj.optString("activeModel", ""),
             dailyDate = obj.optString("dailyDate", ""),
-            dailyInputTokens = obj.optLong("dailyInputTokens", 0L),
-            dailyOutputTokens = obj.optLong("dailyOutputTokens", 0L),
-            dailyThinkingTokens = obj.optLong("dailyThinkingTokens", 0L),
-            dailyTotalTokens = obj.optLong("dailyTotalTokens", 0L),
-            dailyTurnCount = obj.optInt("dailyTurnCount", 0),
-            sessionTotalTokens = obj.optInt("sessionTotalTokens", 0),
+            dailyGemini = countersFromJson(obj.optJSONObject("dailyGemini")),
+            dailyClaude = countersFromJson(obj.optJSONObject("dailyClaude")),
             quotaGroups = quotaGroups,
             quotaRefreshedMs = obj.optLong("quotaRefreshedMs", 0L),
             refreshState = refreshState,

@@ -78,15 +78,27 @@
         </provider>
 
         <receiver
-            android:name=".widget.TokenQuotaWidgetReceiver"
+            android:name=".widget.GeminiQuotaWidgetReceiver"
             android:exported="true"
-            android:label="@string/widget_quota_name">
+            android:label="@string/widget_gemini_name">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
-                android:resource="@xml/widget_token_quota_info" />
+                android:resource="@xml/widget_gemini_quota_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.ClaudeQuotaWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_claude_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_claude_quota_info" />
         </receiver>
     </application>
 

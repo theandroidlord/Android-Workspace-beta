@@ -46,11 +46,21 @@ import androidx.glance.text.Text
 import com.androidworkspace.R
 import kotlin.math.sin
 
-class TokenQuotaWidgetReceiver : GlanceAppWidgetReceiver() {
-    override val glanceAppWidget: GlanceAppWidget = TokenQuotaWidget()
+class GeminiQuotaWidgetReceiver : GlanceAppWidgetReceiver() {
+    override val glanceAppWidget: GlanceAppWidget = GeminiQuotaWidget()
 }
 
-class TokenQuotaWidget : GlanceAppWidget() {
+class ClaudeQuotaWidgetReceiver : GlanceAppWidgetReceiver() {
+    override val glanceAppWidget: GlanceAppWidget = ClaudeQuotaWidget()
+}
+
+class GeminiQuotaWidget : BaseFamilyQuotaWidget(WidgetModelFamily.GEMINI)
+
+class ClaudeQuotaWidget : BaseFamilyQuotaWidget(WidgetModelFamily.CLAUDE_GPT)
+
+abstract class BaseFamilyQuotaWidget(
+    private val family: WidgetModelFamily
+) : GlanceAppWidget() {
 
     companion object {
         private val SIZE_2X2 = DpSize(110.dp, 110.dp)
@@ -63,7 +73,11 @@ class TokenQuotaWidget : GlanceAppWidget() {
         val snapshot = WidgetStateStore.readSnapshot(context)
         provideContent {
             AgyaWidgetTheme {
-                TokenQuotaContent(context = context, snapshot = snapshot)
+                FamilyQuotaWidgetContent(
+                    context = context,
+                    snapshot = snapshot,
+                    family = family
+                )
             }
         }
     }
@@ -78,25 +92,31 @@ private data class RefreshPillSpec(
 )
 
 @Composable
-private fun TokenQuotaContent(
+private fun FamilyQuotaWidgetContent(
     context: Context,
-    snapshot: WidgetStateSnapshot
+    snapshot: WidgetStateSnapshot,
+    family: WidgetModelFamily
 ) {
     val size = LocalSize.current
     val glanceContext = LocalContext.current
     val isWide4x2 = size.width >= 215.dp
     val isAuthenticated = snapshot.setupCompleted && snapshot.hasCredentials
 
-    val selectedGroup = WidgetStateStore.selectQuotaGroup(
+    val selectedGroup = WidgetStateStore.selectQuotaGroupForFamily(
         groups = snapshot.quotaGroups,
-        activeModel = snapshot.activeModel
+        family = family
     )
+    val dailyCounters = snapshot.dailyCountersFor(family)
 
+    val defaultTitle = when (family) {
+        WidgetModelFamily.GEMINI -> "Gemini"
+        WidgetModelFamily.CLAUDE_GPT -> "Claude / GPT"
+    }
     val groupLabel = selectedGroup?.groupName
         ?.replace(" Models", "", ignoreCase = true)
         ?.replace(" models", "", ignoreCase = true)
-        ?.ifBlank { "Quota" }
-        ?: snapshot.activeModel.ifBlank { "WorkSpace" }
+        ?.ifBlank { defaultTitle }
+        ?: defaultTitle
 
     val primaryAction = if (isAuthenticated) {
         WidgetDeepLinkRouter.activityAction(context, "/usage")
@@ -121,6 +141,7 @@ private fun TokenQuotaContent(
     if (isWide4x2) {
         WideQuotaAndDailyTokens4x2(
             snapshot = snapshot,
+            dailyCounters = dailyCounters,
             groupLabel = groupLabel,
             isAuthenticated = isAuthenticated,
             fiveHour = fiveHourWindow,
@@ -135,6 +156,7 @@ private fun TokenQuotaContent(
     } else {
         CompactQuotaAndDailyTokens2x2(
             snapshot = snapshot,
+            dailyCounters = dailyCounters,
             groupLabel = groupLabel,
             isAuthenticated = isAuthenticated,
             fiveHour = fiveHourWindow,
@@ -220,6 +242,7 @@ private fun buildRefreshPillSpec(
 @Composable
 private fun CompactQuotaAndDailyTokens2x2(
     snapshot: WidgetStateSnapshot,
+    dailyCounters: DailyTokenCounters,
     groupLabel: String,
     isAuthenticated: Boolean,
     fiveHour: WidgetQuotaWindow?,
@@ -236,7 +259,6 @@ private fun CompactQuotaAndDailyTokens2x2(
             .agyaWidgetRoot(padding = 7.dp)
             .clickable(primaryAction)
     ) {
-        // Header: 18dp Squircle + Group Label + Compact Icon-Only Refresh Pill
         Row(
             modifier = GlanceModifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
@@ -273,7 +295,6 @@ private fun CompactQuotaAndDailyTokens2x2(
 
         Spacer(GlanceModifier.height(4.dp))
 
-        // Middle: Both 5h and Weekly Wavy Quota Bars
         Column(
             modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
             verticalAlignment = Alignment.CenterVertically
@@ -305,8 +326,7 @@ private fun CompactQuotaAndDailyTokens2x2(
 
         Spacer(GlanceModifier.height(3.dp))
 
-        // Bottom Daily Token / Recovery Pill
-        val hasDailyUsage = snapshot.dailyTotalTokens > 0L
+        val hasDailyUsage = dailyCounters.totalTokens > 0L
         val showSetupPill = !snapshot.setupCompleted && !hasDailyUsage
         val showOfflinePill = !isAuthenticated && !hasDailyUsage
         val isRecovery = showSetupPill || showOfflinePill
@@ -324,12 +344,12 @@ private fun CompactQuotaAndDailyTokens2x2(
         val pillLabel = when {
             showSetupPill -> "Finish setup"
             showOfflinePill -> "Offline · Sign in"
-            else -> "Today: ${formatCompactCount(snapshot.dailyTotalTokens)}"
+            else -> "Today: ${formatCompactCount(dailyCounters.totalTokens)}"
         }
         val pillSemanticDesc = when {
             showSetupPill -> "Setup incomplete. Tap to finish setup"
             showOfflinePill -> "Offline. Tap to sign in"
-            else -> "Used today: ${snapshot.dailyTotalTokens} tokens"
+            else -> "Used today for $groupLabel: ${dailyCounters.totalTokens} tokens"
         }
 
         Row(
@@ -366,6 +386,7 @@ private fun CompactQuotaAndDailyTokens2x2(
 @Composable
 private fun WideQuotaAndDailyTokens4x2(
     snapshot: WidgetStateSnapshot,
+    dailyCounters: DailyTokenCounters,
     groupLabel: String,
     isAuthenticated: Boolean,
     fiveHour: WidgetQuotaWindow?,
@@ -377,14 +398,13 @@ private fun WideQuotaAndDailyTokens4x2(
     warningArgb: Int,
     errorArgb: Int
 ) {
-    val hasUsage = snapshot.dailyTotalTokens > 0L || snapshot.dailyTurnCount > 0
+    val hasUsage = dailyCounters.totalTokens > 0L || dailyCounters.turnCount > 0
 
     Column(
         modifier = GlanceModifier
             .agyaWidgetRoot(padding = 8.dp)
             .clickable(primaryAction)
     ) {
-        // Header: Brand Squircle + Group Name + Interactive Refresh Pill
         Row(
             modifier = GlanceModifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
@@ -432,7 +452,6 @@ private fun WideQuotaAndDailyTokens4x2(
             modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Left Pane: Both 5h & Weekly Wavy Quota Bars + Last-Refreshed Stamp
             Column(
                 modifier = GlanceModifier
                     .width(96.dp)
@@ -478,7 +497,6 @@ private fun WideQuotaAndDailyTokens4x2(
 
             Spacer(GlanceModifier.width(8.dp))
 
-            // Right Pane: Tonal Daily Token Consumption Card
             Column(
                 modifier = GlanceModifier
                     .defaultWeight()
@@ -509,7 +527,7 @@ private fun WideQuotaAndDailyTokens4x2(
                     )
                     if (hasUsage) {
                         Text(
-                            text = "${snapshot.dailyTurnCount}t",
+                            text = "${dailyCounters.turnCount}t",
                             style = AgyaWidgetTypography.labelSmall.copy(
                                 color = GlanceTheme.colors.onSurfaceVariant,
                                 fontSize = 10.sp
@@ -584,12 +602,12 @@ private fun WideQuotaAndDailyTokens4x2(
                     else -> {
                         Row(
                             modifier = GlanceModifier.semantics {
-                                contentDescription = "${snapshot.dailyTotalTokens} tokens used today across ${snapshot.dailyTurnCount} turns"
+                                contentDescription = "${dailyCounters.totalTokens} tokens used today across ${dailyCounters.turnCount} turns"
                             },
                             verticalAlignment = Alignment.Bottom
                         ) {
                             Text(
-                                text = formatCompactCount(snapshot.dailyTotalTokens),
+                                text = formatCompactCount(dailyCounters.totalTokens),
                                 style = AgyaWidgetTypography.monoMetricHero.copy(
                                     fontSize = 16.sp,
                                     color = GlanceTheme.colors.onSurface
@@ -610,23 +628,23 @@ private fun WideQuotaAndDailyTokens4x2(
                             modifier = GlanceModifier
                                 .fillMaxWidth()
                                 .semantics {
-                                    contentDescription = "Input ${snapshot.dailyInputTokens} tokens, Output ${snapshot.dailyOutputTokens} tokens, Thinking ${snapshot.dailyThinkingTokens} tokens"
+                                    contentDescription = "Input ${dailyCounters.inputTokens} tokens, Output ${dailyCounters.outputTokens} tokens, Thinking ${dailyCounters.thinkingTokens} tokens"
                                 },
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             TokenBreakdownCell(
                                 label = "In",
-                                count = snapshot.dailyInputTokens,
+                                count = dailyCounters.inputTokens,
                                 modifier = GlanceModifier.defaultWeight()
                             )
                             TokenBreakdownCell(
                                 label = "Out",
-                                count = snapshot.dailyOutputTokens,
+                                count = dailyCounters.outputTokens,
                                 modifier = GlanceModifier.defaultWeight()
                             )
                             TokenBreakdownCell(
                                 label = "Thk",
-                                count = snapshot.dailyThinkingTokens,
+                                count = dailyCounters.thinkingTokens,
                                 modifier = GlanceModifier.defaultWeight()
                             )
                         }
@@ -851,7 +869,6 @@ private fun renderWavyQuotaBarBitmap(
                 (progressX - stopGapPx / 2f - halfStroke).coerceAtLeast(startX)
             }
 
-            // Smooth sinusoidal active wave
             val wavePath = Path()
             val stepPx = 2f
             val twoPiOverLambda = (2.0 * Math.PI / wavelengthPx).toFloat()
@@ -874,7 +891,6 @@ private fun renderWavyQuotaBarBitmap(
             }
             canvas.drawPath(wavePath, activePaint)
 
-            // Remaining flat track with clean stop-gap
             if (!isFull) {
                 val trackStartX = maxOf(
                     progressX + stopGapPx / 2f + halfTrackStroke,
@@ -889,7 +905,6 @@ private fun renderWavyQuotaBarBitmap(
                     }
                     canvas.drawLine(trackStartX, centerY, endX, centerY, trackPaint)
 
-                    // Subtle 25% threshold dot on unfilled track
                     val thresholdX = startX + usableWidth * 0.25f
                     if (thresholdX >= trackStartX && thresholdX <= endX) {
                         val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {

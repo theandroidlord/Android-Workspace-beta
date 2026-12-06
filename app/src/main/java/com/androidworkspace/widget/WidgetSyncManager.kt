@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Lightweight, process-death-safe bridge syncing Quota & Daily Token Usage to TokenQuotaWidget.
+ * Lightweight, process-death-safe bridge syncing Gemini & Claude/GPT Quota + Daily Token Usage.
  */
 object WidgetSyncManager {
     private const val TAG = "WidgetSyncManager"
@@ -48,33 +48,30 @@ object WidgetSyncManager {
         val authManager = AuthManager(appContext)
         val homeDir = EnvironmentBootstrapper(appContext).homeDir
 
-        // 1. Silently accumulate live completed turn tokens into today's persistent daily counter
-        // (no automatic widget UI update; user taps Refresh to update widget on demand)
+        // 1. Silently accumulate live completed turn tokens per model family
         scope.launch {
-            streamManager.turnTokenUsageEvents.collect { turnUsage ->
+            streamManager.turnTokenUsageEvents.collect { (turnUsage, modelName) ->
                 storeMutex.withLock {
                     val current = WidgetStateStore.readSnapshot(appContext)
-                    val updated = WidgetStateStore.accumulateDailyTurn(current, turnUsage)
+                    val updated = WidgetStateStore.accumulateDailyTurn(current, turnUsage, modelName)
                     WidgetStateStore.writeSnapshot(appContext, updated)
                 }
             }
         }
 
-        // 2. Silently persist quota, active model, session tokens, and auth/setup flags
+        // 2. Silently persist quota, active model, and auth/setup flags
         scope.launch {
             combine(
                 streamManager.activeModel,
-                streamManager.sessionTokenUsage,
                 modelRepo.quotaInfo,
                 appSettings.setupCompleted,
                 appSettings.selectedModel
-            ) { activeModel, sessionTokens, quotaInfo, setupCompleted, selectedModel ->
+            ) { activeModel, quotaInfo, setupCompleted, selectedModel ->
                 val resolvedModel = activeModel?.takeIf { it.isNotBlank() } ?: selectedModel
                 QuotaSyncSlice(
                     setupCompleted = setupCompleted,
                     hasCredentials = authManager.hasSavedCredentials(homeDir),
                     activeModel = resolvedModel,
-                    sessionTotalTokens = sessionTokens.totalTokens,
                     quotaGroups = WidgetStateStore.mapQuotaGroups(quotaInfo),
                     quotaRefreshedMs = quotaInfo.lastRefreshedMs
                 )
@@ -88,7 +85,6 @@ object WidgetSyncManager {
                             setupCompleted = slice.setupCompleted,
                             hasCredentials = slice.hasCredentials,
                             activeModel = slice.activeModel,
-                            sessionTotalTokens = slice.sessionTotalTokens,
                             quotaGroups = slice.quotaGroups,
                             quotaRefreshedMs = slice.quotaRefreshedMs
                         )
@@ -99,8 +95,8 @@ object WidgetSyncManager {
     }
 
     /**
-     * Runs a manual quota refresh: IDLE -> SYNCING -> SYNCED (for 3s) -> IDLE.
-     * Reverts to ERROR ("Retry") for 3s if CLI refresh fails, or updates offline/setup state.
+     * Runs one manual /usage refresh and updates BOTH Gemini & Claude widgets:
+     * IDLE -> SYNCING -> SYNCED (for 3s) -> IDLE.
      */
     fun requestManualRefresh(context: Context) {
         val appContext = context.applicationContext
@@ -205,18 +201,16 @@ object WidgetSyncManager {
     }
 
     suspend fun updateWidgets(context: Context) {
-        runCatching {
-            TokenQuotaWidget().updateAll(context)
-        }.onFailure {
-            Log.w(TAG, "Failed updating TokenQuotaWidget: ${it.message}")
-        }
+        runCatching { GeminiQuotaWidget().updateAll(context) }
+            .onFailure { Log.w(TAG, "Failed updating GeminiQuotaWidget: ${it.message}") }
+        runCatching { ClaudeQuotaWidget().updateAll(context) }
+            .onFailure { Log.w(TAG, "Failed updating ClaudeQuotaWidget: ${it.message}") }
     }
 
     private data class QuotaSyncSlice(
         val setupCompleted: Boolean,
         val hasCredentials: Boolean,
         val activeModel: String,
-        val sessionTotalTokens: Int,
         val quotaGroups: List<WidgetQuotaGroup>,
         val quotaRefreshedMs: Long
     )

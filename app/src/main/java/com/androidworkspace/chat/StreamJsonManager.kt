@@ -197,8 +197,8 @@ class StreamJsonManager private constructor(
     private val _latestTurnTokenUsage = MutableStateFlow(TokenUsage())
     val latestTurnTokenUsage: StateFlow<TokenUsage> = _latestTurnTokenUsage.asStateFlow()
 
-    private val _turnTokenUsageEvents = MutableSharedFlow<TokenUsage>(extraBufferCapacity = 16)
-    val turnTokenUsageEvents: SharedFlow<TokenUsage> = _turnTokenUsageEvents.asSharedFlow()
+    private val _turnTokenUsageEvents = MutableSharedFlow<Pair<TokenUsage, String>>(extraBufferCapacity = 16)
+    val turnTokenUsageEvents: SharedFlow<Pair<TokenUsage, String>> = _turnTokenUsageEvents.asSharedFlow()
     private var lastEmittedTurnUsageKey: String? = null
 
     private val _artifacts = MutableStateFlow<List<ArtifactItem>>(emptyList())
@@ -2780,7 +2780,9 @@ class StreamJsonManager private constructor(
         val key = "${latestAgent.id}:${usage.totalTokens}"
         if (key != lastEmittedTurnUsageKey) {
             lastEmittedTurnUsageKey = key
-            _turnTokenUsageEvents.tryEmit(usage)
+            val modelName = _activeModel.value?.takeIf { it.isNotBlank() }
+                ?: AppSettings.getInstance(context).selectedModel.value
+            _turnTokenUsageEvents.tryEmit(usage to modelName)
         }
     }
 

@@ -5,7 +5,6 @@ import com.androidworkspace.runtime.QuotaGroup
 import com.androidworkspace.runtime.QuotaInfo
 import com.androidworkspace.runtime.QuotaWindow
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -14,26 +13,25 @@ import org.junit.Test
 class WidgetStateStoreTest {
 
     @Test
-    fun `accumulateDailyTurn sums tokens within same day and rolls over at midnight`() {
-        val initial = WidgetStateSnapshot(dailyDate = "2026-12-05")
-        val turn1 = TokenUsage(inputTokens = 1000, outputTokens = 500, thinkingTokens = 200, totalTokens = 1700)
-        val turn2 = TokenUsage(inputTokens = 300, outputTokens = 200, thinkingTokens = 100, totalTokens = 600)
+    fun `accumulateDailyTurn tracks Gemini and Claude separately and rolls over at midnight`() {
+        val initial = WidgetStateSnapshot(dailyDate = "2026-12-06")
+        val gemTurn = TokenUsage(inputTokens = 1000, outputTokens = 500, thinkingTokens = 200, totalTokens = 1700)
+        val claudeTurn = TokenUsage(inputTokens = 300, outputTokens = 200, thinkingTokens = 100, totalTokens = 600)
 
-        val after1 = WidgetStateStore.accumulateDailyTurn(initial, turn1, today = "2026-12-05")
-        val after2 = WidgetStateStore.accumulateDailyTurn(after1, turn2, today = "2026-12-05")
+        val afterGem = WidgetStateStore.accumulateDailyTurn(initial, gemTurn, "gemini-4-hydrogen-medium", today = "2026-12-06")
+        val afterBoth = WidgetStateStore.accumulateDailyTurn(afterGem, claudeTurn, "claude-3.7-sonnet", today = "2026-12-06")
 
-        assertEquals("2026-12-05", after2.dailyDate)
-        assertEquals(1300L, after2.dailyInputTokens)
-        assertEquals(700L, after2.dailyOutputTokens)
-        assertEquals(300L, after2.dailyThinkingTokens)
-        assertEquals(2300L, after2.dailyTotalTokens)
-        assertEquals(2, after2.dailyTurnCount)
+        assertEquals(1700L, afterBoth.dailyGemini.totalTokens)
+        assertEquals(1, afterBoth.dailyGemini.turnCount)
+        assertEquals(600L, afterBoth.dailyClaude.totalTokens)
+        assertEquals(1, afterBoth.dailyClaude.turnCount)
 
-        val nextDay = WidgetStateStore.accumulateDailyTurn(after2, turn2, today = "2026-12-06")
-        assertEquals("2026-12-06", nextDay.dailyDate)
-        assertEquals(300L, nextDay.dailyInputTokens)
-        assertEquals(600L, nextDay.dailyTotalTokens)
-        assertEquals(1, nextDay.dailyTurnCount)
+        // Midnight rollover resets both families
+        val nextDay = WidgetStateStore.accumulateDailyTurn(afterBoth, claudeTurn, "claude-3.7-sonnet", today = "2026-12-07")
+        assertEquals("2026-12-07", nextDay.dailyDate)
+        assertEquals(0L, nextDay.dailyGemini.totalTokens)
+        assertEquals(600L, nextDay.dailyClaude.totalTokens)
+        assertEquals(1, nextDay.dailyClaude.turnCount)
     }
 
     @Test
@@ -51,7 +49,7 @@ class WidgetStateStoreTest {
                 QuotaGroup(
                     groupName = "Claude and GPT models",
                     windows = listOf(
-                        QuotaWindow(windowName = "gemini-weekly", label = "7-day limit", remainingFraction = 0.50f, resetsAtEpochMs = now + 172_800_000L)
+                        QuotaWindow(windowName = "claude-weekly", label = "7-day limit", remainingFraction = 0.50f, resetsAtEpochMs = now + 172_800_000L)
                     )
                 )
             ),
@@ -61,17 +59,17 @@ class WidgetStateStoreTest {
         val mapped = WidgetStateStore.mapQuotaGroups(quotaInfo, nowMs = now)
         assertEquals(2, mapped.size)
 
-        val gemini = mapped[0]
-        assertNotNull(gemini.fiveHour)
-        assertNotNull(gemini.weekly)
-        assertEquals(82, gemini.fiveHour?.remainingPercentInt)
-        assertEquals(64, gemini.weekly?.remainingPercentInt)
+        val gemini = WidgetStateStore.selectQuotaGroupForFamily(mapped, WidgetModelFamily.GEMINI)
+        assertNotNull(gemini?.fiveHour)
+        assertNotNull(gemini?.weekly)
+        assertEquals(82, gemini?.fiveHour?.remainingPercentInt)
+        assertEquals(64, gemini?.weekly?.remainingPercentInt)
 
-        val claude = mapped[1]
-        assertNull(claude.fiveHour)
-        assertNotNull(claude.weekly)
-        assertEquals(50, claude.weekly?.remainingPercentInt)
-        assertTrue(claude.hasValidQuota)
+        val claude = WidgetStateStore.selectQuotaGroupForFamily(mapped, WidgetModelFamily.CLAUDE_GPT)
+        assertNull(claude?.fiveHour)
+        assertNotNull(claude?.weekly)
+        assertEquals(50, claude?.weekly?.remainingPercentInt)
+        assertTrue(claude?.hasValidQuota == true)
     }
 
     @Test
@@ -97,36 +95,16 @@ class WidgetStateStoreTest {
     }
 
     @Test
-    fun `selectQuotaGroup matches active model family and guards negative fraction`() {
-        val groups = listOf(
-            WidgetQuotaGroup("Gemini Models", 0.72f, 123456L, fiveHour = WidgetQuotaWindow("5h", 0.72f, 123456L)),
-            WidgetQuotaGroup("Claude and GPT models", -1f, 0L)
-        )
-
-        val gemini = WidgetStateStore.selectQuotaGroup(groups, "gemini-4-hydrogen-medium")
-        assertEquals("Gemini Models", gemini?.groupName)
-        assertTrue(gemini?.hasValidQuota == true)
-
-        val claude = WidgetStateStore.selectQuotaGroup(groups, "claude-3.7-sonnet")
-        assertEquals("Claude and GPT models", claude?.groupName)
-        assertFalse(claude?.hasValidQuota == true)
-    }
-
-    @Test
-    fun `json roundtrip preserves 5h, weekly, refreshState, and daily token state`() {
+    fun `json roundtrip preserves Gemini and Claude daily counters and quota groups`() {
         val original = WidgetStateSnapshot(
-            schemaVersion = 3,
+            schemaVersion = 4,
             updatedAtMs = 9999L,
             setupCompleted = true,
             hasCredentials = true,
             activeModel = "gemini-4-hydrogen-medium",
             dailyDate = "2026-12-06",
-            dailyInputTokens = 12000L,
-            dailyOutputTokens = 4400L,
-            dailyThinkingTokens = 2000L,
-            dailyTotalTokens = 18400L,
-            dailyTurnCount = 5,
-            sessionTotalTokens = 6200,
+            dailyGemini = DailyTokenCounters(12000L, 4400L, 2000L, 18400L, 5),
+            dailyClaude = DailyTokenCounters(6000L, 2200L, 1000L, 9200L, 3),
             quotaGroups = listOf(
                 WidgetQuotaGroup(
                     groupName = "Gemini Models",
