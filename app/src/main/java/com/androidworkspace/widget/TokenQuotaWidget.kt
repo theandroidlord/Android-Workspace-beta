@@ -637,7 +637,7 @@ private fun WideQuotaAndDailyTokens4x2(
                             modifier = GlanceModifier
                                 .fillMaxWidth()
                                 .height(1.dp)
-                                .background(GlanceTheme.colors.outlineVariant)
+                                .background(androidx.glance.unit.ColorProvider(R.color.widget_preview_outline))
                         ) {}
                         Spacer(GlanceModifier.height(4.dp))
                         Row(
@@ -657,7 +657,7 @@ private fun WideQuotaAndDailyTokens4x2(
                                 modifier = GlanceModifier
                                     .width(1.dp)
                                     .height(24.dp)
-                                    .background(GlanceTheme.colors.outlineVariant)
+                                    .background(androidx.glance.unit.ColorProvider(R.color.widget_preview_outline))
                             ) {}
                             TokenBreakdownCell(
                                 label = "Out",
@@ -668,7 +668,7 @@ private fun WideQuotaAndDailyTokens4x2(
                                 modifier = GlanceModifier
                                     .width(1.dp)
                                     .height(24.dp)
-                                    .background(GlanceTheme.colors.outlineVariant)
+                                    .background(androidx.glance.unit.ColorProvider(R.color.widget_preview_outline))
                             ) {}
                             TokenBreakdownCell(
                                 label = "Thk",
