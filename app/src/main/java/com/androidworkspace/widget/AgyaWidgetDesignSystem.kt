@@ -207,7 +207,7 @@ fun WorkSpaceSquircleLogo(
  * Renders bold widget title text using the app's custom Product Sans Bold font inside
  * a bordered shadow-type box (`bg_widget_title_shadow_box`).
  *
- * RemoteViews TextView in the launcher process cannot load `res/font/*.ttf` directly, so
+ * RemoteViews TextView in the launcher process cannot load custom font resources directly, so
  * 4x-supersampled Canvas bitmap rendering guarantees true custom typography across all launchers.
  */
 @Composable
