@@ -5,6 +5,9 @@ import android.util.Log
 import com.androidworkspace.model.TokenUsage
 import com.androidworkspace.runtime.QuotaInfo
 import com.androidworkspace.runtime.QuotaWindow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -102,9 +105,11 @@ data class WidgetStateSnapshot(
 object WidgetStateStore {
     private const val TAG = "WidgetStateStore"
     private const val FILE_NAME = "widget_state_store.json"
-    private const val STALE_SYNCING_MS = 45_000L
+    private const val STALE_SYNCING_MS = 30_000L
     private const val STALE_TRANSIENT_MS = 6_000L
     private val fileLock = Any()
+    private val _snapshotFlow = MutableStateFlow<WidgetStateSnapshot?>(null)
+    val snapshotFlow: StateFlow<WidgetStateSnapshot?> = _snapshotFlow.asStateFlow()
 
     fun todayKey(): String = LocalDate.now().toString()
 
@@ -119,7 +124,14 @@ object WidgetStateStore {
             val raw = synchronized(fileLock) { file.readText() }
             if (raw.isBlank()) return WidgetStateSnapshot(dailyDate = today)
             val parsed = fromJson(raw)
-            reconcileStaleRefreshState(rolloverDailyIfNeeded(parsed, today), nowMs)
+            val rolledOver = rolloverDailyIfNeeded(parsed, today)
+            val reconciled = reconcileStaleRefreshState(rolledOver, nowMs)
+            if (reconciled.refreshState != rolledOver.refreshState) {
+                writeSnapshot(context, reconciled)
+            } else {
+                _snapshotFlow.value = reconciled
+            }
+            reconciled
         } catch (e: Exception) {
             Log.w(TAG, "Failed reading widget state snapshot: ${e.message}")
             WidgetStateSnapshot(dailyDate = today)
@@ -148,6 +160,7 @@ object WidgetStateStore {
                     )
                 }
             }
+            _snapshotFlow.value = snapshot
         } catch (e: Exception) {
             Log.w(TAG, "Failed writing widget state snapshot: ${e.message}")
             runCatching { temp.delete() }
@@ -175,12 +188,12 @@ object WidgetStateStore {
         snapshot: WidgetStateSnapshot,
         nowMs: Long = System.currentTimeMillis()
     ): WidgetStateSnapshot {
-        val ageMs = (nowMs - snapshot.refreshStateUpdatedAtMs).coerceAtLeast(0L)
+        val ageMs = nowMs - snapshot.refreshStateUpdatedAtMs
         val stale = when (snapshot.refreshState) {
             WidgetRefreshState.IDLE -> false
-            WidgetRefreshState.SYNCING -> snapshot.refreshStateUpdatedAtMs <= 0L || ageMs > STALE_SYNCING_MS
+            WidgetRefreshState.SYNCING -> snapshot.refreshStateUpdatedAtMs <= 0L || ageMs < 0L || ageMs > STALE_SYNCING_MS
             WidgetRefreshState.SYNCED, WidgetRefreshState.ERROR ->
-                snapshot.refreshStateUpdatedAtMs <= 0L || ageMs > STALE_TRANSIENT_MS
+                snapshot.refreshStateUpdatedAtMs <= 0L || ageMs < 0L || ageMs > STALE_TRANSIENT_MS
         }
         return if (stale) {
             snapshot.copy(refreshState = WidgetRefreshState.IDLE, refreshStateUpdatedAtMs = 0L)
@@ -373,7 +386,7 @@ object WidgetStateStore {
                 s.quotaGroups.forEach { g ->
                     put(JSONObject().apply {
                         put("groupName", g.groupName)
-                        put("remainingFraction", g.remainingFraction.toDouble())
+                        put("remainingFraction", (g.remainingFraction.takeIf { it.isFinite() } ?: -1f).toDouble())
                         put("resetsAtEpochMs", g.resetsAtEpochMs)
                         g.fiveHour?.let { put("fiveHour", windowToJson(it)) }
                         g.weekly?.let { put("weekly", windowToJson(it)) }
@@ -386,7 +399,7 @@ object WidgetStateStore {
 
     private fun windowToJson(w: WidgetQuotaWindow): JSONObject = JSONObject().apply {
         put("label", w.label)
-        put("remainingFraction", w.remainingFraction.toDouble())
+        put("remainingFraction", (w.remainingFraction.takeIf { it.isFinite() } ?: -1f).toDouble())
         put("resetsAtEpochMs", w.resetsAtEpochMs)
     }
 

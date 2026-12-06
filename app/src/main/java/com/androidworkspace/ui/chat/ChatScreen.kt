@@ -496,19 +496,22 @@ fun ChatScreen(
                             mimeType?.contains("gif", ignoreCase = true) == true -> "gif"
                             else -> "jpg"
                         }
-                        val cacheFile = File(context.cacheDir, "attached_img_${System.currentTimeMillis()}.$ext")
+                        val attachmentsDir = File(context.filesDir, "home/.gemini/antigravity-cli/attachments").apply {
+                            if (!exists()) mkdirs()
+                        }
+                        val attachmentFile = File(attachmentsDir, "attached_img_${System.currentTimeMillis()}.$ext")
                         val inputStream = context.contentResolver.openInputStream(pickedUri)
                             ?: throw IllegalStateException("Unable to open image stream")
                         inputStream.use { input ->
-                            cacheFile.outputStream().use { output ->
+                            attachmentFile.outputStream().use { output ->
                                 input.copyTo(output)
                             }
                         }
-                        if (!cacheFile.exists() || cacheFile.length() == 0L) {
-                            cacheFile.delete()
+                        if (!attachmentFile.exists() || attachmentFile.length() == 0L) {
+                            attachmentFile.delete()
                             throw IllegalStateException("Copied image file is empty")
                         }
-                        cacheFile.absolutePath
+                        attachmentFile.absolutePath
                     }
                     if (token == imageCopyToken) {
                         if (previousUnSent != null && previousUnSent != copiedPath) {
@@ -1339,8 +1342,7 @@ fun ChatScreen(
                             },
                             onDismissBtw = { btwId ->
                                 viewModel.dismissBtw(btwId)
-                            },
-                            modifier = Modifier.animateItem()
+                            }
                         )
                     }
 
@@ -1349,8 +1351,7 @@ fun ChatScreen(
                             ThinkingIndicatorBubble(
                                 modelName = selectedModel,
                                 statusText = statusText,
-                                durationSeconds = thinkingSeconds,
-                                modifier = Modifier.animateItem()
+                                durationSeconds = thinkingSeconds
                             )
                         }
                     }

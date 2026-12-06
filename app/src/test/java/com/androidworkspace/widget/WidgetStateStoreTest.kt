@@ -131,4 +131,29 @@ class WidgetStateStoreTest {
         assertEquals("1.0M", formatCompactCount(999_999L))
         assertEquals("1.0B", formatCompactCount(999_999_999L))
     }
+
+    @Test
+    fun `toJson sanitizes non-finite remainingFraction and clock rollback resets SYNCING`() {
+        val nonFinite = WidgetStateSnapshot(
+            quotaGroups = listOf(
+                WidgetQuotaGroup(
+                    groupName = "Gemini Models",
+                    remainingFraction = Float.NaN,
+                    fiveHour = WidgetQuotaWindow("5h", Float.POSITIVE_INFINITY, 1000L)
+                )
+            )
+        )
+        val decoded = WidgetStateStore.fromJson(WidgetStateStore.toJson(nonFinite))
+        assertEquals(-1f, decoded.quotaGroups.first().remainingFraction)
+        assertEquals(-1f, decoded.quotaGroups.first().fiveHour?.remainingFraction)
+
+        val futureTimestamp = WidgetStateSnapshot(
+            refreshState = WidgetRefreshState.SYNCING,
+            refreshStateUpdatedAtMs = 200_000L
+        )
+        assertEquals(
+            WidgetRefreshState.IDLE,
+            WidgetStateStore.reconcileStaleRefreshState(futureTimestamp, nowMs = 100_000L).refreshState
+        )
+    }
 }

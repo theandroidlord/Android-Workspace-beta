@@ -134,7 +134,10 @@ class MainActivity : ComponentActivity() {
 
         // Parse widget deep links before ViewModels initialize so cold-start workspace switches
         // take effect before StreamJsonManager boots its initial session.
-        com.androidworkspace.widget.WidgetDeepLinkRouter.enqueueFromIntent(intent)
+        val isFromHistory = (intent?.flags ?: 0) and android.content.Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (savedInstanceState == null && !isFromHistory) {
+            com.androidworkspace.widget.WidgetDeepLinkRouter.enqueueFromIntent(intent)
+        }
         val initialReq = com.androidworkspace.widget.WidgetDeepLinkRouter.pendingRequest.value
         if (initialReq is com.androidworkspace.widget.WidgetRequest.SwitchWorkspace) {
             AppSettings.getInstance(this).setActiveWorkspace(initialReq.path)
