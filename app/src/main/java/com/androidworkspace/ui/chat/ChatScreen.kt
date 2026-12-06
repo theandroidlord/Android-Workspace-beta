@@ -496,20 +496,41 @@ fun ChatScreen(
                             mimeType?.contains("gif", ignoreCase = true) == true -> "gif"
                             else -> "jpg"
                         }
-                        val attachmentsDir = File(context.filesDir, "home/.gemini/antigravity-cli/attachments").apply {
+                        val attachmentsDir = File(context.filesDir, "home/attachments").apply {
                             if (!exists()) mkdirs()
                         }
-                        val attachmentFile = File(attachmentsDir, "attached_img_${System.currentTimeMillis()}.$ext")
-                        val inputStream = context.contentResolver.openInputStream(pickedUri)
-                            ?: throw IllegalStateException("Unable to open image stream")
-                        inputStream.use { input ->
-                            attachmentFile.outputStream().use { output ->
-                                input.copyTo(output)
+                        val ts = System.currentTimeMillis()
+                        val attachmentFile = File(attachmentsDir, "attached_img_$ts.$ext")
+                        val tempFile = File(attachmentsDir, "attached_img_$ts.$ext.tmp")
+                        val afd = context.contentResolver.openAssetFileDescriptor(pickedUri, "r")
+                        val expectedLength = afd?.length ?: -1L
+                        val copiedBytes = try {
+                            val inputStream = afd?.createInputStream()
+                                ?: context.contentResolver.openInputStream(pickedUri)
+                                ?: throw IllegalStateException("Unable to open image stream")
+                            inputStream.use { input ->
+                                java.io.FileOutputStream(tempFile).use { fos ->
+                                    val bos = java.io.BufferedOutputStream(fos, 32 * 1024)
+                                    val count = input.copyTo(bos, 32 * 1024)
+                                    bos.flush()
+                                    fos.flush()
+                                    runCatching { fos.fd.sync() }
+                                    count
+                                }
                             }
+                        } catch (e: Exception) {
+                            tempFile.delete()
+                            runCatching { afd?.close() }
+                            throw e
                         }
-                        if (!attachmentFile.exists() || attachmentFile.length() == 0L) {
-                            attachmentFile.delete()
-                            throw IllegalStateException("Copied image file is empty")
+                        runCatching { afd?.close() }
+                        if (!tempFile.exists() || tempFile.length() == 0L || (expectedLength > 0L && copiedBytes < expectedLength)) {
+                            tempFile.delete()
+                            throw IllegalStateException("Copied image file is incomplete (copied=$copiedBytes, expected=$expectedLength)")
+                        }
+                        if (!tempFile.renameTo(attachmentFile)) {
+                            tempFile.copyTo(attachmentFile, overwrite = true)
+                            tempFile.delete()
                         }
                         attachmentFile.absolutePath
                     }

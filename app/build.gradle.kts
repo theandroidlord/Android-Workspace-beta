@@ -12,8 +12,8 @@ android {
         applicationId = "com.androidworkspace"
         minSdk = 29
         targetSdk = 35
-        versionCode = 84
-        versionName = "1.2.72"
+        versionCode = 85
+        versionName = "1.2.73"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
