@@ -231,7 +231,7 @@ private fun CompactQuotaAndDailyTokens2x2(
                 text = groupLabel,
                 style = AgyaWidgetTypography.labelMedium.copy(
                     color = GlanceTheme.colors.onSurface,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.Medium
                 ),
                 maxLines = 1,
                 modifier = GlanceModifier.defaultWeight()
