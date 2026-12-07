@@ -12,6 +12,7 @@ import com.androidworkspace.runtime.PtySession
 import com.androidworkspace.service.AgySessionService
 import com.androidworkspace.service.AppSettings
 import com.androidworkspace.service.ChatLogger
+import com.androidworkspace.service.ConversationManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -90,6 +91,7 @@ class LiveVoiceCoordinator(
     private var startupWatchdogJob: Job? = null
     private var retryJob: Job? = null
     private var closingJob: Job? = null
+    private var transcriptSyncJob: Job? = null
     @Volatile
     private var voiceLiveCommandSent = false
     private var voiceLiveRetryCount = 0
@@ -98,6 +100,8 @@ class LiveVoiceCoordinator(
     @Volatile
     private var liveCallConnected = false
     private var liveSessionConvId: String? = null
+    private var sessionStartTimeMs: Long = 0L
+    private var lastSyncedTranscriptFingerprint: Pair<Long, Long>? = null
     private var lastOnboardingEnterAtMs = 0L
     private var lastLoggedPtyLine = ""
 
@@ -192,6 +196,9 @@ class LiveVoiceCoordinator(
         startupWatchdogJob = null
         retryJob?.cancel()
         retryJob = null
+        transcriptSyncJob?.cancel()
+        transcriptSyncJob = null
+        lastSyncedTranscriptFingerprint = null
         voicePtySession?.let { old ->
             runCatching { old.terminate() }
         }
@@ -202,6 +209,8 @@ class LiveVoiceCoordinator(
         cliModelReady = false
         liveCallConnected = false
         liveSessionConvId = streamManager.conversationId.value
+        sessionStartTimeMs = System.currentTimeMillis()
+        lastSyncedTranscriptFingerprint = null
         lastOnboardingEnterAtMs = 0L
         lastLoggedPtyLine = ""
 
@@ -490,6 +499,7 @@ class LiveVoiceCoordinator(
             startupWatchdogJob = null
             if (newlyConnected) {
                 chatLogger.logVoice("LIVE_CONNECTED", "Native /voice live call connected")
+                startTranscriptSyncLoop()
                 scope.launch {
                     delay(300L)
                     if (liveCallConnected && _uiState.value.isActive) {
@@ -641,6 +651,9 @@ class LiveVoiceCoordinator(
         startupWatchdogJob = null
         retryJob?.cancel()
         retryJob = null
+        transcriptSyncJob?.cancel()
+        transcriptSyncJob = null
+        lastSyncedTranscriptFingerprint = null
 
         val closingSession = voicePtySession
         voicePtySession = null
@@ -687,9 +700,37 @@ class LiveVoiceCoordinator(
         }
     }
 
+    private fun startTranscriptSyncLoop() {
+        transcriptSyncJob?.cancel()
+        transcriptSyncJob = scope.launch {
+            val convMgr = ConversationManager(context)
+            while (_uiState.value.isActive && liveCallConnected) {
+                syncTranscriptNow(convMgr)
+                delay(1500L)
+            }
+        }
+    }
+
+    private suspend fun syncTranscriptNow(convMgr: ConversationManager = ConversationManager(context)) {
+        val convId = liveSessionConvId
+            ?: streamManager.conversationId.value
+            ?: convMgr.findLatestConversationIdSince(sessionStartTimeMs)?.also { discovered ->
+                liveSessionConvId = discovered
+            }
+        if (convId.isNullOrBlank()) return
+        val fingerprint = convMgr.getTranscriptFingerprint(convId) ?: return
+        if (fingerprint != lastSyncedTranscriptFingerprint) {
+            lastSyncedTranscriptFingerprint = fingerprint
+            streamManager.syncMessagesFromDiskIfIdle(convId)
+        }
+    }
+
     fun setMinimized(minimized: Boolean) {
         if (!_uiState.value.isActive) return
         _uiState.update { it.copy(isMinimized = minimized) }
+        if (minimized && liveCallConnected) {
+            scope.launch { syncTranscriptNow() }
+        }
     }
 
     fun setMuted(muted: Boolean) {

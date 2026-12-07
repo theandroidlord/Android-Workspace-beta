@@ -196,6 +196,35 @@ class ConversationManager(private val context: Context) {
     }
 
     /**
+     * Returns (byteLength, lastModifiedMs) for the conversation's transcript file, or null if absent.
+     */
+    suspend fun getTranscriptFingerprint(conversationId: String): Pair<Long, Long>? = withContext(Dispatchers.IO) {
+        val dir = resolveConversationDir(conversationId) ?: return@withContext null
+        val transcriptFile = resolveTranscriptFile(dir) ?: return@withContext null
+        transcriptFile.length() to transcriptFile.lastModified()
+    }
+
+    /**
+     * Finds the most recently updated conversation directory whose transcript was modified at or after [sinceMs].
+     */
+    suspend fun findLatestConversationIdSince(sinceMs: Long): String? = withContext(Dispatchers.IO) {
+        if (!brainDir.exists() || !brainDir.isDirectory) return@withContext null
+        val dirs = brainDir.listFiles()?.filter { it.isDirectory && !Files.isSymbolicLink(it.toPath()) }
+            ?: return@withContext null
+        var bestId: String? = null
+        var bestModified = sinceMs - 1L
+        for (dir in dirs) {
+            val transcript = resolveTranscriptFile(dir) ?: continue
+            val modified = transcript.lastModified()
+            if (modified > bestModified) {
+                bestModified = modified
+                bestId = dir.name
+            }
+        }
+        bestId
+    }
+
+    /**
      * Recursively deletes a conversation and its artifacts from disk.
      */
     suspend fun deleteConversation(conversationId: String): Boolean = withContext(Dispatchers.IO) {

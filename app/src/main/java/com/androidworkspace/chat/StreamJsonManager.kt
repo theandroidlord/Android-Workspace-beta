@@ -2628,6 +2628,58 @@ class StreamJsonManager private constructor(
         }
     }
 
+    /**
+     * Refreshes the in-memory message list from disk without restarting the active session.
+     * Used during live voice conversations so the chat timeline updates in real time.
+     */
+    suspend fun syncMessagesFromDiskIfIdle(conversationId: String) = withContext(Dispatchers.IO) {
+        if (conversationId.isBlank() || _isGenerating.value) return@withContext
+        val convMgr = ConversationManager(context)
+        val history = convMgr.loadConversationMessages(conversationId)
+        if (history.isEmpty()) return@withContext
+
+        var updated = false
+        updateMessages { current ->
+            if (_isGenerating.value) return@updateMessages current
+            if (history.size < current.size && _conversationId.value == conversationId) {
+                return@updateMessages current
+            }
+            if (messagesContentEquals(current, history)) {
+                return@updateMessages current
+            }
+            updated = true
+            history
+        }
+
+        if (_conversationId.value.isNullOrBlank()) {
+            _conversationId.value = conversationId
+            AppSettings.getInstance(context).setTargetConversation(conversationId)
+        }
+        if (updated) {
+            recalculateSessionTokenUsage()
+        }
+    }
+
+    private fun messagesContentEquals(a: List<ChatMessage>, b: List<ChatMessage>): Boolean {
+        if (a.size != b.size) return false
+        for (i in a.indices) {
+            val ma = a[i]
+            val mb = b[i]
+            if (ma.id != mb.id || ma::class != mb::class) return false
+            when {
+                ma is ChatMessage.User && mb is ChatMessage.User ->
+                    if (ma.content != mb.content) return false
+                ma is ChatMessage.Agent && mb is ChatMessage.Agent ->
+                    if (ma.content != mb.content || ma.thinking != mb.thinking || ma.isStreaming != mb.isStreaming) return false
+                ma is ChatMessage.Tool && mb is ChatMessage.Tool ->
+                    if (ma.toolCall != mb.toolCall) return false
+                ma is ChatMessage.SystemNotice && mb is ChatMessage.SystemNotice ->
+                    if (ma.message != mb.message || ma.isError != mb.isError) return false
+            }
+        }
+        return true
+    }
+
     private fun finalizeStreamingMessages() {
         flushPendingAgentDeltaSync()
         updateMessages { currentList ->
