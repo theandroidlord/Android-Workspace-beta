@@ -2641,14 +2641,23 @@ class StreamJsonManager private constructor(
         var updated = false
         updateMessages { current ->
             if (_isGenerating.value) return@updateMessages current
-            if (history.size < current.size && _conversationId.value == conversationId) {
+            val persistentCurrentCount = current.count {
+                it !is ChatMessage.SystemNotice && it !is ChatMessage.Btw
+            }
+            if (history.size < persistentCurrentCount && _conversationId.value == conversationId) {
                 return@updateMessages current
             }
-            if (messagesContentEquals(current, history)) {
+            val currentPersistent = current.filter {
+                it !is ChatMessage.SystemNotice && it !is ChatMessage.Btw
+            }
+            if (messagesContentEquals(currentPersistent, history)) {
                 return@updateMessages current
+            }
+            val transient = current.filter {
+                it is ChatMessage.SystemNotice || it is ChatMessage.Btw
             }
             updated = true
-            history
+            if (transient.isEmpty()) history else history + transient
         }
 
         if (_conversationId.value.isNullOrBlank()) {

@@ -209,6 +209,7 @@ class LiveVoiceCoordinator(
         cliModelReady = false
         liveCallConnected = false
         liveSessionConvId = streamManager.conversationId.value
+            ?: appSettings.targetConversationId.value
         sessionStartTimeMs = System.currentTimeMillis()
         lastSyncedTranscriptFingerprint = null
         lastOnboardingEnterAtMs = 0L
@@ -314,8 +315,11 @@ class LiveVoiceCoordinator(
                     engineArgs += listOf("--mode", currentMode)
                 }
                 engineArgs += "--dangerously-skip-permissions"
-                val convId = streamManager.conversationId.value
+                val convId = liveSessionConvId
+                    ?: streamManager.conversationId.value
+                    ?: appSettings.targetConversationId.value
                 if (!convId.isNullOrBlank()) {
+                    liveSessionConvId = convId
                     engineArgs += listOf("--conversation", convId)
                 }
 
@@ -388,6 +392,7 @@ class LiveVoiceCoordinator(
                 return
             }
             voicePtySession = session
+            startTranscriptSyncLoop()
 
             val ptyBuffer = StringBuilder()
             var lineCarry = ""
@@ -704,7 +709,7 @@ class LiveVoiceCoordinator(
         transcriptSyncJob?.cancel()
         transcriptSyncJob = scope.launch {
             val convMgr = ConversationManager(context)
-            while (_uiState.value.isActive && liveCallConnected) {
+            while (_uiState.value.isActive) {
                 syncTranscriptNow(convMgr)
                 delay(1500L)
             }
@@ -713,10 +718,10 @@ class LiveVoiceCoordinator(
 
     private suspend fun syncTranscriptNow(convMgr: ConversationManager = ConversationManager(context)) {
         val convId = liveSessionConvId
-            ?: streamManager.conversationId.value
             ?: convMgr.findLatestConversationIdSince(sessionStartTimeMs)?.also { discovered ->
                 liveSessionConvId = discovered
             }
+            ?: streamManager.conversationId.value
         if (convId.isNullOrBlank()) return
         val fingerprint = convMgr.getTranscriptFingerprint(convId) ?: return
         if (fingerprint != lastSyncedTranscriptFingerprint) {
@@ -728,7 +733,7 @@ class LiveVoiceCoordinator(
     fun setMinimized(minimized: Boolean) {
         if (!_uiState.value.isActive) return
         _uiState.update { it.copy(isMinimized = minimized) }
-        if (minimized && liveCallConnected) {
+        if (minimized) {
             scope.launch { syncTranscriptNow() }
         }
     }
