@@ -12,7 +12,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.glance.ColorFilter
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
@@ -43,8 +42,6 @@ import androidx.glance.layout.size
 import androidx.glance.layout.width
 import androidx.glance.semantics.contentDescription
 import androidx.glance.semantics.semantics
-import androidx.glance.text.FontWeight
-import androidx.glance.text.Text
 import com.androidworkspace.R
 
 class GeminiQuotaWidgetReceiver : GlanceAppWidgetReceiver() {
@@ -374,13 +371,11 @@ private fun CompactM3QuotaWidget(
                 modifier = GlanceModifier.size(12.dp)
             )
             Spacer(GlanceModifier.width(5.dp))
-            Text(
+            WidgetProductSansText(
                 text = pillLabel,
-                style = AgyaWidgetTypography.labelSmall.copy(
-                    color = pillFg,
-                    fontWeight = FontWeight.Bold
-                ),
-                maxLines = 1
+                fontSizeSp = 11f,
+                color = pillFg,
+                contentDescription = null
             )
         }
     }
@@ -442,13 +437,11 @@ private fun WideM3QuotaWidget(
                     modifier = GlanceModifier.size(13.dp)
                 )
                 Spacer(GlanceModifier.width(5.dp))
-                Text(
+                WidgetProductSansText(
                     text = refreshPill.label,
-                    style = AgyaWidgetTypography.labelSmall.copy(
-                        color = refreshPill.colors.onContainer,
-                        fontWeight = FontWeight.Bold
-                    ),
-                    maxLines = 1
+                    fontSizeSp = 11f,
+                    color = refreshPill.colors.onContainer,
+                    contentDescription = null
                 )
             }
         }
@@ -497,14 +490,10 @@ private fun WideM3QuotaWidget(
                 )
                 if (isAuthenticated && snapshot.quotaRefreshedMs > 0L) {
                     Spacer(GlanceModifier.height(4.dp))
-                    Text(
+                    WidgetProductSansText(
                         text = formatLastRefreshedStamp(snapshot.quotaRefreshedMs),
-                        style = AgyaWidgetTypography.labelSmall.copy(
-                            color = GlanceTheme.colors.onSurfaceVariant,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Normal
-                        ),
-                        maxLines = 1
+                        fontSizeSp = 10f,
+                        color = GlanceTheme.colors.onSurfaceVariant
                     )
                 }
             }
@@ -532,13 +521,10 @@ private fun WideM3QuotaWidget(
                         modifier = GlanceModifier.size(13.dp)
                     )
                     Spacer(GlanceModifier.width(4.dp))
-                    Text(
+                    WidgetProductSansText(
                         text = "Used Today",
-                        style = AgyaWidgetTypography.labelSmall.copy(
-                            color = GlanceTheme.colors.onSecondaryContainer,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        maxLines = 1,
+                        fontSizeSp = 11f,
+                        color = GlanceTheme.colors.onSecondaryContainer,
                         modifier = GlanceModifier.defaultWeight()
                     )
                     if (hasUsage) {
@@ -549,14 +535,10 @@ private fun WideM3QuotaWidget(
                                 .padding(horizontal = 6.dp, vertical = 2.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
+                            WidgetProductSansText(
                                 text = "${dailyCounters.turnCount}t",
-                                style = AgyaWidgetTypography.labelSmall.copy(
-                                    color = GlanceTheme.colors.onSurfaceVariant,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                maxLines = 1
+                                fontSizeSp = 10f,
+                                color = GlanceTheme.colors.onSurfaceVariant
                             )
                         }
                     }
@@ -566,64 +548,46 @@ private fun WideM3QuotaWidget(
 
                 when {
                     !snapshot.setupCompleted && !hasUsage -> {
-                        Text(
+                        WidgetProductSansText(
                             text = "Finish setup",
-                            style = AgyaWidgetTypography.titleSmall.copy(
-                                color = GlanceTheme.colors.onSecondaryContainer,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            maxLines = 1
+                            fontSizeSp = 14f,
+                            color = GlanceTheme.colors.onSecondaryContainer
                         )
-                        Text(
+                        WidgetProductSansText(
                             text = "Track daily tokens",
-                            style = AgyaWidgetTypography.labelSmall.copy(
-                                color = GlanceTheme.colors.onSecondaryContainer
-                            ),
-                            maxLines = 1
+                            fontSizeSp = 11f,
+                            color = GlanceTheme.colors.onSecondaryContainer
                         )
                     }
                     !isAuthenticated && !hasUsage -> {
-                        Text(
+                        WidgetProductSansText(
                             text = "Sign in to track",
-                            style = AgyaWidgetTypography.titleSmall.copy(
-                                color = GlanceTheme.colors.onSecondaryContainer,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            maxLines = 1
+                            fontSizeSp = 14f,
+                            color = GlanceTheme.colors.onSecondaryContainer
                         )
-                        Text(
+                        WidgetProductSansText(
                             text = "Daily tokens & turns",
-                            style = AgyaWidgetTypography.labelSmall.copy(
-                                color = GlanceTheme.colors.onSecondaryContainer
-                            ),
-                            maxLines = 1
+                            fontSizeSp = 11f,
+                            color = GlanceTheme.colors.onSecondaryContainer
                         )
                     }
                     !hasUsage -> {
                         Row(verticalAlignment = Alignment.Bottom) {
-                            Text(
+                            WidgetProductSansText(
                                 text = "0",
-                                style = AgyaWidgetTypography.monoMetricHero.copy(
-                                    fontSize = 17.sp,
-                                    color = GlanceTheme.colors.onSecondaryContainer
-                                ),
-                                maxLines = 1
+                                fontSizeSp = 18f,
+                                color = GlanceTheme.colors.onSecondaryContainer
                             )
-                            Text(
+                            WidgetProductSansText(
                                 text = " tok",
-                                style = AgyaWidgetTypography.labelSmall.copy(
-                                    fontSize = 10.sp,
-                                    color = GlanceTheme.colors.onSecondaryContainer
-                                ),
-                                maxLines = 1
+                                fontSizeSp = 10f,
+                                color = GlanceTheme.colors.onSecondaryContainer
                             )
                         }
-                        Text(
+                        WidgetProductSansText(
                             text = "No usage today",
-                            style = AgyaWidgetTypography.labelSmall.copy(
-                                color = GlanceTheme.colors.onSecondaryContainer
-                            ),
-                            maxLines = 1
+                            fontSizeSp = 11f,
+                            color = GlanceTheme.colors.onSecondaryContainer
                         )
                     }
                     else -> {
@@ -633,21 +597,17 @@ private fun WideM3QuotaWidget(
                             },
                             verticalAlignment = Alignment.Bottom
                         ) {
-                            Text(
+                            WidgetProductSansText(
                                 text = formatCompactCount(dailyCounters.totalTokens),
-                                style = AgyaWidgetTypography.monoMetricHero.copy(
-                                    fontSize = 19.sp,
-                                    color = GlanceTheme.colors.onSecondaryContainer
-                                ),
-                                maxLines = 1
+                                fontSizeSp = 19f,
+                                color = GlanceTheme.colors.onSecondaryContainer,
+                                contentDescription = null
                             )
-                            Text(
+                            WidgetProductSansText(
                                 text = " tok",
-                                style = AgyaWidgetTypography.labelSmall.copy(
-                                    fontSize = 11.sp,
-                                    color = GlanceTheme.colors.onSecondaryContainer
-                                ),
-                                maxLines = 1
+                                fontSizeSp = 11f,
+                                color = GlanceTheme.colors.onSecondaryContainer,
+                                contentDescription = null
                             )
                         }
                         Spacer(GlanceModifier.height(6.dp))
@@ -717,7 +677,7 @@ private fun M3QuotaWindowRow(
         else -> nominalActiveArgb
     }
 
-    val barHeight = if (isWide4x2) 9.dp else 8.dp
+    val barHeight = if (isWide4x2) 7.dp else 6.dp
     val barBitmap = remember(fraction, hasQuota, isExhausted, isWide4x2, trackArgb, activeArgb) {
         renderM3LinearBarBitmap(
             fraction = fraction,
@@ -755,42 +715,33 @@ private fun M3QuotaWindowRow(
                 )
                 Spacer(GlanceModifier.width(3.dp))
             }
-            Text(
+            WidgetProductSansText(
                 text = shortLabel,
-                style = AgyaWidgetTypography.labelSmall.copy(
-                    color = GlanceTheme.colors.onSurfaceVariant,
-                    fontSize = if (isWide4x2) 11.sp else 10.sp,
-                    fontWeight = FontWeight.Bold
-                ),
-                maxLines = 1
+                fontSizeSp = if (isWide4x2) 11f else 10f,
+                color = GlanceTheme.colors.onSurfaceVariant,
+                contentDescription = null
             )
             Spacer(GlanceModifier.width(4.dp))
-            Text(
+            WidgetProductSansText(
                 text = if (hasQuota) "$percentInt%" else "--%",
-                style = AgyaWidgetTypography.labelMedium.copy(
-                    color = when {
-                        isExhausted -> GlanceTheme.colors.error
-                        isLow -> AgyaWidgetColors.warning.accent
-                        hasQuota -> GlanceTheme.colors.onSurface
-                        else -> GlanceTheme.colors.onSurfaceVariant
-                    },
-                    fontWeight = FontWeight.Bold,
-                    fontSize = if (isWide4x2) 14.sp else 13.sp
-                ),
-                maxLines = 1
+                fontSizeSp = if (isWide4x2) 14f else 13f,
+                color = when {
+                    isExhausted -> GlanceTheme.colors.error
+                    isLow -> AgyaWidgetColors.warning.accent
+                    hasQuota -> GlanceTheme.colors.onSurface
+                    else -> GlanceTheme.colors.onSurfaceVariant
+                },
+                contentDescription = null
             )
             Spacer(GlanceModifier.defaultWeight())
-            Text(
+            WidgetProductSansText(
                 text = resetCompact,
-                style = AgyaWidgetTypography.labelSmall.copy(
-                    color = GlanceTheme.colors.onSurfaceVariant,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Medium
-                ),
-                maxLines = 1
+                fontSizeSp = 10f,
+                color = GlanceTheme.colors.onSurfaceVariant,
+                contentDescription = null
             )
         }
-        Spacer(GlanceModifier.height(3.dp))
+        Spacer(GlanceModifier.height(4.dp))
         Image(
             provider = ImageProvider(barBitmap),
             contentDescription = null,
@@ -815,30 +766,25 @@ private fun TokenBreakdownCell(
             .padding(horizontal = 3.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(
+        WidgetProductSansText(
             text = label,
-            style = AgyaWidgetTypography.labelSmall.copy(
-                color = GlanceTheme.colors.onSurfaceVariant,
-                fontWeight = FontWeight.Medium,
-                fontSize = 9.sp
-            ),
-            maxLines = 1
+            fontSizeSp = 9f,
+            color = GlanceTheme.colors.onSurfaceVariant,
+            contentAlignment = Alignment.Center,
+            contentDescription = null
         )
-        Text(
+        WidgetProductSansText(
             text = formatCompactCount(count),
-            style = AgyaWidgetTypography.labelSmall.copy(
-                color = GlanceTheme.colors.onSurface,
-                fontWeight = FontWeight.Bold,
-                fontSize = 11.sp
-            ),
-            maxLines = 1
+            fontSizeSp = 11f,
+            color = GlanceTheme.colors.onSurface,
+            contentAlignment = Alignment.Center,
+            contentDescription = null
         )
     }
 }
 
 /**
- * Renders a 4x-supersampled Material 3 Expressive linear progress indicator:
- * thick rounded track, segmented active pill with a clean gap, and a trailing stop-indicator dot.
+ * Renders a crisp 4x-supersampled pill progress bar with smooth rounded ends and clean track contrast.
  */
 private fun renderM3LinearBarBitmap(
     fraction: Float,
@@ -849,78 +795,62 @@ private fun renderM3LinearBarBitmap(
     activeColorArgb: Int
 ): Bitmap {
     val scale = 4f
-    val targetWidthDp = if (isWide4x2) 116f else 96f
-    val targetHeightDp = if (isWide4x2) 9f else 8f
+    val targetWidthDp = if (isWide4x2) 180f else 140f
+    val targetHeightDp = if (isWide4x2) 7f else 6f
 
     val widthPx = (targetWidthDp * scale).toInt()
     val heightPx = (targetHeightDp * scale).toInt()
     val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
     val radius = heightPx / 2f
-    val gapPx = 3f * scale
-    val stopDotRadius = heightPx * 0.24f
 
     val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
-        color = (trackColorArgb and 0x00FFFFFF) or (0x45 shl 24)
+        color = if (isExhausted) {
+            (activeColorArgb and 0x00FFFFFF) or (0x2A shl 24)
+        } else {
+            (trackColorArgb and 0x00FFFFFF) or (0x36 shl 24)
+        }
     }
     val activePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
         color = activeColorArgb
     }
 
+    val trackRect = RectF(0f, 0f, widthPx.toFloat(), heightPx.toFloat())
+    val clipPath = android.graphics.Path().apply {
+        addRoundRect(trackRect, radius, radius, android.graphics.Path.Direction.CW)
+    }
+    canvas.save()
+    canvas.clipPath(clipPath)
+    canvas.drawRoundRect(trackRect, radius, radius, trackPaint)
+
     if (hasQuota && !isExhausted) {
         val clamped = fraction.coerceIn(0f, 1f)
-        if (clamped >= 0.99f) {
-            canvas.drawRoundRect(
-                RectF(0f, 0f, widthPx.toFloat(), heightPx.toFloat()),
-                radius,
-                radius,
-                activePaint
-            )
-        } else if (clamped > 0f) {
-            val fillWidth = (widthPx * clamped)
-                .coerceAtLeast(heightPx.toFloat())
-                .coerceAtMost(widthPx - heightPx - gapPx)
+        if (clamped > 0f) {
+            val fillWidth = (widthPx * clamped).coerceAtLeast(heightPx.toFloat()).coerceAtMost(widthPx.toFloat())
             canvas.drawRoundRect(
                 RectF(0f, 0f, fillWidth, heightPx.toFloat()),
                 radius,
                 radius,
                 activePaint
             )
-            val trackStart = (fillWidth + gapPx).coerceAtMost(widthPx - heightPx.toFloat())
-            canvas.drawRoundRect(
-                RectF(trackStart, 0f, widthPx.toFloat(), heightPx.toFloat()),
-                radius,
-                radius,
-                trackPaint
-            )
-            canvas.drawCircle(widthPx - radius, radius, stopDotRadius, activePaint)
-        } else {
-            canvas.drawRoundRect(
-                RectF(0f, 0f, widthPx.toFloat(), heightPx.toFloat()),
-                radius,
-                radius,
-                trackPaint
-            )
         }
     } else if (isExhausted) {
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.25f * scale
+            color = (activeColorArgb and 0x00FFFFFF) or (0x99 shl 24)
+        }
+        val inset = borderPaint.strokeWidth / 2f
         canvas.drawRoundRect(
-            RectF(0f, 0f, widthPx.toFloat(), heightPx.toFloat()),
+            RectF(inset, inset, widthPx - inset, heightPx - inset),
             radius,
             radius,
-            trackPaint
-        )
-        canvas.drawCircle(radius, radius, radius * 0.65f, activePaint)
-        canvas.drawCircle(widthPx - radius, radius, stopDotRadius, activePaint)
-    } else {
-        canvas.drawRoundRect(
-            RectF(0f, 0f, widthPx.toFloat(), heightPx.toFloat()),
-            radius,
-            radius,
-            trackPaint
+            borderPaint
         )
     }
+    canvas.restore()
 
     return bitmap
 }

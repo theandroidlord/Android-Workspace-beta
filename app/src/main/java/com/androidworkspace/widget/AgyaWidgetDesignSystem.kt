@@ -136,36 +136,36 @@ object AgyaWidgetTypography {
     )
     val titleSmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Medium,
+        fontWeight = FontWeight.Bold,
         fontSize = 14.sp
     )
     val bodySmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
+        fontWeight = FontWeight.Bold,
         fontSize = 12.sp
     )
     val labelLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Medium,
+        fontWeight = FontWeight.Bold,
         fontSize = 14.sp
     )
     val labelMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Medium,
+        fontWeight = FontWeight.Bold,
         fontSize = 12.sp
     )
     val labelSmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Medium,
+        fontWeight = FontWeight.Bold,
         fontSize = 11.sp
     )
     val monoMetricHero = TextStyle(
-        fontFamily = FontFamily.Monospace,
+        fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Bold,
         fontSize = 18.sp
     )
     val monoMetric = TextStyle(
-        fontFamily = FontFamily.Monospace,
+        fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Bold,
         fontSize = 15.sp
     )
@@ -205,40 +205,45 @@ fun WorkSpaceSquircleLogo(
 }
 
 /**
- * Renders bold widget title text using the app's custom Product Sans Bold font directly on
- * the surface (no drop shadows or border boxes), following Material 3 Expressive typography.
- *
- * RemoteViews TextView in the launcher process cannot load custom font resources directly, so
- * 4x-supersampled Canvas bitmap rendering guarantees true custom typography across all launchers.
+ * Renders widget text using the app's custom Product Sans font via 4x-supersampled Canvas bitmap
+ * so custom typography works reliably across all Android launchers' RemoteViews processes.
  */
 @Composable
-fun WidgetExpressiveTitle(
-    title: String,
+fun WidgetProductSansText(
+    text: String,
     fontSizeSp: Float,
-    modifier: GlanceModifier = GlanceModifier
+    color: ColorProvider = GlanceTheme.colors.onSurface,
+    modifier: GlanceModifier = GlanceModifier,
+    @FontRes fontResId: Int = R.font.product_sans_bold,
+    contentAlignment: Alignment = Alignment.CenterStart,
+    contentDescription: String? = text
 ) {
     val glanceContext = LocalContext.current
-    val textColorArgb = GlanceTheme.colors.onSurface.getColor(glanceContext).toArgb()
+    val textColorArgb = color.getColor(glanceContext).toArgb()
     val scale = 4f
-    val titleBitmap = remember(title, textColorArgb, fontSizeSp) {
+    val textBitmap = remember(text, textColorArgb, fontSizeSp, fontResId) {
         renderWidgetCustomFontBitmap(
             context = glanceContext,
-            text = title,
-            fontResId = R.font.product_sans_bold,
+            text = text,
+            fontResId = fontResId,
             fontSizeSp = fontSizeSp,
             textColorArgb = textColorArgb,
             scale = scale
         )
     }
-    val widthDp = (titleBitmap.width / scale).dp
-    val heightDp = (titleBitmap.height / scale).dp
+    val widthDp = (textBitmap.width / scale).dp
+    val heightDp = (textBitmap.height / scale).dp
 
     Box(
-        modifier = modifier.semantics { contentDescription = title },
-        contentAlignment = Alignment.CenterStart
+        modifier = if (contentDescription != null) {
+            modifier.semantics { this.contentDescription = contentDescription }
+        } else {
+            modifier
+        },
+        contentAlignment = contentAlignment
     ) {
         Image(
-            provider = ImageProvider(titleBitmap),
+            provider = ImageProvider(textBitmap),
             contentDescription = null,
             contentScale = ContentScale.Fit,
             modifier = GlanceModifier
@@ -246,6 +251,23 @@ fun WidgetExpressiveTitle(
                 .height(heightDp)
         )
     }
+}
+
+@Composable
+fun WidgetExpressiveTitle(
+    title: String,
+    fontSizeSp: Float,
+    modifier: GlanceModifier = GlanceModifier
+) {
+    WidgetProductSansText(
+        text = title,
+        fontSizeSp = fontSizeSp,
+        color = GlanceTheme.colors.onSurface,
+        modifier = modifier,
+        fontResId = R.font.product_sans_bold,
+        contentAlignment = Alignment.CenterStart,
+        contentDescription = title
+    )
 }
 
 private fun renderWidgetCustomFontBitmap(
@@ -267,11 +289,11 @@ private fun renderWidgetCustomFontBitmap(
         isSubpixelText = true
     }
     val fm = paint.fontMetrics
-    val textWidth = ceil(paint.measureText(text).toDouble()).toInt().coerceAtLeast(1)
+    val textWidth = (ceil(paint.measureText(text).toDouble()).toInt() + 2).coerceAtLeast(1)
     val textHeight = ceil((fm.descent - fm.ascent).toDouble()).toInt().coerceAtLeast(1)
     val bitmap = Bitmap.createBitmap(textWidth, textHeight, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
-    canvas.drawText(text, 0f, -fm.ascent, paint)
+    canvas.drawText(text, 1f, -fm.ascent, paint)
     return bitmap
 }
 
