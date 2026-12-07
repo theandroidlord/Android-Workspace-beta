@@ -41,6 +41,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BluetoothAudio
 import androidx.compose.material.icons.rounded.Close
@@ -51,6 +52,7 @@ import androidx.compose.material.icons.rounded.Headset
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.PhoneInTalk
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.TouchApp
@@ -105,6 +107,7 @@ fun LiveVoiceOverlay(
     onToggleHandsFreeDuplex: () -> Unit,
     onToggleNarrateTools: () -> Unit,
     onRetryStart: () -> Unit,
+    onMinimize: () -> Unit,
     onEndSession: () -> Unit
 ) {
     val reducedMotion = LocalReducedMotion.current
@@ -119,7 +122,7 @@ fun LiveVoiceOverlay(
 
     var showRouteMenu by remember { mutableStateOf(false) }
 
-    BackHandler(onBack = onEndSession)
+    BackHandler(onBack = onMinimize)
 
     // Render directly inside the Activity window (not a secondary Dialog window) so edge-to-edge
     // WindowInsets.statusBars and WindowInsets.navigationBars are always honored cleanly.
@@ -150,12 +153,12 @@ fun LiveVoiceOverlay(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         IconButton(
-                            onClick = onEndSession,
+                            onClick = onMinimize,
                             modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.KeyboardArrowDown,
-                                contentDescription = "Close Live Voice and return to chat",
+                                contentDescription = "Minimize Live Voice and show chat",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -663,6 +666,303 @@ private fun LiveVoiceOrb(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Compact rounded-square Voice Orb for minimized mode (ChatGPT / Gemini style).
+ * Pulses with mic RMS or speaking state and expands back to full-screen Live Voice on tap.
+ */
+@Composable
+fun MinimizedVoiceLogoOrb(
+    state: LiveVoiceUiState,
+    onExpand: () -> Unit,
+    orbSize: androidx.compose.ui.unit.Dp = 56.dp,
+    modifier: Modifier = Modifier
+) {
+    val reducedMotion = LocalReducedMotion.current
+    val normalizedMic = ((state.micRmsDb + 55f) / 45f).coerceIn(0f, 1f)
+    val infiniteTransition = rememberInfiniteTransition(label = "mini_voice_orb")
+    val ambientPulse by if (reducedMotion) {
+        remember { mutableStateOf(0f) }
+    } else {
+        infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(
+                    durationMillis = when (state.state) {
+                        LiveVoiceState.SPEAKING -> 700
+                        LiveVoiceState.THINKING -> 900
+                        else -> 1300
+                    },
+                    easing = FastOutSlowInEasing
+                ),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "mini_orb_pulse"
+        )
+    }
+
+    val scaleTarget = when {
+        reducedMotion -> 1f
+        state.state == LiveVoiceState.SPEAKING -> 1f + ambientPulse * 0.08f
+        state.state == LiveVoiceState.LISTENING -> 1f + (normalizedMic * 0.12f).coerceAtLeast(ambientPulse * 0.03f)
+        state.state == LiveVoiceState.THINKING -> 1f + ambientPulse * 0.05f
+        else -> 1f
+    }
+    val orbScale by animateFloatAsState(
+        targetValue = scaleTarget,
+        animationSpec = AgyMotion.snappySpring(),
+        label = "mini_orb_scale"
+    )
+
+    val containerColor by animateColorAsState(
+        targetValue = when (state.state) {
+            LiveVoiceState.LISTENING -> MaterialTheme.colorScheme.primaryContainer
+            LiveVoiceState.SPEAKING -> MaterialTheme.colorScheme.tertiaryContainer
+            LiveVoiceState.THINKING, LiveVoiceState.INTERRUPTING -> MaterialTheme.colorScheme.secondaryContainer
+            LiveVoiceState.MUTED -> MaterialTheme.colorScheme.surfaceContainerHighest
+            LiveVoiceState.ERROR -> MaterialTheme.colorScheme.errorContainer
+            LiveVoiceState.IDLE -> MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        animationSpec = tween(220),
+        label = "mini_orb_color"
+    )
+
+    val cornerRadius = (orbSize.value * 0.34f).dp
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(orbSize)
+            .graphicsLayer {
+                scaleX = orbScale
+                scaleY = orbScale
+            }
+            .clip(RoundedCornerShape(cornerRadius))
+            .background(containerColor)
+            .clickable(onClick = onExpand)
+            .semantics {
+                contentDescription = "Live Voice ${state.statusLabel}. Tap to expand"
+                role = Role.Button
+            }
+    ) {
+        AntigravityLogo(
+            size = (orbSize.value * 0.62f).dp,
+            contentDescription = null
+        )
+    }
+}
+
+/**
+ * Replaces the Chat input bar when Live Voice is minimized:
+ * shows the rounded-square Voice Orb + live status, and below it Mute/Unmute,
+ * Upload Image, and Disconnect actions.
+ */
+@Composable
+fun MinimizedVoiceComposerDock(
+    state: LiveVoiceUiState,
+    onExpand: () -> Unit,
+    onToggleMute: () -> Unit,
+    onUploadImage: () -> Unit,
+    onEndSession: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .clickable(onClick = onExpand)
+                .padding(horizontal = 8.dp, vertical = 4.dp)
+        ) {
+            MinimizedVoiceLogoOrb(
+                state = state,
+                onExpand = onExpand,
+                orbSize = 52.dp
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = state.activeToolLabel?.let { "Running $it" } ?: state.statusLabel,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (state.state == LiveVoiceState.ERROR) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "Voice active • Tap orb to expand",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconButton(
+                onClick = onExpand,
+                modifier = Modifier.size(40.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.OpenInFull,
+                    contentDescription = "Expand Live Voice",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            // Mute / Unmute toggle
+            FilledIconToggleButton(
+                checked = state.isMuted,
+                onCheckedChange = { onToggleMute() },
+                colors = IconButtonDefaults.filledIconToggleButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    checkedContainerColor = MaterialTheme.colorScheme.errorContainer,
+                    checkedContentColor = MaterialTheme.colorScheme.onErrorContainer
+                ),
+                modifier = Modifier.size(48.dp)
+            ) {
+                Icon(
+                    imageVector = if (state.isMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
+                    contentDescription = if (state.isMuted) "Unmute microphone" else "Mute microphone"
+                )
+            }
+
+            // Upload Image into active chat
+            FilledTonalIconButton(
+                onClick = onUploadImage,
+                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                ),
+                modifier = Modifier.size(48.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AddPhotoAlternate,
+                    contentDescription = "Upload image during voice session"
+                )
+            }
+
+            // Disconnect / End Voice session
+            FilledIconButton(
+                onClick = onEndSession,
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError
+                ),
+                modifier = Modifier.size(48.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Disconnect Live Voice"
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Compact floating Voice pill shown on non-Chat tabs (Workspaces, Terminal, Settings)
+ * when Live Voice is minimized so users can keep talking while browsing code.
+ */
+@Composable
+fun MinimizedVoiceFloatingPill(
+    state: LiveVoiceUiState,
+    onExpand: () -> Unit,
+    onToggleMute: () -> Unit,
+    onEndSession: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 6.dp,
+        shadowElevation = 4.dp,
+        modifier = modifier
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(start = 6.dp, end = 8.dp, top = 6.dp, bottom = 6.dp)
+        ) {
+            MinimizedVoiceLogoOrb(
+                state = state,
+                onExpand = onExpand,
+                orbSize = 40.dp
+            )
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 120.dp)
+                    .clickable(onClick = onExpand)
+            ) {
+                Text(
+                    text = state.statusLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "Tap to expand",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+            FilledIconToggleButton(
+                checked = state.isMuted,
+                onCheckedChange = { onToggleMute() },
+                colors = IconButtonDefaults.filledIconToggleButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    checkedContainerColor = MaterialTheme.colorScheme.errorContainer,
+                    checkedContentColor = MaterialTheme.colorScheme.onErrorContainer
+                ),
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    imageVector = if (state.isMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
+                    contentDescription = if (state.isMuted) "Unmute microphone" else "Mute microphone",
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            FilledIconButton(
+                onClick = onEndSession,
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError
+                ),
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Disconnect Live Voice",
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
     }

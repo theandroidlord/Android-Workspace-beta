@@ -99,6 +99,7 @@ import com.androidworkspace.service.AppSettings
 import com.androidworkspace.ui.chat.ChatScreen
 import com.androidworkspace.ui.chat.ChatViewModel
 import com.androidworkspace.ui.chat.LiveVoiceOverlay
+import com.androidworkspace.ui.chat.MinimizedVoiceFloatingPill
 import com.androidworkspace.ui.settings.AboutDialog
 import com.androidworkspace.ui.settings.SettingsScreen
 import com.androidworkspace.ui.settings.SettingsViewModel
@@ -549,7 +550,24 @@ fun MainAppScaffold(
         }
 
         AnimatedVisibility(
-            visible = liveVoiceState.isActive,
+            visible = liveVoiceState.isActive && liveVoiceState.isMinimized && selectedTabIndex != AppTab.CHAT.ordinal,
+            enter = fadeIn() + slideInVertically { it / 4 },
+            exit = fadeOut() + slideOutVertically { it / 4 },
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.displayCutout))
+                .padding(end = 16.dp, bottom = 16.dp)
+        ) {
+            MinimizedVoiceFloatingPill(
+                state = liveVoiceState,
+                onExpand = { chatViewModel.expandLiveVoice() },
+                onToggleMute = { chatViewModel.toggleLiveVoiceMute() },
+                onEndSession = { chatViewModel.stopLiveVoice() }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = liveVoiceState.isActive && !liveVoiceState.isMinimized,
             enter = fadeIn() + slideInVertically { it / 12 },
             exit = fadeOut() + slideOutVertically { it / 12 }
         ) {
@@ -561,6 +579,7 @@ fun MainAppScaffold(
                 onToggleHandsFreeDuplex = { chatViewModel.toggleLiveVoiceHandsFree() },
                 onToggleNarrateTools = { chatViewModel.toggleLiveVoiceNarrateTools() },
                 onRetryStart = { chatViewModel.requestOpenLiveVoice() },
+                onMinimize = { chatViewModel.minimizeLiveVoice() },
                 onEndSession = { chatViewModel.stopLiveVoice() }
             )
         }

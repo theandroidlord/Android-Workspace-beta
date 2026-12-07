@@ -540,7 +540,16 @@ fun ChatScreen(
                                 File(previousUnSent).delete()
                             }
                         }
-                        attachedImagePath = copiedPath
+                        if (liveVoiceState.isActive) {
+                            attachedImagePath = null
+                            viewModel.sendComposerMessage(
+                                prompt = "Analyze this attached image",
+                                attachedImagePaths = listOf(copiedPath)
+                            )
+                            showComposerSnackbar("Image sent to chat")
+                        } else {
+                            attachedImagePath = copiedPath
+                        }
                     } else {
                         withContext(Dispatchers.IO) {
                             File(copiedPath).delete()
@@ -2311,7 +2320,20 @@ fun ChatScreen(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                if (isRecordingVoice) {
+                if (liveVoiceState.isActive && liveVoiceState.isMinimized) {
+                    MinimizedVoiceComposerDock(
+                        state = liveVoiceState,
+                        onExpand = { viewModel.expandLiveVoice() },
+                        onToggleMute = { viewModel.toggleLiveVoiceMute() },
+                        onUploadImage = {
+                            val request = androidx.activity.result.PickVisualMediaRequest.Builder()
+                                .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                .build()
+                            photoPickerLauncher.launch(request)
+                        },
+                        onEndSession = { viewModel.stopLiveVoice() }
+                    )
+                } else if (isRecordingVoice) {
                     val recAlpha = if (reducedMotion) {
                         1f
                     } else {

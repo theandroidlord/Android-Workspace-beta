@@ -210,9 +210,20 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun requestOpenLiveVoice() {
-        if (!liveVoiceState.value.isActive) {
+        val current = liveVoiceState.value
+        if (!current.isActive) {
             _voiceUiActions.tryEmit(VoiceUiAction.OPEN_LIVE)
+        } else if (current.isMinimized) {
+            liveVoiceCoordinator.setMinimized(false)
         }
+    }
+
+    fun minimizeLiveVoice() {
+        liveVoiceCoordinator.setMinimized(true)
+    }
+
+    fun expandLiveVoice() {
+        liveVoiceCoordinator.setMinimized(false)
     }
 
     fun stopLiveVoice() {

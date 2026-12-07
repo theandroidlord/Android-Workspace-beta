@@ -39,6 +39,7 @@ enum class LiveVoiceState {
 
 data class LiveVoiceUiState(
     val isActive: Boolean = false,
+    val isMinimized: Boolean = false,
     val state: LiveVoiceState = LiveVoiceState.IDLE,
     val micRmsDb: Float = -60f,
     val isMuted: Boolean = false,
@@ -220,6 +221,7 @@ class LiveVoiceCoordinator(
             _uiState.update {
                 it.copy(
                     isActive = true,
+                    isMinimized = false,
                     state = LiveVoiceState.ERROR,
                     statusLabel = "Voice unavailable",
                     errorMessage = err
@@ -234,6 +236,7 @@ class LiveVoiceCoordinator(
         _uiState.update { prev ->
             val updated = prev.copy(
                 isActive = true,
+                isMinimized = false,
                 state = LiveVoiceState.THINKING,
                 isMuted = false,
                 handsFreeDuplex = duplex,
@@ -452,6 +455,7 @@ class LiveVoiceCoordinator(
             _uiState.update {
                 it.copy(
                     isActive = true,
+                    isMinimized = false,
                     state = LiveVoiceState.ERROR,
                     statusLabel = "Voice unavailable",
                     errorMessage = e.message ?: "Failed to launch agy /voice live"
@@ -671,6 +675,7 @@ class LiveVoiceCoordinator(
         _uiState.update {
             it.copy(
                 isActive = false,
+                isMinimized = false,
                 state = LiveVoiceState.IDLE,
                 micRmsDb = -60f,
                 isMuted = false,
@@ -680,6 +685,11 @@ class LiveVoiceCoordinator(
                 errorMessage = null
             )
         }
+    }
+
+    fun setMinimized(minimized: Boolean) {
+        if (!_uiState.value.isActive) return
+        _uiState.update { it.copy(isMinimized = minimized) }
     }
 
     fun setMuted(muted: Boolean) {
