@@ -715,7 +715,7 @@ fun MinimizedVoiceLogoOrb(
     }
     val orbScale by animateFloatAsState(
         targetValue = scaleTarget,
-        animationSpec = AgyMotion.snappySpring(),
+        animationSpec = AgyMotion.quickBounce(),
         label = "mini_orb_scale"
     )
 

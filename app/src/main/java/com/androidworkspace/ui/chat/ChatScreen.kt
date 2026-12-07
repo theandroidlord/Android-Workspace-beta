@@ -543,7 +543,7 @@ fun ChatScreen(
                         if (liveVoiceState.isActive) {
                             attachedImagePath = null
                             viewModel.sendComposerMessage(
-                                prompt = "Analyze this attached image",
+                                text = "Analyze this attached image",
                                 attachedImagePaths = listOf(copiedPath)
                             )
                             showComposerSnackbar("Image sent to chat")
