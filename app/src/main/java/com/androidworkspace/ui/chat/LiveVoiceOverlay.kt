@@ -14,6 +14,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -21,6 +22,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -57,11 +59,14 @@ import androidx.compose.material.icons.rounded.PhoneInTalk
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledIconToggleButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -758,9 +763,8 @@ fun MinimizedVoiceLogoOrb(
 }
 
 /**
- * Replaces the Chat input bar when Live Voice is minimized:
- * shows the rounded-square Voice Orb + live status, and below it Mute/Unmute,
- * Upload Image, and Disconnect actions.
+ * Material 3 Expressive minimized Voice Mode dock shown in place of the Chat input bar:
+ * features a tonal live-status card with reactive waveform bars and a labeled M3 action bar.
  */
 @Composable
 fun MinimizedVoiceComposerDock(
@@ -771,115 +775,284 @@ fun MinimizedVoiceComposerDock(
     onEndSession: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val (badgeBg, badgeFg, badgeLabel) = when (state.state) {
+        LiveVoiceState.LISTENING -> Triple(
+            MaterialTheme.colorScheme.primaryContainer,
+            MaterialTheme.colorScheme.onPrimaryContainer,
+            "LISTENING"
+        )
+        LiveVoiceState.SPEAKING -> Triple(
+            MaterialTheme.colorScheme.tertiaryContainer,
+            MaterialTheme.colorScheme.onTertiaryContainer,
+            "SPEAKING"
+        )
+        LiveVoiceState.THINKING, LiveVoiceState.INTERRUPTING -> Triple(
+            MaterialTheme.colorScheme.secondaryContainer,
+            MaterialTheme.colorScheme.onSecondaryContainer,
+            "THINKING"
+        )
+        LiveVoiceState.MUTED -> Triple(
+            MaterialTheme.colorScheme.surfaceContainerHighest,
+            MaterialTheme.colorScheme.onSurfaceVariant,
+            "MUTED"
+        )
+        LiveVoiceState.ERROR -> Triple(
+            MaterialTheme.colorScheme.errorContainer,
+            MaterialTheme.colorScheme.onErrorContainer,
+            "ERROR"
+        )
+        LiveVoiceState.IDLE -> Triple(
+            MaterialTheme.colorScheme.surfaceContainerHighest,
+            MaterialTheme.colorScheme.onSurfaceVariant,
+            "READY"
+        )
+    }
+
+    val muteContainerColor by animateColorAsState(
+        targetValue = if (state.isMuted) {
+            MaterialTheme.colorScheme.errorContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHighest
+        },
+        animationSpec = tween(180),
+        label = "dock_mute_bg"
+    )
+    val muteContentColor by animateColorAsState(
+        targetValue = if (state.isMuted) {
+            MaterialTheme.colorScheme.onErrorContainer
+        } else {
+            MaterialTheme.colorScheme.onSurface
+        },
+        animationSpec = tween(180),
+        label = "dock_mute_fg"
+    )
+
     Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
+                .clip(RoundedCornerShape(22.dp))
                 .clickable(onClick = onExpand)
-                .padding(horizontal = 8.dp, vertical = 4.dp)
         ) {
-            MinimizedVoiceLogoOrb(
-                state = state,
-                onExpand = onExpand,
-                orbSize = 52.dp
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = state.activeToolLabel?.let { "Running $it" } ?: state.statusLabel,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (state.state == LiveVoiceState.ERROR) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "Voice active • Tap orb to expand",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            IconButton(
-                onClick = onExpand,
-                modifier = Modifier.size(40.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 10.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.OpenInFull,
-                    contentDescription = "Expand Live Voice",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp)
+                MinimizedVoiceLogoOrb(
+                    state = state,
+                    onExpand = onExpand,
+                    orbSize = 46.dp
                 )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = badgeBg
+                        ) {
+                            Text(
+                                text = badgeLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = badgeFg,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                        Text(
+                            text = state.activeToolLabel?.let { "Running $it" } ?: state.statusLabel,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (state.state == LiveVoiceState.ERROR) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        MiniVoiceWaveformBars(state = state)
+                        Text(
+                            text = "Tap to expand",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                FilledTonalIconButton(
+                    onClick = onExpand,
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    ),
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.OpenInFull,
+                        contentDescription = "Expand Live Voice",
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
-
         Row(
-            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth()
         ) {
-            // Mute / Unmute toggle
-            FilledIconToggleButton(
-                checked = state.isMuted,
-                onCheckedChange = { onToggleMute() },
-                colors = IconButtonDefaults.filledIconToggleButtonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    checkedContainerColor = MaterialTheme.colorScheme.errorContainer,
-                    checkedContentColor = MaterialTheme.colorScheme.onErrorContainer
+            Button(
+                onClick = onToggleMute,
+                shape = RoundedCornerShape(18.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = muteContainerColor,
+                    contentColor = muteContentColor
                 ),
-                modifier = Modifier.size(48.dp)
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(44.dp)
             ) {
                 Icon(
                     imageVector = if (state.isMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
-                    contentDescription = if (state.isMuted) "Unmute microphone" else "Mute microphone"
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (state.isMuted) "Unmute" else "Mute",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
                 )
             }
 
-            // Upload Image into active chat
-            FilledTonalIconButton(
+            FilledTonalButton(
                 onClick = onUploadImage,
-                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                shape = RoundedCornerShape(18.dp),
+                colors = ButtonDefaults.filledTonalButtonColors(
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                 ),
-                modifier = Modifier.size(48.dp)
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(44.dp)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.AddPhotoAlternate,
-                    contentDescription = "Upload image during voice session"
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Image",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
                 )
             }
 
-            // Disconnect / End Voice session
-            FilledIconButton(
+            Button(
                 onClick = onEndSession,
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.error,
-                    contentColor = MaterialTheme.colorScheme.onError
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer
                 ),
-                modifier = Modifier.size(48.dp)
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
+                modifier = Modifier.height(44.dp)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
-                    contentDescription = "Disconnect Live Voice"
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = "End",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun MiniVoiceWaveformBars(state: LiveVoiceUiState) {
+    val reducedMotion = LocalReducedMotion.current
+    val normalizedMic = ((state.micRmsDb + 55f) / 45f).coerceIn(0f, 1f)
+    val barColor = when (state.state) {
+        LiveVoiceState.LISTENING -> MaterialTheme.colorScheme.primary
+        LiveVoiceState.SPEAKING -> MaterialTheme.colorScheme.tertiary
+        LiveVoiceState.THINKING, LiveVoiceState.INTERRUPTING -> MaterialTheme.colorScheme.secondary
+        LiveVoiceState.ERROR -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+    }
+
+    val pulse = if (reducedMotion) {
+        0.5f
+    } else {
+        val transition = rememberInfiniteTransition(label = "mini_wave")
+        transition.animateFloat(
+            initialValue = 0.25f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(520, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "mini_wave_pulse"
+        ).value
+    }
+
+    val weights = listOf(0.45f, 0.85f, 1.0f, 0.7f, 0.4f)
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.height(14.dp)
+    ) {
+        weights.forEachIndexed { idx, w ->
+            val targetFraction = when (state.state) {
+                LiveVoiceState.LISTENING -> (0.22f + normalizedMic * 0.78f * w).coerceIn(0.2f, 1f)
+                LiveVoiceState.SPEAKING -> (0.28f + pulse * 0.72f * if (idx % 2 == 0) w else (1.15f - w)).coerceIn(0.22f, 1f)
+                LiveVoiceState.THINKING, LiveVoiceState.INTERRUPTING -> (0.25f + pulse * 0.45f * w).coerceIn(0.2f, 0.8f)
+                else -> 0.22f
+            }
+            val heightDp = (14f * targetFraction).dp
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(heightDp)
+                    .clip(CircleShape)
+                    .background(barColor)
+            )
         }
     }
 }
@@ -897,8 +1070,9 @@ fun MinimizedVoiceFloatingPill(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(28.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
         tonalElevation = 6.dp,
         shadowElevation = 4.dp,
         modifier = modifier

@@ -9,7 +9,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.glance.ColorFilter
@@ -18,7 +17,6 @@ import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
 import androidx.glance.Image
 import androidx.glance.ImageProvider
-import androidx.glance.LocalContext
 import androidx.glance.LocalSize
 import androidx.glance.action.Action
 import androidx.glance.action.clickable
@@ -42,6 +40,7 @@ import androidx.glance.layout.size
 import androidx.glance.layout.width
 import androidx.glance.semantics.contentDescription
 import androidx.glance.semantics.semantics
+import androidx.glance.unit.ColorProvider
 import com.androidworkspace.R
 
 class GeminiQuotaWidgetReceiver : GlanceAppWidgetReceiver() {
@@ -98,7 +97,6 @@ private fun FamilyQuotaWidgetContent(
     family: WidgetModelFamily
 ) {
     val size = LocalSize.current
-    val glanceContext = LocalContext.current
     val isWide4x2 = size.width >= 215.dp
     val isAuthenticated = snapshot.setupCompleted && snapshot.hasCredentials
 
@@ -133,11 +131,11 @@ private fun FamilyQuotaWidgetContent(
     val fiveHourWindow = if (isAuthenticated) selectedGroup?.fiveHour else null
     val weeklyWindow = if (isAuthenticated) selectedGroup?.weekly else null
 
-    val trackArgb = GlanceTheme.colors.outline.getColor(glanceContext).toArgb()
-    val primaryArgb = GlanceTheme.colors.primary.getColor(glanceContext).toArgb()
-    val tertiaryArgb = GlanceTheme.colors.tertiary.getColor(glanceContext).toArgb()
-    val warningArgb = AgyaWidgetColors.warning.accent.getColor(glanceContext).toArgb()
-    val errorArgb = GlanceTheme.colors.error.getColor(glanceContext).toArgb()
+    val trackColor = GlanceTheme.colors.outline
+    val primaryColor = GlanceTheme.colors.primary
+    val tertiaryColor = GlanceTheme.colors.tertiary
+    val warningColor = AgyaWidgetColors.warning.accent
+    val errorColor = GlanceTheme.colors.error
 
     if (isWide4x2) {
         WideM3QuotaWidget(
@@ -149,11 +147,11 @@ private fun FamilyQuotaWidgetContent(
             weekly = weeklyWindow,
             refreshPill = refreshPill,
             primaryAction = primaryAction,
-            trackArgb = trackArgb,
-            fiveHourArgb = primaryArgb,
-            weeklyArgb = tertiaryArgb,
-            warningArgb = warningArgb,
-            errorArgb = errorArgb
+            trackColor = trackColor,
+            fiveHourColor = primaryColor,
+            weeklyColor = tertiaryColor,
+            warningColor = warningColor,
+            errorColor = errorColor
         )
     } else {
         CompactM3QuotaWidget(
@@ -165,11 +163,11 @@ private fun FamilyQuotaWidgetContent(
             weekly = weeklyWindow,
             refreshPill = refreshPill,
             primaryAction = primaryAction,
-            trackArgb = trackArgb,
-            fiveHourArgb = primaryArgb,
-            weeklyArgb = tertiaryArgb,
-            warningArgb = warningArgb,
-            errorArgb = errorArgb
+            trackColor = trackColor,
+            fiveHourColor = primaryColor,
+            weeklyColor = tertiaryColor,
+            warningColor = warningColor,
+            errorColor = errorColor
         )
     }
 }
@@ -248,11 +246,11 @@ private fun CompactM3QuotaWidget(
     weekly: WidgetQuotaWindow?,
     refreshPill: RefreshPillSpec,
     primaryAction: Action,
-    trackArgb: Int,
-    fiveHourArgb: Int,
-    weeklyArgb: Int,
-    warningArgb: Int,
-    errorArgb: Int
+    trackColor: ColorProvider,
+    fiveHourColor: ColorProvider,
+    weeklyColor: ColorProvider,
+    warningColor: ColorProvider,
+    errorColor: ColorProvider
 ) {
     Column(
         modifier = GlanceModifier
@@ -305,10 +303,10 @@ private fun CompactM3QuotaWidget(
                 window = fiveHour,
                 isAuthenticated = isAuthenticated,
                 isWide4x2 = false,
-                trackArgb = trackArgb,
-                nominalActiveArgb = fiveHourArgb,
-                warningArgb = warningArgb,
-                errorArgb = errorArgb
+                trackColor = trackColor,
+                nominalActiveColor = fiveHourColor,
+                warningColor = warningColor,
+                errorColor = errorColor
             )
             Spacer(GlanceModifier.height(5.dp))
             M3QuotaWindowRow(
@@ -317,10 +315,10 @@ private fun CompactM3QuotaWidget(
                 window = weekly,
                 isAuthenticated = isAuthenticated,
                 isWide4x2 = false,
-                trackArgb = trackArgb,
-                nominalActiveArgb = weeklyArgb,
-                warningArgb = warningArgb,
-                errorArgb = errorArgb
+                trackColor = trackColor,
+                nominalActiveColor = weeklyColor,
+                warningColor = warningColor,
+                errorColor = errorColor
             )
         }
 
@@ -391,11 +389,11 @@ private fun WideM3QuotaWidget(
     weekly: WidgetQuotaWindow?,
     refreshPill: RefreshPillSpec,
     primaryAction: Action,
-    trackArgb: Int,
-    fiveHourArgb: Int,
-    weeklyArgb: Int,
-    warningArgb: Int,
-    errorArgb: Int
+    trackColor: ColorProvider,
+    fiveHourColor: ColorProvider,
+    weeklyColor: ColorProvider,
+    warningColor: ColorProvider,
+    errorColor: ColorProvider
 ) {
     val hasUsage = dailyCounters.totalTokens > 0L || dailyCounters.turnCount > 0
 
@@ -471,10 +469,10 @@ private fun WideM3QuotaWidget(
                     window = fiveHour,
                     isAuthenticated = isAuthenticated,
                     isWide4x2 = true,
-                    trackArgb = trackArgb,
-                    nominalActiveArgb = fiveHourArgb,
-                    warningArgb = warningArgb,
-                    errorArgb = errorArgb
+                    trackColor = trackColor,
+                    nominalActiveColor = fiveHourColor,
+                    warningColor = warningColor,
+                    errorColor = errorColor
                 )
                 Spacer(GlanceModifier.height(7.dp))
                 M3QuotaWindowRow(
@@ -483,10 +481,10 @@ private fun WideM3QuotaWidget(
                     window = weekly,
                     isAuthenticated = isAuthenticated,
                     isWide4x2 = true,
-                    trackArgb = trackArgb,
-                    nominalActiveArgb = weeklyArgb,
-                    warningArgb = warningArgb,
-                    errorArgb = errorArgb
+                    trackColor = trackColor,
+                    nominalActiveColor = weeklyColor,
+                    warningColor = warningColor,
+                    errorColor = errorColor
                 )
                 if (isAuthenticated && snapshot.quotaRefreshedMs > 0L) {
                     Spacer(GlanceModifier.height(4.dp))
@@ -651,10 +649,10 @@ private fun M3QuotaWindowRow(
     window: WidgetQuotaWindow?,
     isAuthenticated: Boolean,
     isWide4x2: Boolean,
-    trackArgb: Int,
-    nominalActiveArgb: Int,
-    warningArgb: Int,
-    errorArgb: Int
+    trackColor: ColorProvider,
+    nominalActiveColor: ColorProvider,
+    warningColor: ColorProvider,
+    errorColor: ColorProvider
 ) {
     val hasQuota = isAuthenticated && window != null && window.hasValidQuota
     val fraction = if (hasQuota) window!!.remainingFraction.coerceIn(0f, 1f) else 0f
@@ -670,23 +668,29 @@ private fun M3QuotaWindowRow(
         "--"
     }
 
-    val activeArgb = when {
-        !hasQuota -> trackArgb
-        isExhausted -> errorArgb
-        isLow -> warningArgb
-        else -> nominalActiveArgb
+    val activeColor = when {
+        !hasQuota -> trackColor
+        isExhausted -> errorColor
+        isLow -> warningColor
+        else -> nominalActiveColor
     }
 
     val barHeight = if (isWide4x2) 7.dp else 6.dp
-    val barBitmap = remember(fraction, hasQuota, isExhausted, isWide4x2, trackArgb, activeArgb) {
-        renderM3LinearBarBitmap(
-            fraction = fraction,
-            hasQuota = hasQuota,
-            isExhausted = isExhausted,
+    val trackMaskBitmap = remember(isWide4x2, isExhausted) {
+        renderM3LinearTrackMaskBitmap(
             isWide4x2 = isWide4x2,
-            trackColorArgb = trackArgb,
-            activeColorArgb = activeArgb
+            isExhausted = isExhausted
         )
+    }
+    val fillMaskBitmap = remember(fraction, hasQuota, isExhausted, isWide4x2) {
+        if (hasQuota && !isExhausted && fraction > 0f) {
+            renderM3LinearFillMaskBitmap(
+                fraction = fraction,
+                isWide4x2 = isWide4x2
+            )
+        } else {
+            null
+        }
     }
 
     val rowSemanticDesc = if (hasQuota) {
@@ -709,7 +713,7 @@ private fun M3QuotaWindowRow(
                     provider = ImageProvider(R.drawable.ic_widget_error),
                     contentDescription = null,
                     colorFilter = ColorFilter.tint(
-                        if (isExhausted) GlanceTheme.colors.error else AgyaWidgetColors.warning.accent
+                        if (isExhausted) errorColor else warningColor
                     ),
                     modifier = GlanceModifier.size(11.dp)
                 )
@@ -726,8 +730,8 @@ private fun M3QuotaWindowRow(
                 text = if (hasQuota) "$percentInt%" else "--%",
                 fontSizeSp = if (isWide4x2) 14f else 13f,
                 color = when {
-                    isExhausted -> GlanceTheme.colors.error
-                    isLow -> AgyaWidgetColors.warning.accent
+                    isExhausted -> errorColor
+                    isLow -> warningColor
                     hasQuota -> GlanceTheme.colors.onSurface
                     else -> GlanceTheme.colors.onSurfaceVariant
                 },
@@ -742,14 +746,32 @@ private fun M3QuotaWindowRow(
             )
         }
         Spacer(GlanceModifier.height(4.dp))
-        Image(
-            provider = ImageProvider(barBitmap),
-            contentDescription = null,
-            contentScale = ContentScale.FillBounds,
+        Box(
             modifier = GlanceModifier
                 .fillMaxWidth()
                 .height(barHeight)
-        )
+        ) {
+            Image(
+                provider = ImageProvider(trackMaskBitmap),
+                contentDescription = null,
+                colorFilter = ColorFilter.tint(if (isExhausted) errorColor else trackColor),
+                contentScale = ContentScale.FillBounds,
+                modifier = GlanceModifier
+                    .fillMaxWidth()
+                    .height(barHeight)
+            )
+            if (fillMaskBitmap != null) {
+                Image(
+                    provider = ImageProvider(fillMaskBitmap),
+                    contentDescription = null,
+                    colorFilter = ColorFilter.tint(activeColor),
+                    contentScale = ContentScale.FillBounds,
+                    modifier = GlanceModifier
+                        .fillMaxWidth()
+                        .height(barHeight)
+                )
+            }
+        }
     }
 }
 
@@ -784,18 +806,15 @@ private fun TokenBreakdownCell(
 }
 
 /**
- * Renders a crisp 4x-supersampled pill progress bar with smooth rounded ends and clean track contrast.
+ * Renders a white alpha-mask track pill for [ColorFilter.tint] so Light/Dark theme switches
+ * adapt natively in the launcher process.
  */
-private fun renderM3LinearBarBitmap(
-    fraction: Float,
-    hasQuota: Boolean,
-    isExhausted: Boolean,
+private fun renderM3LinearTrackMaskBitmap(
     isWide4x2: Boolean,
-    trackColorArgb: Int,
-    activeColorArgb: Int
+    isExhausted: Boolean
 ): Bitmap {
-    val scale = 4f
-    val targetWidthDp = if (isWide4x2) 180f else 140f
+    val scale = 3f
+    val targetWidthDp = if (isWide4x2) 160f else 120f
     val targetHeightDp = if (isWide4x2) 7f else 6f
 
     val widthPx = (targetWidthDp * scale).toInt()
@@ -803,44 +822,19 @@ private fun renderM3LinearBarBitmap(
     val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
     val radius = heightPx / 2f
+    val trackRect = RectF(0f, 0f, widthPx.toFloat(), heightPx.toFloat())
 
     val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
-        color = if (isExhausted) {
-            (activeColorArgb and 0x00FFFFFF) or (0x2A shl 24)
-        } else {
-            (trackColorArgb and 0x00FFFFFF) or (0x36 shl 24)
-        }
+        color = if (isExhausted) 0x2EFFFFFF else 0x38FFFFFF
     }
-    val activePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-        color = activeColorArgb
-    }
-
-    val trackRect = RectF(0f, 0f, widthPx.toFloat(), heightPx.toFloat())
-    val clipPath = android.graphics.Path().apply {
-        addRoundRect(trackRect, radius, radius, android.graphics.Path.Direction.CW)
-    }
-    canvas.save()
-    canvas.clipPath(clipPath)
     canvas.drawRoundRect(trackRect, radius, radius, trackPaint)
 
-    if (hasQuota && !isExhausted) {
-        val clamped = fraction.coerceIn(0f, 1f)
-        if (clamped > 0f) {
-            val fillWidth = (widthPx * clamped).coerceAtLeast(heightPx.toFloat()).coerceAtMost(widthPx.toFloat())
-            canvas.drawRoundRect(
-                RectF(0f, 0f, fillWidth, heightPx.toFloat()),
-                radius,
-                radius,
-                activePaint
-            )
-        }
-    } else if (isExhausted) {
+    if (isExhausted) {
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 1.25f * scale
-            color = (activeColorArgb and 0x00FFFFFF) or (0x99 shl 24)
+            color = 0x99FFFFFF.toInt()
         }
         val inset = borderPaint.strokeWidth / 2f
         canvas.drawRoundRect(
@@ -850,7 +844,45 @@ private fun renderM3LinearBarBitmap(
             borderPaint
         )
     }
-    canvas.restore()
+    return bitmap
+}
 
+/**
+ * Renders a white alpha-mask active fill pill for [ColorFilter.tint] so Light/Dark theme switches
+ * adapt natively in the launcher process.
+ */
+private fun renderM3LinearFillMaskBitmap(
+    fraction: Float,
+    isWide4x2: Boolean
+): Bitmap {
+    val scale = 3f
+    val targetWidthDp = if (isWide4x2) 160f else 120f
+    val targetHeightDp = if (isWide4x2) 7f else 6f
+
+    val widthPx = (targetWidthDp * scale).toInt()
+    val heightPx = (targetHeightDp * scale).toInt()
+    val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val radius = heightPx / 2f
+    val trackRect = RectF(0f, 0f, widthPx.toFloat(), heightPx.toFloat())
+    val clipPath = android.graphics.Path().apply {
+        addRoundRect(trackRect, radius, radius, android.graphics.Path.Direction.CW)
+    }
+    val activePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = android.graphics.Color.WHITE
+    }
+
+    canvas.save()
+    canvas.clipPath(clipPath)
+    val clamped = fraction.coerceIn(0f, 1f)
+    val fillWidth = (widthPx * clamped).coerceAtLeast(heightPx.toFloat()).coerceAtMost(widthPx.toFloat())
+    canvas.drawRoundRect(
+        RectF(0f, 0f, fillWidth, heightPx.toFloat()),
+        radius,
+        radius,
+        activePaint
+    )
+    canvas.restore()
     return bitmap
 }

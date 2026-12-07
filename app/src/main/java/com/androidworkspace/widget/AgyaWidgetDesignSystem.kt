@@ -10,11 +10,11 @@ import androidx.annotation.FontRes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.res.ResourcesCompat
+import androidx.glance.ColorFilter
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
 import androidx.glance.Image
@@ -205,8 +205,9 @@ fun WorkSpaceSquircleLogo(
 }
 
 /**
- * Renders widget text using the app's custom Product Sans font via 4x-supersampled Canvas bitmap
- * so custom typography works reliably across all Android launchers' RemoteViews processes.
+ * Renders widget text using the app's custom Product Sans font via a supersampled white
+ * alpha-mask Bitmap tinted with Glance [ColorFilter.tint]. Tinting at the RemoteViews layer
+ * ensures Day/Night [ColorProvider]s update automatically in the launcher when Dark Mode changes.
  */
 @Composable
 fun WidgetProductSansText(
@@ -219,15 +220,14 @@ fun WidgetProductSansText(
     contentDescription: String? = text
 ) {
     val glanceContext = LocalContext.current
-    val textColorArgb = color.getColor(glanceContext).toArgb()
-    val scale = 4f
-    val textBitmap = remember(text, textColorArgb, fontSizeSp, fontResId) {
+    val scale = if (fontSizeSp >= 15f) 4f else 3f
+    val textBitmap = remember(text, fontSizeSp, fontResId, scale) {
         renderWidgetCustomFontBitmap(
             context = glanceContext,
             text = text,
             fontResId = fontResId,
             fontSizeSp = fontSizeSp,
-            textColorArgb = textColorArgb,
+            textColorArgb = android.graphics.Color.WHITE,
             scale = scale
         )
     }
@@ -245,6 +245,7 @@ fun WidgetProductSansText(
         Image(
             provider = ImageProvider(textBitmap),
             contentDescription = null,
+            colorFilter = ColorFilter.tint(color),
             contentScale = ContentScale.Fit,
             modifier = GlanceModifier
                 .width(widthDp)
