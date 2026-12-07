@@ -116,6 +116,7 @@ object AgyaWidgetColors {
 
 object AgyaWidgetShapes {
     val innerCardRadius = 16.dp
+    val statTileRadius = 10.dp
     val compactTileRadius = 12.dp
     val pillRadius = 100.dp
 }
@@ -204,18 +205,16 @@ fun WorkSpaceSquircleLogo(
 }
 
 /**
- * Renders bold widget title text using the app's custom Product Sans Bold font inside
- * a bordered shadow-type box (`bg_widget_title_shadow_box`).
+ * Renders bold widget title text using the app's custom Product Sans Bold font directly on
+ * the surface (no drop shadows or border boxes), following Material 3 Expressive typography.
  *
  * RemoteViews TextView in the launcher process cannot load custom font resources directly, so
  * 4x-supersampled Canvas bitmap rendering guarantees true custom typography across all launchers.
  */
 @Composable
-fun WidgetTitleShadowBadge(
+fun WidgetExpressiveTitle(
     title: String,
     fontSizeSp: Float,
-    horizontalPadding: Dp = 8.dp,
-    verticalPadding: Dp = 4.dp,
     modifier: GlanceModifier = GlanceModifier
 ) {
     val glanceContext = LocalContext.current
@@ -235,11 +234,8 @@ fun WidgetTitleShadowBadge(
     val heightDp = (titleBitmap.height / scale).dp
 
     Box(
-        modifier = modifier
-            .background(ImageProvider(R.drawable.bg_widget_title_shadow_box))
-            .padding(horizontal = horizontalPadding, vertical = verticalPadding)
-            .semantics { contentDescription = title },
-        contentAlignment = Alignment.Center
+        modifier = modifier.semantics { contentDescription = title },
+        contentAlignment = Alignment.CenterStart
     ) {
         Image(
             provider = ImageProvider(titleBitmap),

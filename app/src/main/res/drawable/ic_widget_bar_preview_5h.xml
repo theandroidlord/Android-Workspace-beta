@@ -1,13 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="120dp"
-    android:height="8dp"
+    android:height="9dp"
     android:viewportWidth="120"
-    android:viewportHeight="8">
-    <path
-        android:fillColor="@color/widget_preview_track"
-        android:pathData="M4,0 L116,0 A4,4 0 0 1 120,4 A4,4 0 0 1 116,8 L4,8 A4,4 0 0 1 0,4 A4,4 0 0 1 4,0 Z" />
+    android:viewportHeight="9">
+    <!-- Active pill segment (82%) -->
     <path
         android:fillColor="@color/widget_preview_primary"
-        android:pathData="M4,0 L98,0 A4,4 0 0 1 102,4 A4,4 0 0 1 98,8 L4,8 A4,4 0 0 1 0,4 A4,4 0 0 1 4,0 Z" />
+        android:pathData="M4.5,0 L93.5,0 A4.5,4.5 0 0 1 98,4.5 A4.5,4.5 0 0 1 93.5,9 L4.5,9 A4.5,4.5 0 0 1 0,4.5 A4.5,4.5 0 0 1 4.5,0 Z" />
+    <!-- Remaining track after 3dp gap -->
+    <path
+        android:fillColor="@color/widget_preview_track"
+        android:pathData="M105.5,0 L115.5,0 A4.5,4.5 0 0 1 120,4.5 A4.5,4.5 0 0 1 115.5,9 L105.5,9 A4.5,4.5 0 0 1 101,4.5 A4.5,4.5 0 0 1 105.5,0 Z" />
+    <!-- Trailing M3E stop-indicator dot -->
+    <path
+        android:fillColor="@color/widget_preview_primary"
+        android:pathData="M115.5,2.3 A2.2,2.2 0 1 1 115.5,6.7 A2.2,2.2 0 1 1 115.5,2.3 Z" />
 </vector>
