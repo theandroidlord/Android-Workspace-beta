@@ -251,6 +251,10 @@ class StreamJsonManager private constructor(
     private val _queuedPrompts = MutableStateFlow<List<QueuedPrompt>>(emptyList())
     val queuedPrompts: StateFlow<List<QueuedPrompt>> = _queuedPrompts.asStateFlow()
 
+    @Volatile private var activeLinkedTodo: Pair<String, String>? = null
+    private val _completedTodoTurnEvents = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 8)
+    val completedTodoTurnEvents: SharedFlow<Pair<String, String>> = _completedTodoTurnEvents.asSharedFlow()
+
     // Temporary turn accumulator
     private val agentAccumulatorLock = Any()
     private var currentAgentMessageId: String? = null
@@ -748,6 +752,7 @@ class StreamJsonManager private constructor(
                         if (exit != 0 && _engineError.value == null) {
                             _engineError.value = "Engine exited unexpectedly with code $exit"
                         }
+                        activeLinkedTodo = null
                         stdinWriter = null
                         process = null
                         setGeneratingState(false, "Disconnected (exit $exit)")
@@ -757,6 +762,7 @@ class StreamJsonManager private constructor(
                 } catch (e: Exception) {
                     logger.logError("PROCESS_WATCHER", "Process exit watcher error: ${e.message}", e)
                     if (shouldHandleProcessEvent(process, proc, generation, sessionGeneration.get())) {
+                        activeLinkedTodo = null
                         stdinWriter = null
                         process = null
                         setGeneratingState(false, "Disconnected (error)")
@@ -866,13 +872,21 @@ class StreamJsonManager private constructor(
     /**
      * Submits a user prompt as a stream turn.
      */
-    suspend fun sendUserPrompt(prompt: String): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun sendUserPrompt(
+        prompt: String,
+        linkedTodoId: String? = null,
+        linkedTodoTitle: String? = null
+    ): Result<Unit> = withContext(Dispatchers.IO) {
         sendPromptMutex.withLock {
-            sendUserPromptLocked(prompt)
+            sendUserPromptLocked(prompt, linkedTodoId, linkedTodoTitle)
         }
     }
 
-    private suspend fun sendUserPromptLocked(prompt: String): Result<Unit> {
+    private suspend fun sendUserPromptLocked(
+        prompt: String,
+        linkedTodoId: String? = null,
+        linkedTodoTitle: String? = null
+    ): Result<Unit> {
         if (_isGenerating.value) {
             val busyMsg = "Engine is currently generating a response. Wait for the turn to finish before sending another prompt."
             logger.logProcess("SEND_PROMPT_BUSY", busyMsg)
@@ -910,6 +924,11 @@ class StreamJsonManager private constructor(
                 resetAgentAccumulatorLocked()
             }
             setGeneratingState(true, "Thinking...")
+            activeLinkedTodo = if (!linkedTodoId.isNullOrBlank() && !linkedTodoTitle.isNullOrBlank()) {
+                linkedTodoId to linkedTodoTitle
+            } else {
+                null
+            }
 
             // Format verified NDJSON input event:
             // {"event":"user","message":{"content":"..."}}
@@ -928,6 +947,7 @@ class StreamJsonManager private constructor(
             turnStartNs.set(System.nanoTime())
             writeStdinLine(jsonString)
         }.onFailure { err ->
+            activeLinkedTodo = null
             turnStartNs.set(0L)
             logger.logError("SEND_PROMPT", "Failed to submit user prompt: ${err.message}", err)
             setGeneratingState(false, "Failed to send prompt")
@@ -962,12 +982,14 @@ class StreamJsonManager private constructor(
         text: String,
         attachedImagePaths: List<String> = emptyList(),
         attachedAudioPath: String? = null,
-        mode: String = "queue"
+        mode: String = "queue",
+        linkedTodoId: String? = null,
+        linkedTodoTitle: String? = null
     ): Boolean {
         val effectivePrompt = formatQueuedPromptText(text, attachedImagePaths, attachedAudioPath)
         if (!_isGenerating.value) {
             scope.launch(Dispatchers.IO) {
-                sendUserPrompt(effectivePrompt)
+                sendUserPrompt(effectivePrompt, linkedTodoId, linkedTodoTitle)
             }
             return true
         }
@@ -990,7 +1012,7 @@ class StreamJsonManager private constructor(
                         addSystemNotice("Failed to start session: ${err?.message ?: "unknown error"}", isError = true)
                         return@withLock
                     }
-                    sendUserPromptLocked(effectivePrompt)
+                    sendUserPromptLocked(effectivePrompt, linkedTodoId, linkedTodoTitle)
                 }
             }
             return true
@@ -1004,7 +1026,9 @@ class StreamJsonManager private constructor(
                     id = UUID.randomUUID().toString(),
                     text = text,
                     attachedImagePaths = attachedImagePaths,
-                    attachedAudioPath = attachedAudioPath
+                    attachedAudioPath = attachedAudioPath,
+                    linkedTodoId = linkedTodoId,
+                    linkedTodoTitle = linkedTodoTitle
                 )
                 _queuedPrompts.value = _queuedPrompts.value + item
                 true
@@ -1391,6 +1415,12 @@ class StreamJsonManager private constructor(
                         )
                     )
 
+                    val completedTodo = activeLinkedTodo
+                    activeLinkedTodo = null
+                    if (status == "SUCCESS" && errorMsg.isBlank() && completedTodo != null) {
+                        _completedTodoTurnEvents.tryEmit(completedTodo)
+                    }
+
                     // Apply any deferred model/effort/mode/sandbox/alpine/workspace changes that were queued during generation,
                     // then drain the next queued prompt if any.
                     val appSettings = AppSettings.getInstance(context)
@@ -1443,7 +1473,11 @@ class StreamJsonManager private constructor(
                                     nextQueued.attachedImagePaths,
                                     nextQueued.attachedAudioPath
                                 )
-                                sendUserPrompt(effectivePrompt)
+                                sendUserPrompt(
+                                    effectivePrompt,
+                                    nextQueued.linkedTodoId,
+                                    nextQueued.linkedTodoTitle
+                                )
                             }
                         }
                     }
@@ -2599,6 +2633,7 @@ class StreamJsonManager private constructor(
      */
     suspend fun switchConversation(conversationId: String?) = withContext(Dispatchers.IO) {
         sessionMutex.withLock {
+            activeLinkedTodo = null
             clearQueuedPrompts()
             stopSessionLocked()
             cleanupPendingAudio(deletePreserved = true)
@@ -2798,6 +2833,7 @@ class StreamJsonManager private constructor(
         activeWorkspace = null
         activeAlpine = null
         activeHasCredentials = null
+        activeLinkedTodo = null
         deferredRestartPending = false
         deferredWorkspaceSwitchPending = false
         setGeneratingState(false, "Stopped")
@@ -2819,6 +2855,7 @@ class StreamJsonManager private constructor(
      */
     suspend fun resetConversationSession() = withContext(Dispatchers.IO) {
         sessionMutex.withLock {
+            activeLinkedTodo = null
             clearQueuedPrompts()
             val wasAlive = process != null && isProcessAlive(process)
             stopSessionLocked()

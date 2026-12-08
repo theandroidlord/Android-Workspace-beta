@@ -24,6 +24,9 @@ import com.androidworkspace.runtime.GlibcSymlinkManager
 import com.androidworkspace.runtime.PtyAuthManager
 import com.androidworkspace.runtime.QuotaInfo
 import com.androidworkspace.service.AppSettings
+import com.androidworkspace.service.ConversationManager
+import com.androidworkspace.ui.todo.ExtractedTodoCandidate
+import com.androidworkspace.ui.todo.TodoAiParsers
 import com.androidworkspace.service.voice.LiveVoiceCoordinator
 import com.androidworkspace.service.voice.LiveVoiceUiState
 import com.androidworkspace.service.voice.VoiceAudioRoute
@@ -80,6 +83,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val engineError: StateFlow<String?> = streamManager.engineError
     val queuedPrompts: StateFlow<List<QueuedPrompt>> = streamManager.queuedPrompts
     val queuedMessagesMode: StateFlow<String> = appSettings.queuedMessagesMode
+    val completedTodoTurnEvents = streamManager.completedTodoTurnEvents
     val authEvent: StateFlow<AuthEvent?> = combine(
         ptyAuthManager.authEvent,
         streamManager.authEvent
@@ -686,7 +690,34 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         forwardToEngine(effectivePrompt)
     }
 
-    private fun forwardToEngine(prompt: String) {
+    fun executeTodoPrompt(todoId: String, todoTitle: String, prompt: String) {
+        val trimmed = prompt.trim()
+        if (trimmed.isEmpty()) return
+
+        if (isGenerating.value) {
+            val accepted = streamManager.enqueueOrSendPrompt(
+                text = trimmed,
+                mode = appSettings.queuedMessagesMode.value,
+                linkedTodoId = todoId,
+                linkedTodoTitle = todoTitle
+            )
+            if (!accepted) {
+                streamManager.addSystemNotice(
+                    "Prompt queue is full (max 10). Wait for a turn to finish or clear queued prompts.",
+                    isError = true
+                )
+            }
+            return
+        }
+
+        forwardToEngine(trimmed, linkedTodoId = todoId, linkedTodoTitle = todoTitle)
+    }
+
+    private fun forwardToEngine(
+        prompt: String,
+        linkedTodoId: String? = null,
+        linkedTodoTitle: String? = null
+    ) {
         viewModelScope.launch {
             // If in offline mode, do not spawn engine blindly
             val hasCreds = checkSavedCredentials()
@@ -700,7 +731,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             _isOfflineMode.value = false
-            streamManager.sendUserPrompt(prompt)
+            streamManager.sendUserPrompt(prompt, linkedTodoId = linkedTodoId, linkedTodoTitle = linkedTodoTitle)
         }
     }
 
@@ -1363,6 +1394,70 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         clipboard.setPrimaryClip(ClipData.newPlainText("Agy Response", textToCopy))
         streamManager.addSystemNotice("Copied $label to clipboard (${textToCopy.length} chars).")
     }
+
+    suspend fun extractTodosFromConversation(): Result<List<ExtractedTodoCandidate>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val convId = streamManager.conversationId.value
+                val exported = if (!convId.isNullOrBlank()) {
+                    runCatching {
+                        ConversationManager(getApplication()).exportTranscriptMarkdown(convId)
+                    }.getOrDefault("")
+                } else {
+                    ""
+                }
+
+                val transcript = exported.ifBlank {
+                    messages.value.mapNotNull { msg ->
+                        when (msg) {
+                            is ChatMessage.User -> "User:\n${msg.content}"
+                            is ChatMessage.Agent -> if (msg.content.isNotBlank()) "Assistant:\n${msg.content}" else null
+                            is ChatMessage.Btw -> if (msg.answer.isNotBlank()) "Side Q: ${msg.question}\nSide A: ${msg.answer}" else null
+                            else -> null
+                        }
+                    }.joinToString("\n\n")
+                }.trim()
+
+                if (transcript.isBlank()) {
+                    throw IllegalStateException("No conversation messages to extract tasks from.")
+                }
+
+                val boundedTranscript = if (transcript.length > 12_000) {
+                    transcript.takeLast(12_000)
+                } else {
+                    transcript
+                }
+
+                val prompt = buildString {
+                    appendLine("Extract actionable to-do tasks, follow-ups, or bugfixes from the conversation transcript below.")
+                    appendLine("Return ONLY a JSON array of objects with fields:")
+                    appendLine("""[{"title": "short imperative task", "notes": "optional context", "priority": "LOW|MEDIUM|HIGH|URGENT", "category": "GENERAL|CODING|BUGFIX|REVIEW|IDEAS"}]""")
+                    appendLine("If there are no actionable tasks, return [].")
+                    appendLine()
+                    appendLine("Transcript:")
+                    append(boundedTranscript)
+                }
+
+                val wsDir = File(appSettings.activeWorkspace.value).takeIf { it.exists() && it.isDirectory }
+                    ?: bootstrapper.homeDir
+
+                val result = processManager.runPrintPrompt(
+                    prompt = prompt,
+                    model = appSettings.selectedModel.value,
+                    workingDir = wsDir,
+                    timeoutMs = 45_000L
+                )
+                val output = result.stdout.trim().ifBlank { result.stderr.trim() }
+                if (result.exitCode != 0 && result.stdout.isBlank()) {
+                    throw IllegalStateException(
+                        output.ifBlank { "Task extraction failed with exit code ${result.exitCode}" }
+                    )
+                }
+                TodoAiParsers.parseExtractedTodos(result.stdout.ifBlank { output })
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+            }
+        }
 
     override fun onCleared() {
         btwJob?.cancel()

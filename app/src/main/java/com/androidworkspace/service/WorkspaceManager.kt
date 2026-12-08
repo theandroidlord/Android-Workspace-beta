@@ -28,6 +28,17 @@ data class CodeSymbol(
     val depth: Int
 )
 
+data class ScannedTodoComment(
+    val filePath: String,
+    val lineNumber: Int,
+    val tag: String,
+    val text: String,
+    val rawLine: String
+)
+
+private const val MAX_TODO_SCAN_FILE_BYTES = 512L * 1024L
+private val TODO_COMMENT_REGEX = Regex("""\b(TODO|FIXME|BUG)\s*:\s*(.+)$""", RegexOption.IGNORE_CASE)
+
 private const val MAX_STRUCTURE_LINES = 5000
 private const val MAX_STRUCTURE_SYMBOLS = 300
 
@@ -1231,6 +1242,104 @@ class WorkspaceManager(private val context: Context) {
             Log.e(TAG, "Error loading saved external workspaces: ${e.message}")
         }
         return list
+    }
+
+    /**
+     * Scans text files inside [workspacePath] for `TODO:`, `FIXME:`, and `BUG:` comments.
+     * Enforces workspace boundary checks, skips symlinks, excluded/sensitive directories,
+     * binary files, and files larger than 512 KB.
+     */
+    suspend fun scanWorkspaceTodoComments(
+        workspacePath: String,
+        maxFiles: Int = 500,
+        maxMatches: Int = 100
+    ): List<ScannedTodoComment> = withContext(Dispatchers.IO) {
+        val dir = File(workspacePath)
+        if (Files.isSymbolicLink(dir.toPath()) || !dir.exists() || !dir.isDirectory) {
+            return@withContext emptyList()
+        }
+        val dirCanonical = runCatching { dir.canonicalFile }.getOrNull() ?: return@withContext emptyList()
+        val roots = resolveAllowedRoots()
+        if (!isWithinAllowedWorkspace(dirCanonical, workspacePath, roots)) {
+            Log.w(TAG, "Rejected scanWorkspaceTodoComments outside allowed workspace boundaries: $workspacePath")
+            return@withContext emptyList()
+        }
+
+        val basePath = dirCanonical.toPath()
+        val results = mutableListOf<ScannedTodoComment>()
+        val queue = ArrayDeque<Pair<File, Int>>()
+        queue.addLast(dirCanonical to 0)
+        var scannedFiles = 0
+
+        while (queue.isNotEmpty() && scannedFiles < maxFiles && results.size < maxMatches) {
+            coroutineContext.ensureActive()
+            val (currentDir, depth) = queue.removeFirst()
+            val currentDirPath = currentDir.toPath()
+            val isDefaultHomeRoot = currentDirPath == roots.homeCanonical
+            val filterSensitiveAppSegments = shouldFilterSensitiveAppSegments(currentDirPath, roots)
+            val children = currentDir.listFiles() ?: continue
+            children.sortWith(compareBy<File>({ !it.isDirectory }, { it.name.lowercase() }))
+
+            for (f in children) {
+                coroutineContext.ensureActive()
+                if (scannedFiles >= maxFiles || results.size >= maxMatches) break
+                if (Files.isSymbolicLink(f.toPath())) continue
+
+                val name = f.name
+                if (name == ".git" || name in EXCLUDED_SEGMENTS || name.startsWith(".")) continue
+                if (filterSensitiveAppSegments && name in SENSITIVE_APP_SEGMENTS) continue
+                if (isDefaultHomeRoot && name in SENSITIVE_HOME_SEGMENTS) continue
+
+                if (f.isDirectory) {
+                    if (depth < MAX_SEARCH_DEPTH) {
+                        queue.addLast(f to (depth + 1))
+                    }
+                    continue
+                }
+
+                if (!f.isFile || f.length() <= 0L || f.length() > MAX_TODO_SCAN_FILE_BYTES) continue
+                scannedFiles++
+
+                runCatching {
+                    val fileCanonical = f.canonicalFile
+                    if (!isWithinAllowedWorkspace(fileCanonical, workspacePath, roots)) return@runCatching
+
+                    // Skip binary files by checking first 4 KB for NUL bytes
+                    val probe = ByteArray(4096)
+                    val read = fileCanonical.inputStream().use { it.read(probe) }
+                    for (i in 0 until read) {
+                        if (probe[i] == 0.toByte()) return@runCatching
+                    }
+
+                    val relPath = basePath.relativize(fileCanonical.toPath()).toString().replace('\\', '/')
+                    fileCanonical.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                        var lineNum = 0
+                        for (rawLine in lines) {
+                            lineNum++
+                            if (results.size >= maxMatches) break
+                            val match = TODO_COMMENT_REGEX.find(rawLine) ?: continue
+                            val tag = match.groupValues[1].uppercase()
+                            val commentText = match.groupValues[2]
+                                .trim()
+                                .removeSuffix("*/")
+                                .removeSuffix("-->")
+                                .trim()
+                            if (commentText.isEmpty()) continue
+                            results.add(
+                                ScannedTodoComment(
+                                    filePath = relPath,
+                                    lineNumber = lineNum,
+                                    tag = tag,
+                                    text = commentText,
+                                    rawLine = rawLine.trim()
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        results
     }
 
     private fun saveExternalWorkspaces(workspaces: List<WorkspaceFolder>) {

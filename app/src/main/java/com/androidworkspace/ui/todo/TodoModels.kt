@@ -35,6 +35,7 @@ enum class TodoFilter(val label: String) {
 
 enum class TodoSort(val label: String) {
     SMART("Smart (Pinned & Priority)"),
+    MANUAL("Manual Order"),
     PRIORITY("Highest Priority"),
     DUE_DATE("Due Date"),
     NEWEST("Newest First"),
@@ -57,6 +58,8 @@ data class TodoItem(
     val category: TodoCategory = TodoCategory.GENERAL,
     val dueDateMillis: Long? = null,
     val subtasks: List<TodoSubtask> = emptyList(),
+    val workspacePath: String? = null,
+    val orderIndex: Int = 0,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = createdAt
 )

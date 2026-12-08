@@ -1,9 +1,13 @@
 package com.androidworkspace.ui.todo
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,13 +23,14 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,25 +39,34 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -65,6 +79,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
@@ -76,13 +91,17 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -95,24 +114,30 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import com.androidworkspace.service.ScannedTodoComment
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun TodoScreen(
     todoViewModel: TodoViewModel,
     isDrawerOpen: Boolean = false,
-    onOpenDrawer: () -> Unit = {}
+    onOpenDrawer: () -> Unit = {},
+    onExecuteWithAi: (TodoItem) -> Unit = {}
 ) {
     val todos by todoViewModel.filteredTodos.collectAsState()
     val stats by todoViewModel.stats.collectAsState()
@@ -120,15 +145,49 @@ fun TodoScreen(
     val selectedFilter by todoViewModel.selectedFilter.collectAsState()
     val selectedCategory by todoViewModel.selectedCategory.collectAsState()
     val selectedSort by todoViewModel.selectedSort.collectAsState()
+    val activeWorkspace by todoViewModel.activeWorkspace.collectAsState()
+    val showAllWorkspaces by todoViewModel.showAllWorkspaces.collectAsState()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
 
     var showSearchBar by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
+    var showMoreMenu by remember { mutableStateOf(false) }
+    var showRepoScanSheet by remember { mutableStateOf(false) }
+    var isScanningRepo by remember { mutableStateOf(false) }
+    var repoScanError by remember { mutableStateOf<String?>(null) }
+    var scannedRepoTodos by remember { mutableStateOf<List<ScannedTodoComment>>(emptyList()) }
+    var selectedRepoIndices by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var repoScanJob by remember { mutableStateOf<Job?>(null) }
     var quickTitle by remember { mutableStateOf("") }
     var editorTarget by remember { mutableStateOf<TodoItem?>(null) }
     var showCreateSheet by remember { mutableStateOf(false) }
+    val pendingOpenCreateSheet by viewModel.pendingOpenCreateSheet.collectAsState()
+    var selectedIds by remember { mutableStateOf(emptySet<String>()) }
+    val isSelectionMode = selectedIds.isNotEmpty()
+
+    LaunchedEffect(pendingOpenCreateSheet) {
+        if (pendingOpenCreateSheet) {
+            showCreateSheet = true
+            viewModel.consumeOpenCreateSheet()
+        }
+    }
+
+    BackHandler(enabled = isSelectionMode) {
+        selectedIds = emptySet()
+    }
+
+    LaunchedEffect(todos) {
+        if (selectedIds.isNotEmpty()) {
+            val validIds = todos.mapTo(HashSet()) { it.id }
+            val pruned = selectedIds.intersect(validIds)
+            if (pruned.size != selectedIds.size) {
+                selectedIds = pruned
+            }
+        }
+    }
 
     Scaffold(
         contentWindowInsets = ScaffoldDefaults.contentWindowInsets.union(
@@ -137,122 +196,235 @@ fun TodoScreen(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            TopAppBar(
-                navigationIcon = {
-                    if (!isDrawerOpen) {
-                        IconButton(onClick = onOpenDrawer) {
+            if (isSelectionMode) {
+                val selectedItems = todos.filter { it.id in selectedIds }
+                val allDone = selectedItems.isNotEmpty() && selectedItems.all { it.isDone }
+                val allPinned = selectedItems.isNotEmpty() && selectedItems.all { it.isPinned }
+                TopAppBar(
+                    navigationIcon = {
+                        IconButton(onClick = { selectedIds = emptySet() }) {
                             Icon(
-                                imageVector = Icons.Default.Menu,
-                                contentDescription = "Open navigation menu"
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Clear selection"
                             )
                         }
-                    }
-                },
-                title = {
-                    Column {
+                    },
+                    title = {
                         Text(
-                            text = "To-Do List",
+                            text = "${selectedIds.size} selected",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.SemiBold
                         )
-                        if (stats.total > 0) {
-                            Text(
-                                text = "${stats.active} active · ${stats.completed} done",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                },
-                actions = {
-                    IconButton(onClick = {
-                        showSearchBar = !showSearchBar
-                        if (!showSearchBar) todoViewModel.setSearchQuery("")
-                    }) {
-                        Icon(
-                            imageVector = if (showSearchBar) Icons.Default.Clear else Icons.Default.Search,
-                            contentDescription = "Search tasks"
-                        )
-                    }
-                    Box {
-                        IconButton(onClick = { showSortMenu = true }) {
-                            Icon(
-                                imageVector = Icons.Default.Sort,
-                                contentDescription = "Sort tasks"
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = showSortMenu,
-                            onDismissRequest = { showSortMenu = false }
-                        ) {
-                            TodoSort.entries.forEach { sortOption ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = sortOption.label,
-                                            fontWeight = if (selectedSort == sortOption) {
-                                                FontWeight.SemiBold
-                                            } else {
-                                                FontWeight.Normal
-                                            }
-                                        )
-                                    },
-                                    trailingIcon = if (selectedSort == sortOption) {
-                                        {
-                                            Icon(
-                                                imageVector = Icons.Default.CheckCircle,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                    } else {
-                                        null
-                                    },
-                                    onClick = {
-                                        todoViewModel.setSort(sortOption)
-                                        showSortMenu = false
-                                    }
-                                )
-                            }
-                        }
-                    }
-                    if (stats.completed > 0) {
+                    },
+                    actions = {
                         IconButton(onClick = {
-                            val removed = todoViewModel.clearCompleted()
+                            todoViewModel.batchSetDone(selectedIds, !allDone)
+                            selectedIds = emptySet()
+                        }) {
+                            Icon(
+                                imageVector = Icons.Default.DoneAll,
+                                contentDescription = if (allDone) "Mark incomplete" else "Mark complete"
+                            )
+                        }
+                        IconButton(onClick = {
+                            todoViewModel.batchSetPinned(selectedIds, !allPinned)
+                            selectedIds = emptySet()
+                        }) {
+                            Icon(
+                                imageVector = if (allPinned) Icons.Outlined.PushPin else Icons.Filled.PushPin,
+                                contentDescription = if (allPinned) "Unpin selected" else "Pin selected"
+                            )
+                        }
+                        IconButton(onClick = {
+                            val removed = todoViewModel.batchDelete(selectedIds)
+                            selectedIds = emptySet()
                             if (removed.isNotEmpty()) {
                                 scope.launch {
                                     val result = snackbarHostState.showSnackbar(
-                                        message = "Cleared ${removed.size} completed task(s)",
+                                        message = "Deleted ${removed.size} task(s)",
                                         actionLabel = "Undo",
                                         duration = SnackbarDuration.Short
                                     )
                                     if (result == SnackbarResult.ActionPerformed) {
-                                        removed.forEach { todoViewModel.restoreTodo(it) }
+                                        todoViewModel.restoreTodos(removed)
                                     }
                                 }
                             }
                         }) {
                             Icon(
-                                imageVector = Icons.Default.DeleteSweep,
-                                contentDescription = "Clear completed"
+                                imageVector = Icons.Default.DeleteOutline,
+                                contentDescription = "Delete selected"
                             )
                         }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                    )
                 )
-            )
+            } else {
+                TopAppBar(
+                    navigationIcon = {
+                        if (!isDrawerOpen) {
+                            IconButton(onClick = onOpenDrawer) {
+                                Icon(
+                                    imageVector = Icons.Default.Menu,
+                                    contentDescription = "Open navigation menu"
+                                )
+                            }
+                        }
+                    },
+                    title = {
+                        Column {
+                            Text(
+                                text = "To-Do List",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            if (stats.total > 0) {
+                                Text(
+                                    text = "${stats.active} active · ${stats.completed} done",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = {
+                            showSearchBar = !showSearchBar
+                            if (!showSearchBar) todoViewModel.setSearchQuery("")
+                        }) {
+                            Icon(
+                                imageVector = if (showSearchBar) Icons.Default.Clear else Icons.Default.Search,
+                                contentDescription = "Search tasks"
+                            )
+                        }
+                        Box {
+                            IconButton(onClick = { showSortMenu = true }) {
+                                Icon(
+                                    imageVector = Icons.Default.Sort,
+                                    contentDescription = "Sort tasks"
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showSortMenu,
+                                onDismissRequest = { showSortMenu = false }
+                            ) {
+                                TodoSort.entries.forEach { sortOption ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = sortOption.label,
+                                                fontWeight = if (selectedSort == sortOption) {
+                                                    FontWeight.SemiBold
+                                                } else {
+                                                    FontWeight.Normal
+                                                }
+                                            )
+                                        },
+                                        trailingIcon = if (selectedSort == sortOption) {
+                                            {
+                                                Icon(
+                                                    imageVector = Icons.Default.CheckCircle,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                        onClick = {
+                                            todoViewModel.setSort(sortOption)
+                                            showSortMenu = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        if (stats.completed > 0) {
+                            IconButton(onClick = {
+                                val removed = todoViewModel.clearCompleted()
+                                if (removed.isNotEmpty()) {
+                                    scope.launch {
+                                        val result = snackbarHostState.showSnackbar(
+                                            message = "Cleared ${removed.size} completed task(s)",
+                                            actionLabel = "Undo",
+                                            duration = SnackbarDuration.Short
+                                        )
+                                        if (result == SnackbarResult.ActionPerformed) {
+                                            todoViewModel.restoreTodos(removed)
+                                        }
+                                    }
+                                }
+                            }) {
+                                Icon(
+                                    imageVector = Icons.Default.DeleteSweep,
+                                    contentDescription = "Clear completed"
+                                )
+                            }
+                        }
+                        Box {
+                            IconButton(onClick = { showMoreMenu = true }) {
+                                Icon(
+                                    imageVector = Icons.Default.MoreVert,
+                                    contentDescription = "More options"
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showMoreMenu,
+                                onDismissRequest = { showMoreMenu = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Scan Repo TODOs") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.Code,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        showRepoScanSheet = true
+                                        isScanningRepo = true
+                                        repoScanError = null
+                                        scannedRepoTodos = emptyList()
+                                        selectedRepoIndices = emptySet()
+                                        repoScanJob?.cancel()
+                                        repoScanJob = scope.launch {
+                                            todoViewModel.scanWorkspaceTodoComments()
+                                                .onSuccess { found ->
+                                                    scannedRepoTodos = found
+                                                    selectedRepoIndices = found.indices.toSet()
+                                                    isScanningRepo = false
+                                                }
+                                                .onFailure { err ->
+                                                    repoScanError = err.message ?: "Failed to scan workspace"
+                                                    isScanningRepo = false
+                                                }
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background
+                    )
+                )
+            }
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = { showCreateSheet = true },
-                icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                text = { Text("New Task") },
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-            )
+            if (!isSelectionMode) {
+                ExtendedFloatingActionButton(
+                    onClick = { showCreateSheet = true },
+                    icon = { Icon(Icons.Default.Add, contentDescription = null) },
+                    text = { Text("New Task") },
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            }
         }
     ) { innerPadding ->
         LazyColumn(
@@ -264,6 +436,25 @@ fun TodoScreen(
         ) {
             item(key = "overview") {
                 TodoProgressCard(stats = stats)
+            }
+
+            item(key = "workspace_scope") {
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    SegmentedButton(
+                        selected = !showAllWorkspaces,
+                        onClick = { todoViewModel.setShowAllWorkspaces(false) },
+                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)
+                    ) {
+                        Text("Current Workspace", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    SegmentedButton(
+                        selected = showAllWorkspaces,
+                        onClick = { todoViewModel.setShowAllWorkspaces(true) },
+                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
+                    ) {
+                        Text("All Workspaces", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
             }
 
             if (showSearchBar) {
@@ -296,15 +487,17 @@ fun TodoScreen(
                     OutlinedTextField(
                         value = quickTitle,
                         onValueChange = { quickTitle = it },
-                        placeholder = { Text("Quick add a task...") },
+                        placeholder = { Text("Quick add (e.g. Fix auth !high #bugfix @today)") },
                         singleLine = true,
                         shape = RoundedCornerShape(16.dp),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(
                             onDone = {
                                 if (quickTitle.isNotBlank()) {
-                                    todoViewModel.addTodo(title = quickTitle)
-                                    quickTitle = ""
+                                    val created = todoViewModel.addTodoFromQuickInput(quickTitle)
+                                    if (created != null) {
+                                        quickTitle = ""
+                                    }
                                 }
                             }
                         ),
@@ -313,8 +506,10 @@ fun TodoScreen(
                     FilledIconButton(
                         onClick = {
                             if (quickTitle.isNotBlank()) {
-                                todoViewModel.addTodo(title = quickTitle)
-                                quickTitle = ""
+                                val created = todoViewModel.addTodoFromQuickInput(quickTitle)
+                                if (created != null) {
+                                    quickTitle = ""
+                                }
                             }
                         },
                         enabled = quickTitle.isNotBlank(),
@@ -373,31 +568,121 @@ fun TodoScreen(
                     )
                 }
             } else {
-                items(todos, key = { it.id }) { item ->
-                    TodoItemCard(
-                        item = item,
-                        onToggleDone = { todoViewModel.toggleDone(item.id) },
-                        onTogglePin = { todoViewModel.togglePin(item.id) },
-                        onEdit = { editorTarget = item },
-                        onDelete = {
-                            val removed = todoViewModel.deleteTodo(item.id)
-                            if (removed != null) {
-                                scope.launch {
-                                    val result = snackbarHostState.showSnackbar(
-                                        message = "Deleted \"${removed.title}\"",
-                                        actionLabel = "Undo",
-                                        duration = SnackbarDuration.Short
-                                    )
-                                    if (result == SnackbarResult.ActionPerformed) {
-                                        todoViewModel.restoreTodo(removed)
-                                    }
+                itemsIndexed(todos, key = { _, item -> item.id }) { index, item ->
+                    val isSelected = item.id in selectedIds
+                    val toggleSelection = {
+                        selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
+                    }
+                    val deleteWithUndo = {
+                        val removed = todoViewModel.deleteTodo(item.id)
+                        if (removed != null) {
+                            scope.launch {
+                                val result = snackbarHostState.showSnackbar(
+                                    message = "Deleted \"${removed.title}\"",
+                                    actionLabel = "Undo",
+                                    duration = SnackbarDuration.Short
+                                )
+                                if (result == SnackbarResult.ActionPerformed) {
+                                    todoViewModel.restoreTodo(removed)
                                 }
                             }
-                        },
-                        onAddSubtask = { title -> todoViewModel.addSubtask(item.id, title) },
-                        onToggleSubtask = { subId -> todoViewModel.toggleSubtask(item.id, subId) },
-                        onDeleteSubtask = { subId -> todoViewModel.deleteSubtask(item.id, subId) }
+                        }
+                    }
+                    val dismissState = rememberSwipeToDismissBoxState(
+                        confirmValueChange = { value ->
+                            when (value) {
+                                SwipeToDismissBoxValue.StartToEnd -> {
+                                    todoViewModel.toggleDone(item.id)
+                                    false
+                                }
+                                SwipeToDismissBoxValue.EndToStart -> {
+                                    deleteWithUndo()
+                                    true
+                                }
+                                SwipeToDismissBoxValue.Settled -> false
+                            }
+                        }
                     )
+                    LaunchedEffect(item.id, todos.size) {
+                        if (dismissState.currentValue != SwipeToDismissBoxValue.Settled) {
+                            dismissState.snapTo(SwipeToDismissBoxValue.Settled)
+                        }
+                    }
+
+                    SwipeToDismissBox(
+                        state = dismissState,
+                        enableDismissFromStartToEnd = !isSelectionMode,
+                        enableDismissFromEndToStart = !isSelectionMode,
+                        modifier = Modifier.animateItem(),
+                        backgroundContent = {
+                            val direction = dismissState.dismissDirection
+                            val bgColor = when (direction) {
+                                SwipeToDismissBoxValue.StartToEnd -> MaterialTheme.colorScheme.primaryContainer
+                                SwipeToDismissBoxValue.EndToStart -> MaterialTheme.colorScheme.errorContainer
+                                SwipeToDismissBoxValue.Settled -> Color.Transparent
+                            }
+                            val alignment = when (direction) {
+                                SwipeToDismissBoxValue.StartToEnd -> Alignment.CenterStart
+                                SwipeToDismissBoxValue.EndToStart -> Alignment.CenterEnd
+                                SwipeToDismissBoxValue.Settled -> Alignment.Center
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(bgColor)
+                                    .padding(horizontal = 20.dp),
+                                contentAlignment = alignment
+                            ) {
+                                when (direction) {
+                                    SwipeToDismissBoxValue.StartToEnd -> Icon(
+                                        imageVector = Icons.Default.CheckCircle,
+                                        contentDescription = "Toggle done",
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                    SwipeToDismissBoxValue.EndToStart -> Icon(
+                                        imageVector = Icons.Default.DeleteOutline,
+                                        contentDescription = "Delete task",
+                                        tint = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                    SwipeToDismissBoxValue.Settled -> Unit
+                                }
+                            }
+                        }
+                    ) {
+                        TodoItemCard(
+                            item = item,
+                            isSelectionMode = isSelectionMode,
+                            isSelected = isSelected,
+                            showWorkspaceBadge = showAllWorkspaces,
+                            showReorderControls = selectedSort == TodoSort.MANUAL && !isSelectionMode,
+                            canMoveUp = index > 0,
+                            canMoveDown = index < todos.lastIndex,
+                            onMoveUp = { todoViewModel.moveTodoUp(item.id) },
+                            onMoveDown = { todoViewModel.moveTodoDown(item.id) },
+                            onClick = {
+                                if (isSelectionMode) toggleSelection()
+                            },
+                            onLongClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                if (!isSelectionMode) {
+                                    selectedIds = setOf(item.id)
+                                } else {
+                                    toggleSelection()
+                                }
+                            },
+                            onToggleDone = {
+                                if (isSelectionMode) toggleSelection() else todoViewModel.toggleDone(item.id)
+                            },
+                            onExecuteWithAi = { onExecuteWithAi(item) },
+                            onTogglePin = { todoViewModel.togglePin(item.id) },
+                            onEdit = { editorTarget = item },
+                            onDelete = deleteWithUndo,
+                            onAddSubtask = { title -> todoViewModel.addSubtask(item.id, title) },
+                            onToggleSubtask = { subId -> todoViewModel.toggleSubtask(item.id, subId) },
+                            onDeleteSubtask = { subId -> todoViewModel.deleteSubtask(item.id, subId) }
+                        )
+                    }
                 }
             }
         }
@@ -406,8 +691,10 @@ fun TodoScreen(
     if (showCreateSheet) {
         TodoEditorBottomSheet(
             initial = null,
+            activeWorkspace = activeWorkspace,
             onDismiss = { showCreateSheet = false },
-            onSave = { title, notes, priority, category, dueMillis, isPinned, subtasks ->
+            onBreakDownWithAi = { t, n -> todoViewModel.breakDownTaskWithAi(t, n) },
+            onSave = { title, notes, priority, category, dueMillis, isPinned, subtasks, workspacePath ->
                 todoViewModel.addTodo(
                     title = title,
                     notes = notes,
@@ -415,7 +702,8 @@ fun TodoScreen(
                     category = category,
                     dueDateMillis = dueMillis,
                     isPinned = isPinned,
-                    subtasks = subtasks
+                    subtasks = subtasks,
+                    workspacePath = workspacePath
                 )
                 showCreateSheet = false
             }
@@ -425,8 +713,10 @@ fun TodoScreen(
     editorTarget?.let { target ->
         TodoEditorBottomSheet(
             initial = target,
+            activeWorkspace = activeWorkspace,
             onDismiss = { editorTarget = null },
-            onSave = { title, notes, priority, category, dueMillis, isPinned, subtasks ->
+            onBreakDownWithAi = { t, n -> todoViewModel.breakDownTaskWithAi(t, n) },
+            onSave = { title, notes, priority, category, dueMillis, isPinned, subtasks, workspacePath ->
                 todoViewModel.updateTodo(
                     target.copy(
                         title = title,
@@ -435,12 +725,184 @@ fun TodoScreen(
                         category = category,
                         dueDateMillis = dueMillis,
                         isPinned = isPinned,
-                        subtasks = subtasks
+                        subtasks = subtasks,
+                        workspacePath = workspacePath
                     )
                 )
                 editorTarget = null
             }
         )
+    }
+
+    if (showRepoScanSheet) {
+        val scanSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = {
+                repoScanJob?.cancel()
+                repoScanJob = null
+                showRepoScanSheet = false
+            },
+            sheetState = scanSheetState
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Scan Repo TODOs",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "Workspace: ${File(activeWorkspace).name.ifBlank { activeWorkspace }}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                when {
+                    isScanningRepo -> {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                            Text(
+                                text = "Scanning workspace files for TODO/FIXME/BUG comments...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    repoScanError != null -> {
+                        Text(
+                            text = repoScanError ?: "Scan failed",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 16.dp),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            TextButton(onClick = { showRepoScanSheet = false }) {
+                                Text("Close")
+                            }
+                        }
+                    }
+                    scannedRepoTodos.isEmpty() -> {
+                        Text(
+                            text = "No new TODO, FIXME, or BUG comments found in this workspace.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 16.dp),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            TextButton(onClick = { showRepoScanSheet = false }) {
+                                Text("Close")
+                            }
+                        }
+                    }
+                    else -> {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 360.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            itemsIndexed(scannedRepoTodos) { index, comment ->
+                                val isChecked = index in selectedRepoIndices
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                selectedRepoIndices = if (isChecked) {
+                                                    selectedRepoIndices - index
+                                                } else {
+                                                    selectedRepoIndices + index
+                                                }
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        Checkbox(
+                                            checked = isChecked,
+                                            onCheckedChange = { checked ->
+                                                selectedRepoIndices = if (checked) {
+                                                    selectedRepoIndices + index
+                                                } else {
+                                                    selectedRepoIndices - index
+                                                }
+                                            }
+                                        )
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(top = 6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = "[${comment.tag}] ${comment.text}",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                            Text(
+                                                text = "${comment.filePath}:${comment.lineNumber}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp, bottom = 20.dp),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextButton(onClick = { showRepoScanSheet = false }) {
+                                Text("Cancel")
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            val selectedComments = scannedRepoTodos.filterIndexed { idx, _ -> idx in selectedRepoIndices }
+                            Button(
+                                onClick = {
+                                    val count = todoViewModel.importScannedTodoComments(selectedComments)
+                                    showRepoScanSheet = false
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            message = "Imported $count task(s) from repo",
+                                            duration = SnackbarDuration.Short
+                                        )
+                                    }
+                                },
+                                enabled = selectedComments.isNotEmpty()
+                            ) {
+                                Text("Import Selected (${selectedComments.size})")
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -547,11 +1009,22 @@ private fun StatPill(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun TodoItemCard(
     item: TodoItem,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    showWorkspaceBadge: Boolean = false,
+    showReorderControls: Boolean = false,
+    canMoveUp: Boolean = false,
+    canMoveDown: Boolean = false,
+    onMoveUp: () -> Unit = {},
+    onMoveDown: () -> Unit = {},
+    onClick: () -> Unit = {},
+    onLongClick: () -> Unit = {},
     onToggleDone: () -> Unit,
+    onExecuteWithAi: () -> Unit = {},
     onTogglePin: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
@@ -567,20 +1040,25 @@ private fun TodoItemCard(
     Card(
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (item.isDone) {
-                MaterialTheme.colorScheme.surfaceContainerLowest
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerLow
+            containerColor = when {
+                isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                item.isDone -> MaterialTheme.colorScheme.surfaceContainerLowest
+                else -> MaterialTheme.colorScheme.surfaceContainerLow
             }
         ),
-        border = if (item.isPinned && !item.isDone) {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
-        } else {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+        border = when {
+            isSelected -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+            item.isPinned && !item.isDone -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+            else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
         },
         modifier = Modifier
             .fillMaxWidth()
-            .alpha(if (item.isDone) 0.72f else 1f)
+            .clip(RoundedCornerShape(18.dp))
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+            .alpha(if (item.isDone && !isSelected) 0.72f else 1f)
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -591,7 +1069,7 @@ private fun TodoItemCard(
                 verticalAlignment = Alignment.Top
             ) {
                 Checkbox(
-                    checked = item.isDone,
+                    checked = if (isSelectionMode) isSelected else item.isDone,
                     onCheckedChange = { onToggleDone() }
                 )
                 Column(
@@ -650,9 +1128,52 @@ private fun TodoItemCard(
                                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                         }
+                        if (showWorkspaceBadge) {
+                            val workspaceLabel = item.workspacePath
+                                ?.let { File(it).name.ifBlank { it } }
+                                ?: "Global"
+                            StatPill(
+                                text = workspaceLabel,
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (showReorderControls) {
+                        IconButton(
+                            onClick = onMoveUp,
+                            enabled = canMoveUp,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ArrowUpward,
+                                contentDescription = "Move up",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = onMoveDown,
+                            enabled = canMoveDown,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ArrowDownward,
+                                contentDescription = "Move down",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    if (!isSelectionMode && !item.isDone) {
+                        IconButton(onClick = onExecuteWithAi) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = "Execute with AI",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
                     IconButton(onClick = onTogglePin) {
                         Icon(
                             imageVector = if (item.isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
@@ -855,7 +1376,11 @@ private fun TodoEmptyState(
 @Composable
 private fun TodoEditorBottomSheet(
     initial: TodoItem?,
+    activeWorkspace: String,
     onDismiss: () -> Unit,
+    onBreakDownWithAi: suspend (title: String, notes: String) -> Result<AiBreakdownResult> = { _, _ ->
+        Result.failure(UnsupportedOperationException("AI breakdown unavailable"))
+    },
     onSave: (
         title: String,
         notes: String,
@@ -863,7 +1388,8 @@ private fun TodoEditorBottomSheet(
         category: TodoCategory,
         dueMillis: Long?,
         isPinned: Boolean,
-        subtasks: List<TodoSubtask>
+        subtasks: List<TodoSubtask>,
+        workspacePath: String?
     ) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -873,12 +1399,16 @@ private fun TodoEditorBottomSheet(
     var category by remember { mutableStateOf(initial?.category ?: TodoCategory.GENERAL) }
     var dueMillis by remember { mutableStateOf(initial?.dueDateMillis) }
     var isPinned by remember { mutableStateOf(initial?.isPinned ?: false) }
+    var isGlobalScope by remember { mutableStateOf(initial != null && initial.workspacePath == null) }
     val subtasks = remember {
         mutableStateListOf<TodoSubtask>().apply {
             if (initial != null) addAll(initial.subtasks)
         }
     }
     var subtaskDraft by remember { mutableStateOf("") }
+    var isBreakingDown by remember { mutableStateOf(false) }
+    var breakdownError by remember { mutableStateOf<String?>(null) }
+    val sheetScope = rememberCoroutineScope()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -999,11 +1529,104 @@ private fun TodoEditorBottomSheet(
                 )
             }
 
-            Text(
-                text = "Subtasks",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Global (all workspaces)",
+                        style = MaterialTheme.typography.bodyLarge
+                    )
+                    val wsName = File(initial?.workspacePath ?: activeWorkspace).name.ifBlank { "current workspace" }
+                    Text(
+                        text = if (isGlobalScope) "Visible across all workspaces" else "Scoped to $wsName",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = isGlobalScope,
+                    onCheckedChange = { isGlobalScope = it }
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Subtasks",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedButton(
+                    onClick = {
+                        breakdownError = null
+                        isBreakingDown = true
+                        sheetScope.launch {
+                            onBreakDownWithAi(title, notes)
+                                .onSuccess { result ->
+                                    val existingNormalized = subtasks.mapTo(HashSet()) {
+                                        it.title.trim().lowercase()
+                                    }
+                                    for (step in result.subtasks) {
+                                        val cleanStep = step.trim()
+                                        if (cleanStep.isNotEmpty() && existingNormalized.add(cleanStep.lowercase())) {
+                                            subtasks.add(
+                                                TodoSubtask(
+                                                    id = UUID.randomUUID().toString(),
+                                                    title = cleanStep
+                                                )
+                                            )
+                                        }
+                                    }
+                                    if (initial == null) {
+                                        if (priority == TodoPriority.MEDIUM && result.suggestedPriority != null) {
+                                            priority = result.suggestedPriority
+                                        }
+                                        if (category == TodoCategory.GENERAL && result.suggestedCategory != null) {
+                                            category = result.suggestedCategory
+                                        }
+                                    }
+                                    isBreakingDown = false
+                                }
+                                .onFailure { err ->
+                                    breakdownError = err.message ?: "Failed to break down task"
+                                    isBreakingDown = false
+                                }
+                        }
+                    },
+                    enabled = title.isNotBlank() && !isBreakingDown,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                ) {
+                    if (isBreakingDown) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Breaking down...")
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Break Down with AI")
+                    }
+                }
+            }
+            if (breakdownError != null) {
+                Text(
+                    text = breakdownError!!,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
             subtasks.forEachIndexed { idx, sub ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1069,7 +1692,21 @@ private fun TodoEditorBottomSheet(
                 Spacer(modifier = Modifier.width(8.dp))
                 Button(
                     onClick = {
-                        onSave(title, notes, priority, category, dueMillis, isPinned, subtasks.toList())
+                        val targetWorkspace = if (isGlobalScope) {
+                            null
+                        } else {
+                            initial?.workspacePath ?: activeWorkspace
+                        }
+                        onSave(
+                            title,
+                            notes,
+                            priority,
+                            category,
+                            dueMillis,
+                            isPinned,
+                            subtasks.toList(),
+                            targetWorkspace
+                        )
                     },
                     enabled = title.isNotBlank()
                 ) {

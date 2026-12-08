@@ -4,4 +4,6 @@
     <string name="widget_gemini_desc">Gemini &amp; Hydrogen 5h/Weekly quota and daily token consumption</string>
     <string name="widget_claude_name">Claude / GPT Quota &amp; Daily Tokens</string>
     <string name="widget_claude_desc">Claude &amp; GPT 5h/Weekly quota and daily token consumption</string>
+    <string name="widget_todo_name">To-Do List</string>
+    <string name="widget_todo_desc">Interactive to-do list with quick task completion and priority filtering</string>
 </resources>

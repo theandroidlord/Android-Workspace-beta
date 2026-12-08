@@ -47,6 +47,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -100,6 +101,7 @@ import com.androidworkspace.model.ArtifactItem
 import com.androidworkspace.model.AskQuestionItem
 import com.androidworkspace.model.ChatMessage
 import com.androidworkspace.model.TimelineItem
+import com.androidworkspace.ui.todo.TodoAiParsers
 import com.androidworkspace.model.ToolActionType
 import com.androidworkspace.model.ToolCall
 import com.androidworkspace.model.parseArtifactFromWriteFile
@@ -133,7 +135,8 @@ fun MessageBubble(
     onOpenArtifact: (ArtifactItem) -> Unit = {},
     onProceedArtifact: (ArtifactItem) -> Unit = {},
     onQuoteMessage: ((String) -> Unit)? = null,
-    onDismissBtw: ((String) -> Unit)? = null
+    onDismissBtw: ((String) -> Unit)? = null,
+    onAddToTodo: ((title: String, notes: String) -> Unit)? = null
 ) {
     val context = LocalContext.current
 
@@ -333,6 +336,23 @@ fun MessageBubble(
                                     )
                                 }
                             }
+
+                            if (onAddToTodo != null && !message.isStreaming && message.content.isNotBlank()) {
+                                IconButton(
+                                    onClick = {
+                                        val title = TodoAiParsers.deriveTodoTitleFromMessage(message.content)
+                                        onAddToTodo(title, message.content)
+                                    },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.PlaylistAdd,
+                                        contentDescription = "Add to To-Do",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
                         }
 
                         if (message.usage != null || message.durationSeconds > 0) {
@@ -402,7 +422,22 @@ fun MessageBubble(
                     clipboard.setPrimaryClip(clip)
                     Toast.makeText(context, "Copied answer", Toast.LENGTH_SHORT).show()
                 },
-                onDismiss = { onDismissBtw?.invoke(message.id) }
+                onDismiss = { onDismissBtw?.invoke(message.id) },
+                onAddToTodo = if (onAddToTodo != null) {
+                    {
+                        val title = TodoAiParsers.deriveTodoTitleFromMessage(
+                            message.question.ifBlank { message.answer }
+                        )
+                        val notes = if (message.question.isNotBlank() && message.answer.isNotBlank()) {
+                            "Q: ${message.question}\n\n${message.answer}"
+                        } else {
+                            message.answer.ifBlank { message.question }
+                        }
+                        onAddToTodo(title, notes)
+                    }
+                } else {
+                    null
+                }
             )
         }
     }
@@ -440,7 +475,8 @@ private fun BtwSideCard(
     message: ChatMessage.Btw,
     modifier: Modifier = Modifier,
     onCopy: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onAddToTodo: (() -> Unit)? = null
 ) {
     Surface(
         modifier = modifier
@@ -487,6 +523,19 @@ private fun BtwSideCard(
                             ),
                             modifier = Modifier.size(18.dp)
                         )
+                    }
+                    if (onAddToTodo != null && !message.isLoading && message.answer.isNotBlank()) {
+                        IconButton(
+                            onClick = onAddToTodo,
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PlaylistAdd,
+                                contentDescription = "Add to To-Do",
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                     IconButton(
                         onClick = onDismiss,
@@ -551,7 +600,8 @@ fun TimelineBubble(
     onOpenArtifact: (ArtifactItem) -> Unit = {},
     onProceedArtifact: (ArtifactItem) -> Unit = {},
     onQuoteMessage: ((String) -> Unit)? = null,
-    onDismissBtw: ((String) -> Unit)? = null
+    onDismissBtw: ((String) -> Unit)? = null,
+    onAddToTodo: ((title: String, notes: String) -> Unit)? = null
 ) {
     when (item) {
         is TimelineItem.UserItem -> {
@@ -575,7 +625,8 @@ fun TimelineBubble(
                 onOpenArtifact = onOpenArtifact,
                 onProceedArtifact = onProceedArtifact,
                 onQuoteMessage = onQuoteMessage,
-                onDismissBtw = onDismissBtw
+                onDismissBtw = onDismissBtw,
+                onAddToTodo = onAddToTodo
             )
         }
         is TimelineItem.ActionStepperItem -> {
@@ -614,7 +665,8 @@ fun TimelineBubble(
                 onOpenArtifact = onOpenArtifact,
                 onProceedArtifact = onProceedArtifact,
                 onQuoteMessage = onQuoteMessage,
-                onDismissBtw = onDismissBtw
+                onDismissBtw = onDismissBtw,
+                onAddToTodo = onAddToTodo
             )
         }
     }
@@ -632,7 +684,8 @@ fun MessageBubble(
     onOpenArtifact: (ArtifactItem) -> Unit = {},
     onProceedArtifact: (ArtifactItem) -> Unit = {},
     onQuoteMessage: ((String) -> Unit)? = null,
-    onDismissBtw: ((String) -> Unit)? = null
+    onDismissBtw: ((String) -> Unit)? = null,
+    onAddToTodo: ((title: String, notes: String) -> Unit)? = null
 ) {
     TimelineBubble(
         item = item,
@@ -642,7 +695,8 @@ fun MessageBubble(
         onOpenArtifact = onOpenArtifact,
         onProceedArtifact = onProceedArtifact,
         onQuoteMessage = onQuoteMessage,
-        onDismissBtw = onDismissBtw
+        onDismissBtw = onDismissBtw,
+        onAddToTodo = onAddToTodo
     )
 }
 

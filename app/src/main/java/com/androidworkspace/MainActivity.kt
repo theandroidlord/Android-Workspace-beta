@@ -115,6 +115,9 @@ import com.androidworkspace.ui.workspaces.WorkspacesViewModel
 import com.androidworkspace.ui.theme.AgyConsoleTheme
 import com.androidworkspace.ui.theme.AppThemePalette
 import com.androidworkspace.ui.theme.LocalReducedMotion
+import com.androidworkspace.ui.todo.TodoAiParsers
+import com.androidworkspace.ui.todo.TodoCategory
+import com.androidworkspace.ui.todo.TodoPriority
 import com.androidworkspace.ui.todo.TodoScreen
 import com.androidworkspace.ui.todo.TodoViewModel
 import kotlinx.coroutines.launch
@@ -365,6 +368,12 @@ fun MainAppScaffold(
             }
             com.androidworkspace.widget.WidgetRequest.OpenSetup -> {
                 selectedTabIndex = AppTab.SETTINGS.ordinal
+            }
+            is com.androidworkspace.widget.WidgetRequest.OpenTodo -> {
+                selectedTabIndex = AppTab.TODO.ordinal
+                if (req.openNewSheet) {
+                    todoViewModel.requestOpenCreateSheet()
+                }
             }
             is com.androidworkspace.widget.WidgetRequest.SwitchWorkspace -> {
                 selectedTabIndex = AppTab.CHAT.ordinal
@@ -888,20 +897,59 @@ private fun MainTabContent(
                     ChatScreen(
                         viewModel = chatViewModel,
                         onSwitchToTerminal = { onSelectTab(AppTab.TERMINAL) },
-                        onOpenDrawer = onOpenDrawer
+                        onOpenDrawer = onOpenDrawer,
+                        onMarkTodoDone = { todoId -> todoViewModel.markDone(todoId) },
+                        onAddToTodo = { title, notes ->
+                            todoViewModel.addTodo(
+                                title = title,
+                                notes = notes,
+                                workspacePath = chatViewModel.activeWorkspace.value
+                            )
+                        },
+                        onImportExtractedTodos = { candidates ->
+                            val ws = chatViewModel.activeWorkspace.value
+                            candidates.forEach { candidate ->
+                                todoViewModel.addTodo(
+                                    title = candidate.title,
+                                    notes = candidate.notes,
+                                    priority = candidate.priority,
+                                    category = candidate.category,
+                                    workspacePath = ws
+                                )
+                            }
+                        },
+                        onNavigateToTodo = { onSelectTab(AppTab.TODO) }
                     )
                 }
                 AppTab.TERMINAL -> {
                     RawTerminalScreen(
                         viewModel = terminalViewModel,
-                        onOpenDrawer = onOpenDrawer
+                        onOpenDrawer = onOpenDrawer,
+                        onSaveErrorToTodo = { title, notes ->
+                            todoViewModel.addTodo(
+                                title = title,
+                                notes = notes,
+                                priority = TodoPriority.HIGH,
+                                category = TodoCategory.BUGFIX,
+                                workspacePath = todoViewModel.activeWorkspace.value
+                            )
+                        }
                     )
                 }
                 AppTab.TODO -> {
                     TodoScreen(
                         todoViewModel = todoViewModel,
                         isDrawerOpen = isDrawerOpen,
-                        onOpenDrawer = { onOpenDrawer?.invoke() }
+                        onOpenDrawer = { onOpenDrawer?.invoke() },
+                        onExecuteWithAi = { item ->
+                            val prompt = TodoAiParsers.formatTodoExecutionPrompt(item)
+                            chatViewModel.executeTodoPrompt(
+                                todoId = item.id,
+                                todoTitle = item.title,
+                                prompt = prompt
+                            )
+                            onSelectTab(AppTab.CHAT)
+                        }
                     )
                 }
                 AppTab.WORKSPACES -> {

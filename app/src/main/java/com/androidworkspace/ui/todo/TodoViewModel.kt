@@ -3,6 +3,17 @@ package com.androidworkspace.ui.todo
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.androidworkspace.runtime.AgyProcessManager
+import com.androidworkspace.runtime.EnvironmentBootstrapper
+import com.androidworkspace.runtime.GlibcSymlinkManager
+import com.androidworkspace.service.AppSettings
+import com.androidworkspace.service.ScannedTodoComment
+import com.androidworkspace.service.WorkspaceManager
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
+import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -14,6 +25,15 @@ import kotlinx.coroutines.flow.stateIn
 class TodoViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = TodoRepository.getInstance(application)
+    private val appSettings = AppSettings.getInstance(application)
+    private val workspaceManager = WorkspaceManager(application)
+    private val bootstrapper = EnvironmentBootstrapper(application)
+    private val processManager = AgyProcessManager(GlibcSymlinkManager(application), bootstrapper)
+
+    val activeWorkspace: StateFlow<String> = appSettings.activeWorkspace
+
+    private val _showAllWorkspaces = MutableStateFlow(false)
+    val showAllWorkspaces: StateFlow<Boolean> = _showAllWorkspaces.asStateFlow()
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -27,7 +47,30 @@ class TodoViewModel(application: Application) : AndroidViewModel(application) {
     private val _selectedSort = MutableStateFlow(TodoSort.SMART)
     val selectedSort: StateFlow<TodoSort> = _selectedSort.asStateFlow()
 
-    val stats: StateFlow<TodoStats> = repository.items
+    private val _pendingOpenCreateSheet = MutableStateFlow(false)
+    val pendingOpenCreateSheet: StateFlow<Boolean> = _pendingOpenCreateSheet.asStateFlow()
+
+    fun requestOpenCreateSheet() {
+        _pendingOpenCreateSheet.value = true
+    }
+
+    fun consumeOpenCreateSheet() {
+        _pendingOpenCreateSheet.value = false
+    }
+
+    private val scopedTodos: Flow<List<TodoItem>> = combine(
+        repository.items,
+        activeWorkspace,
+        _showAllWorkspaces
+    ) { items, workspace, showAll ->
+        if (showAll) {
+            items
+        } else {
+            items.filter { it.workspacePath == null || it.workspacePath == workspace }
+        }
+    }
+
+    val stats: StateFlow<TodoStats> = scopedTodos
         .map { list ->
             val now = System.currentTimeMillis()
             val activeItems = list.filterNot { it.isDone }
@@ -44,7 +87,7 @@ class TodoViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), TodoStats())
 
     val filteredTodos: StateFlow<List<TodoItem>> = combine(
-        repository.items,
+        scopedTodos,
         _searchQuery,
         _selectedFilter,
         _selectedCategory,
@@ -52,6 +95,10 @@ class TodoViewModel(application: Application) : AndroidViewModel(application) {
     ) { items, query, filter, category, sort ->
         filterAndSort(items, query, filter, category, sort)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    fun setShowAllWorkspaces(showAll: Boolean) {
+        _showAllWorkspaces.value = showAll
+    }
 
     fun setSearchQuery(query: String) {
         _searchQuery.value = query
@@ -76,7 +123,8 @@ class TodoViewModel(application: Application) : AndroidViewModel(application) {
         category: TodoCategory = TodoCategory.GENERAL,
         dueDateMillis: Long? = null,
         isPinned: Boolean = false,
-        subtasks: List<TodoSubtask> = emptyList()
+        subtasks: List<TodoSubtask> = emptyList(),
+        workspacePath: String? = appSettings.activeWorkspace.value
     ): TodoItem? = repository.addItem(
         title = title,
         notes = notes,
@@ -84,18 +132,154 @@ class TodoViewModel(application: Application) : AndroidViewModel(application) {
         category = category,
         dueDateMillis = dueDateMillis,
         isPinned = isPinned,
-        subtasks = subtasks
+        subtasks = subtasks,
+        workspacePath = workspacePath
     )
+
+    fun addTodoFromQuickInput(
+        rawInput: String,
+        workspacePath: String? = appSettings.activeWorkspace.value
+    ): TodoItem? {
+        val parsed = TodoQuickInputParser.parse(rawInput)
+        if (parsed.title.isBlank()) return null
+        return repository.addItem(
+            title = parsed.title,
+            priority = parsed.priority,
+            category = parsed.category,
+            dueDateMillis = parsed.dueDateMillis,
+            workspacePath = workspacePath
+        )
+    }
+
+    fun moveTodoUp(id: String) {
+        if (_selectedSort.value != TodoSort.MANUAL) return
+        val currentList = filteredTodos.value
+        val index = currentList.indexOfFirst { it.id == id }
+        if (index > 0) {
+            repository.swapOrder(currentList[index].id, currentList[index - 1].id)
+        }
+    }
+
+    fun moveTodoDown(id: String) {
+        if (_selectedSort.value != TodoSort.MANUAL) return
+        val currentList = filteredTodos.value
+        val index = currentList.indexOfFirst { it.id == id }
+        if (index in 0 until currentList.lastIndex) {
+            repository.swapOrder(currentList[index].id, currentList[index + 1].id)
+        }
+    }
 
     fun updateTodo(item: TodoItem) = repository.updateItem(item)
     fun toggleDone(id: String) = repository.toggleDone(id)
+    fun markDone(id: String) = repository.markDone(id)
     fun togglePin(id: String) = repository.togglePin(id)
     fun deleteTodo(id: String): TodoItem? = repository.deleteItem(id)
     fun restoreTodo(item: TodoItem) = repository.restoreItem(item)
+    fun restoreTodos(items: List<TodoItem>) = repository.restoreItems(items)
+    fun batchSetDone(ids: Set<String>, isDone: Boolean) = repository.batchSetDone(ids, isDone)
+    fun batchSetPinned(ids: Set<String>, isPinned: Boolean) = repository.batchSetPinned(ids, isPinned)
+    fun batchDelete(ids: Set<String>): List<TodoItem> = repository.batchDelete(ids)
     fun addSubtask(todoId: String, title: String) = repository.addSubtask(todoId, title)
     fun toggleSubtask(todoId: String, subtaskId: String) = repository.toggleSubtask(todoId, subtaskId)
     fun deleteSubtask(todoId: String, subtaskId: String) = repository.deleteSubtask(todoId, subtaskId)
-    fun clearCompleted(): List<TodoItem> = repository.clearCompleted()
+    fun clearCompleted(): List<TodoItem> = repository.clearCompleted(
+        workspacePath = activeWorkspace.value,
+        includeAllWorkspaces = _showAllWorkspaces.value
+    )
+
+    suspend fun breakDownTaskWithAi(title: String, notes: String): Result<AiBreakdownResult> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val cleanTitle = title.trim()
+                if (cleanTitle.isEmpty()) {
+                    throw IllegalArgumentException("Enter a task title before breaking it down.")
+                }
+
+                val prompt = buildString {
+                    appendLine("Break down the following task into 3 to 7 concrete, actionable subtasks.")
+                    appendLine("Return ONLY a JSON object with this schema:")
+                    appendLine("""{"subtasks": ["step 1", "step 2", ...], "priority": "LOW|MEDIUM|HIGH|URGENT", "category": "GENERAL|CODING|BUGFIX|REVIEW|IDEAS"}""")
+                    appendLine()
+                    appendLine("Task: $cleanTitle")
+                    if (notes.isNotBlank()) {
+                        appendLine("Notes: ${notes.trim()}")
+                    }
+                }
+
+                val wsPath = activeWorkspace.value
+                val workingDir = File(wsPath).takeIf { it.exists() && it.isDirectory }
+                    ?: bootstrapper.homeDir
+
+                val result = processManager.runPrintPrompt(
+                    prompt = prompt,
+                    model = appSettings.selectedModel.value,
+                    workingDir = workingDir,
+                    timeoutMs = 45_000L
+                )
+                val output = result.stdout.trim().ifBlank { result.stderr.trim() }
+                if (result.exitCode != 0 && result.stdout.isBlank()) {
+                    throw IllegalStateException(
+                        output.ifBlank { "AI breakdown failed with exit code ${result.exitCode}" }
+                    )
+                }
+                val parsed = TodoAiParsers.parseBreakdownResult(result.stdout.ifBlank { output })
+                if (parsed.subtasks.isEmpty()) {
+                    throw IllegalStateException("No subtasks could be parsed from AI response.")
+                }
+                parsed
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+            }
+        }
+
+    suspend fun scanWorkspaceTodoComments(): Result<List<ScannedTodoComment>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val wsPath = activeWorkspace.value
+                val scanned = workspaceManager.scanWorkspaceTodoComments(wsPath)
+                val existingInWorkspace = repository.items.value.filter {
+                    it.workspacePath == null || it.workspacePath == wsPath
+                }
+                val existingTitles = existingInWorkspace.mapTo(HashSet()) {
+                    it.title.trim().lowercase()
+                }
+                scanned.filterNot { comment ->
+                    val locationKey = "${comment.filePath}:${comment.lineNumber}"
+                    val normalizedTitle = "[${comment.tag}] ${comment.text}".trim().lowercase()
+                    val plainTitle = comment.text.trim().lowercase()
+                    existingInWorkspace.any { it.notes.contains(locationKey) } ||
+                        normalizedTitle in existingTitles ||
+                        plainTitle in existingTitles
+                }
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+            }
+        }
+
+    fun importScannedTodoComments(comments: List<ScannedTodoComment>): Int {
+        val wsPath = activeWorkspace.value
+        var count = 0
+        for (c in comments) {
+            val category = when (c.tag.uppercase()) {
+                "FIXME", "BUG" -> TodoCategory.BUGFIX
+                else -> TodoCategory.CODING
+            }
+            val priority = when (c.tag.uppercase()) {
+                "BUG" -> TodoPriority.HIGH
+                "FIXME" -> TodoPriority.HIGH
+                else -> TodoPriority.MEDIUM
+            }
+            val added = addTodo(
+                title = "[${c.tag}] ${c.text}",
+                notes = "${c.filePath}:${c.lineNumber}\n${c.rawLine}",
+                priority = priority,
+                category = category,
+                workspacePath = wsPath
+            )
+            if (added != null) count++
+        }
+        return count
+    }
 
     companion object {
         internal fun filterAndSort(
@@ -134,6 +318,10 @@ class TodoViewModel(application: Application) : AndroidViewModel(application) {
                     { !it.isPinned },
                     { -it.priority.weight },
                     { it.dueDateMillis ?: Long.MAX_VALUE },
+                    { -it.createdAt }
+                )
+                TodoSort.MANUAL -> compareBy<TodoItem>(
+                    { it.orderIndex },
                     { -it.createdAt }
                 )
                 TodoSort.PRIORITY -> compareBy<TodoItem>(

@@ -25,26 +25,35 @@ class TodoRepository(private val storageFile: File) {
         category: TodoCategory = TodoCategory.GENERAL,
         dueDateMillis: Long? = null,
         isPinned: Boolean = false,
-        subtasks: List<TodoSubtask> = emptyList()
+        subtasks: List<TodoSubtask> = emptyList(),
+        workspacePath: String? = null
     ): TodoItem? {
         val cleanTitle = title.trim()
         if (cleanTitle.isEmpty()) return null
+        val normalizedWorkspace = workspacePath?.trim()?.ifBlank { null }
         val now = System.currentTimeMillis()
-        val item = TodoItem(
-            id = UUID.randomUUID().toString(),
-            title = cleanTitle,
-            notes = notes.trim(),
-            isDone = false,
-            isPinned = isPinned,
-            priority = priority,
-            category = category,
-            dueDateMillis = dueDateMillis,
-            subtasks = subtasks.filter { it.title.isNotBlank() },
-            createdAt = now,
-            updatedAt = now
-        )
-        mutate { listOf(item) + it }
-        return item
+        var createdItem: TodoItem? = null
+        mutate { current ->
+            val nextOrderIndex = (current.minOfOrNull { it.orderIndex } ?: 0) - 1
+            val item = TodoItem(
+                id = UUID.randomUUID().toString(),
+                title = cleanTitle,
+                notes = notes.trim(),
+                isDone = false,
+                isPinned = isPinned,
+                priority = priority,
+                category = category,
+                dueDateMillis = dueDateMillis,
+                subtasks = subtasks.filter { it.title.isNotBlank() },
+                workspacePath = normalizedWorkspace,
+                orderIndex = nextOrderIndex,
+                createdAt = now,
+                updatedAt = now
+            )
+            createdItem = item
+            listOf(item) + current
+        }
+        return createdItem
     }
 
     fun updateItem(updated: TodoItem) {
@@ -54,6 +63,7 @@ class TodoRepository(private val storageFile: File) {
             title = cleanTitle,
             notes = updated.notes.trim(),
             subtasks = updated.subtasks.filter { it.title.isNotBlank() },
+            workspacePath = updated.workspacePath?.trim()?.ifBlank { null },
             updatedAt = System.currentTimeMillis()
         )
         mutate { current ->
@@ -66,6 +76,20 @@ class TodoRepository(private val storageFile: File) {
             val now = System.currentTimeMillis()
             current.map { item ->
                 if (item.id == id) item.copy(isDone = !item.isDone, updatedAt = now) else item
+            }
+        }
+    }
+
+    fun markDone(id: String) {
+        mutate { current ->
+            val target = current.firstOrNull { it.id == id }
+            if (target == null || target.isDone) {
+                current
+            } else {
+                val now = System.currentTimeMillis()
+                current.map { item ->
+                    if (item.id == id) item.copy(isDone = true, updatedAt = now) else item
+                }
             }
         }
     }
@@ -92,6 +116,85 @@ class TodoRepository(private val storageFile: File) {
         mutate { current ->
             if (current.any { it.id == item.id }) current else listOf(item) + current
         }
+    }
+
+    fun restoreItems(items: List<TodoItem>) {
+        if (items.isEmpty()) return
+        mutate { current ->
+            val existingIds = current.mapTo(HashSet()) { it.id }
+            val toRestore = items.filter { it.id !in existingIds }
+            if (toRestore.isEmpty()) current else toRestore + current
+        }
+    }
+
+    fun swapOrder(firstId: String, secondId: String) {
+        if (firstId == secondId) return
+        mutate { current ->
+            val first = current.firstOrNull { it.id == firstId } ?: return@mutate current
+            val second = current.firstOrNull { it.id == secondId } ?: return@mutate current
+            val now = System.currentTimeMillis()
+
+            if (first.orderIndex != second.orderIndex) {
+                current.map { item ->
+                    when (item.id) {
+                        firstId -> item.copy(orderIndex = second.orderIndex, updatedAt = now)
+                        secondId -> item.copy(orderIndex = first.orderIndex, updatedAt = now)
+                        else -> item
+                    }
+                }
+            } else {
+                // Normalize colliding orderIndex values deterministically before swapping.
+                val sortedIds = current
+                    .sortedWith(compareBy<TodoItem>({ it.orderIndex }, { -it.createdAt }))
+                    .map { it.id }
+                val indexMap = HashMap<String, Int>(sortedIds.size)
+                sortedIds.forEachIndexed { idx, id -> indexMap[id] = idx }
+                val firstOrder = indexMap[firstId] ?: return@mutate current
+                val secondOrder = indexMap[secondId] ?: return@mutate current
+                indexMap[firstId] = secondOrder
+                indexMap[secondId] = firstOrder
+                current.map { item ->
+                    val newOrder = indexMap[item.id] ?: item.orderIndex
+                    if (item.id == firstId || item.id == secondId) {
+                        item.copy(orderIndex = newOrder, updatedAt = now)
+                    } else if (newOrder != item.orderIndex) {
+                        item.copy(orderIndex = newOrder)
+                    } else {
+                        item
+                    }
+                }
+            }
+        }
+    }
+
+    fun batchSetDone(ids: Set<String>, isDone: Boolean) {
+        if (ids.isEmpty()) return
+        mutate { current ->
+            val now = System.currentTimeMillis()
+            current.map { item ->
+                if (item.id in ids) item.copy(isDone = isDone, updatedAt = now) else item
+            }
+        }
+    }
+
+    fun batchSetPinned(ids: Set<String>, isPinned: Boolean) {
+        if (ids.isEmpty()) return
+        mutate { current ->
+            val now = System.currentTimeMillis()
+            current.map { item ->
+                if (item.id in ids) item.copy(isPinned = isPinned, updatedAt = now) else item
+            }
+        }
+    }
+
+    fun batchDelete(ids: Set<String>): List<TodoItem> {
+        if (ids.isEmpty()) return emptyList()
+        var removed: List<TodoItem> = emptyList()
+        mutate { current ->
+            removed = current.filter { it.id in ids }
+            current.filterNot { it.id in ids }
+        }
+        return removed
     }
 
     fun addSubtask(todoId: String, title: String) {
@@ -144,11 +247,22 @@ class TodoRepository(private val storageFile: File) {
         }
     }
 
-    fun clearCompleted(): List<TodoItem> {
+    fun clearCompleted(
+        workspacePath: String? = null,
+        includeAllWorkspaces: Boolean = true
+    ): List<TodoItem> {
+        val normalizedScope = workspacePath?.trim()?.ifBlank { null }
         var removed: List<TodoItem> = emptyList()
         mutate { current ->
-            removed = current.filter { it.isDone }
-            current.filterNot { it.isDone }
+            val shouldRemove: (TodoItem) -> Boolean = { item ->
+                item.isDone && (
+                    includeAllWorkspaces ||
+                        item.workspacePath == null ||
+                        item.workspacePath == normalizedScope
+                    )
+            }
+            removed = current.filter(shouldRemove)
+            current.filterNot(shouldRemove)
         }
         return removed
     }
@@ -216,6 +330,12 @@ class TodoRepository(private val storageFile: File) {
                     } else {
                         put("dueDateMillis", JSONObject.NULL)
                     }
+                    if (item.workspacePath != null) {
+                        put("workspacePath", item.workspacePath)
+                    } else {
+                        put("workspacePath", JSONObject.NULL)
+                    }
+                    put("orderIndex", item.orderIndex)
                     put("createdAt", item.createdAt)
                     put("updatedAt", item.updatedAt)
                     val subArray = JSONArray()
@@ -262,6 +382,16 @@ class TodoRepository(private val storageFile: File) {
                     }
                 }
                 val due = if (obj.isNull("dueDateMillis")) null else obj.optLong("dueDateMillis", 0L).takeIf { it > 0L }
+                val workspacePath = if (obj.isNull("workspacePath")) {
+                    null
+                } else {
+                    obj.optString("workspacePath", "").trim().ifBlank { null }
+                }
+                val orderIndex = if (obj.has("orderIndex") && !obj.isNull("orderIndex")) {
+                    obj.optInt("orderIndex", i)
+                } else {
+                    i
+                }
                 result.add(
                     TodoItem(
                         id = id,
@@ -273,6 +403,8 @@ class TodoRepository(private val storageFile: File) {
                         category = TodoCategory.fromName(obj.optString("category")),
                         dueDateMillis = due,
                         subtasks = subtasks,
+                        workspacePath = workspacePath,
+                        orderIndex = orderIndex,
                         createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
                         updatedAt = obj.optLong("updatedAt", System.currentTimeMillis())
                     )

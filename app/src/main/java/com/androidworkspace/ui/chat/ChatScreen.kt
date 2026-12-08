@@ -114,6 +114,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PlaylistAddCheck
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Refresh
@@ -152,11 +153,13 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -244,6 +247,7 @@ import com.androidworkspace.service.AppSettings
 import com.androidworkspace.service.FileOpener
 import com.androidworkspace.service.VoiceInputManager
 import com.androidworkspace.service.VoiceRecorder
+import com.androidworkspace.ui.todo.ExtractedTodoCandidate
 import com.androidworkspace.ui.theme.AntigravityLogo
 import com.androidworkspace.ui.theme.LocalIsDarkTheme
 import java.io.File
@@ -360,7 +364,11 @@ fun ChatScreen(
     viewModel: ChatViewModel,
     onSwitchToTerminal: () -> Unit,
     modifier: Modifier = Modifier,
-    onOpenDrawer: (() -> Unit)? = null
+    onOpenDrawer: (() -> Unit)? = null,
+    onMarkTodoDone: ((String) -> Unit)? = null,
+    onAddToTodo: ((title: String, notes: String) -> Unit)? = null,
+    onImportExtractedTodos: ((List<ExtractedTodoCandidate>) -> Unit)? = null,
+    onNavigateToTodo: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val appSettings = remember { AppSettings.getInstance(context) }
@@ -432,6 +440,12 @@ fun ChatScreen(
     var showPromptHistoryMenu by remember { mutableStateOf(false) }
     var quotedPassage by rememberSaveable { mutableStateOf<String?>(null) }
     var isQueueExpanded by rememberSaveable { mutableStateOf(false) }
+    var showExtractTodosSheet by remember { mutableStateOf(false) }
+    var isExtractingTodos by remember { mutableStateOf(false) }
+    var extractTodosError by remember { mutableStateOf<String?>(null) }
+    var extractedCandidates by remember { mutableStateOf<List<ExtractedTodoCandidate>>(emptyList()) }
+    var selectedExtractIndices by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var extractTodosJob by remember { mutableStateOf<Job?>(null) }
     var workspaceMentions by remember(activeWorkspace) { mutableStateOf<List<MentionCandidate>>(emptyList()) }
     val composerFocusRequester = remember { FocusRequester() }
 
@@ -458,6 +472,21 @@ fun ChatScreen(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val reducedMotion = LocalReducedMotion.current
+
+    val currentOnMarkTodoDone by rememberUpdatedState(onMarkTodoDone)
+    LaunchedEffect(viewModel) {
+        viewModel.completedTodoTurnEvents.collect { (todoId, todoTitle) ->
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(
+                message = "Completed task: $todoTitle",
+                actionLabel = "Mark Done",
+                duration = SnackbarDuration.Long
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                currentOnMarkTodoDone?.invoke(todoId)
+            }
+        }
+    }
 
     fun showComposerSnackbar(
         message: String,
@@ -1176,8 +1205,10 @@ fun ChatScreen(
                     }
                 }
 
+                val canExtractTodos = messages.isNotEmpty() && onImportExtractedTodos != null
                 val foldSecondaryActions = (showLoggerButton && showTerminalButton) ||
-                    (artifacts.isNotEmpty() && (showLoggerButton || showTerminalButton))
+                    (artifacts.isNotEmpty() && (showLoggerButton || showTerminalButton)) ||
+                    canExtractTodos
                 if (foldSecondaryActions) {
                     Box {
                         IconButton(onClick = { showTopOverflowMenu = true }) {
@@ -1191,6 +1222,39 @@ fun ChatScreen(
                             expanded = showTopOverflowMenu,
                             onDismissRequest = { showTopOverflowMenu = false }
                         ) {
+                            if (canExtractTodos) {
+                                DropdownMenuItem(
+                                    text = { Text("Extract To-Dos") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.PlaylistAddCheck,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    },
+                                    onClick = {
+                                        showTopOverflowMenu = false
+                                        showExtractTodosSheet = true
+                                        isExtractingTodos = true
+                                        extractTodosError = null
+                                        extractedCandidates = emptyList()
+                                        selectedExtractIndices = emptySet()
+                                        extractTodosJob?.cancel()
+                                        extractTodosJob = scope.launch {
+                                            viewModel.extractTodosFromConversation()
+                                                .onSuccess { items ->
+                                                    extractedCandidates = items
+                                                    selectedExtractIndices = items.indices.toSet()
+                                                    isExtractingTodos = false
+                                                }
+                                                .onFailure { err ->
+                                                    extractTodosError = err.message ?: "Failed to extract tasks"
+                                                    isExtractingTodos = false
+                                                }
+                                        }
+                                    }
+                                )
+                            }
                             if (showTerminalButton) {
                                 DropdownMenuItem(
                                     text = { Text("Terminal") },
@@ -1382,6 +1446,18 @@ fun ChatScreen(
                             },
                             onDismissBtw = { btwId ->
                                 viewModel.dismissBtw(btwId)
+                            },
+                            onAddToTodo = if (onAddToTodo != null) {
+                                { title, notes ->
+                                    onAddToTodo(title, notes)
+                                    showComposerSnackbar(
+                                        message = "Added to To-Do",
+                                        actionLabel = if (onNavigateToTodo != null) "View" else null,
+                                        onAction = onNavigateToTodo
+                                    )
+                                }
+                            } else {
+                                null
                             }
                         )
                     }
@@ -3371,6 +3447,180 @@ fun ChatScreen(
                 viewModel.sendMessage("/login")
             }
         )
+    }
+
+    if (showExtractTodosSheet) {
+        val extractSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = {
+                extractTodosJob?.cancel()
+                extractTodosJob = null
+                showExtractTodosSheet = false
+            },
+            sheetState = extractSheetState
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Extract To-Dos from Chat",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+
+                when {
+                    isExtractingTodos -> {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                            Text(
+                                text = "Analyzing conversation for actionable tasks...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    extractTodosError != null -> {
+                        Text(
+                            text = extractTodosError ?: "Extraction failed",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 16.dp),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            TextButton(onClick = { showExtractTodosSheet = false }) {
+                                Text("Close")
+                            }
+                        }
+                    }
+                    extractedCandidates.isEmpty() -> {
+                        Text(
+                            text = "No actionable tasks found in this conversation.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 16.dp),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            TextButton(onClick = { showExtractTodosSheet = false }) {
+                                Text("Close")
+                            }
+                        }
+                    }
+                    else -> {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 360.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            itemsIndexed(extractedCandidates) { index, candidate ->
+                                val isChecked = index in selectedExtractIndices
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                selectedExtractIndices = if (isChecked) {
+                                                    selectedExtractIndices - index
+                                                } else {
+                                                    selectedExtractIndices + index
+                                                }
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        Checkbox(
+                                            checked = isChecked,
+                                            onCheckedChange = { checked ->
+                                                selectedExtractIndices = if (checked) {
+                                                    selectedExtractIndices + index
+                                                } else {
+                                                    selectedExtractIndices - index
+                                                }
+                                            }
+                                        )
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(top = 6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = candidate.title,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                            if (candidate.notes.isNotBlank()) {
+                                                Text(
+                                                    text = candidate.notes,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Text(
+                                                text = "${candidate.priority.label} · ${candidate.category.label}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp, bottom = 20.dp),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextButton(onClick = { showExtractTodosSheet = false }) {
+                                Text("Cancel")
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            val selectedItems = extractedCandidates.filterIndexed { idx, _ -> idx in selectedExtractIndices }
+                            Button(
+                                onClick = {
+                                    onImportExtractedTodos?.invoke(selectedItems)
+                                    showExtractTodosSheet = false
+                                    showComposerSnackbar(
+                                        message = "Imported ${selectedItems.size} task(s) to To-Do",
+                                        actionLabel = if (onNavigateToTodo != null) "View" else null,
+                                        onAction = onNavigateToTodo
+                                    )
+                                },
+                                enabled = selectedItems.isNotEmpty()
+                            ) {
+                                Text("Import Selected (${selectedItems.size})")
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // Swarm & Multi-Agent Teamwork Overview Bottom Sheet

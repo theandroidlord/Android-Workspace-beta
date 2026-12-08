@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.TextDecrease
@@ -82,6 +83,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.androidworkspace.service.AgySessionService
+import com.androidworkspace.ui.todo.TerminalErrorExtractor
 import com.termux.terminal.TerminalSession
 import com.termux.view.TerminalView
 import com.termux.view.TerminalViewClient
@@ -102,7 +104,8 @@ fun RawTerminalScreen(
     viewModel: TerminalViewModel,
     modifier: Modifier = Modifier,
     onOpenDrawer: (() -> Unit)? = null,
-    onBack: (() -> Unit)? = null
+    onBack: (() -> Unit)? = null,
+    onSaveErrorToTodo: ((title: String, notes: String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -318,6 +321,28 @@ fun RawTerminalScreen(
                                 copyTerminalLog()
                             }
                         )
+
+                        if (onSaveErrorToTodo != null) {
+                            DropdownMenuItem(
+                                text = { Text("Save Error to To-Do") },
+                                leadingIcon = { Icon(Icons.Default.PlaylistAdd, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showOptionsMenu = false
+                                    val transcript = try {
+                                        session?.emulator?.screen?.transcriptText ?: ""
+                                    } catch (_: Exception) {
+                                        ""
+                                    }
+                                    val snippet = TerminalErrorExtractor.extract(transcript)
+                                    if (snippet == null) {
+                                        viewModel.emitFeedback("No terminal output to save")
+                                    } else {
+                                        onSaveErrorToTodo(snippet.title, snippet.notes)
+                                        viewModel.emitFeedback("Saved error to To-Do list")
+                                    }
+                                }
+                            )
+                        }
 
                         DropdownMenuItem(
                             text = {
