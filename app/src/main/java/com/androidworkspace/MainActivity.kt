@@ -496,6 +496,7 @@ fun MainAppScaffold(
                     terminalViewModel = terminalViewModel,
                     workspacesViewModel = workspacesViewModel,
                     settingsViewModel = settingsViewModel,
+                    todoViewModel = todoViewModel,
                     isDrawerOpen = false,
                     onSelectTab = { tab -> selectedTabIndex = tab.ordinal },
                     onOpenAbout = { showAboutDialog = true },
