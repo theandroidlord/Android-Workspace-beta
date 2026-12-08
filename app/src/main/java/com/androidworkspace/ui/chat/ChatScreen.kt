@@ -961,6 +961,16 @@ fun ChatScreen(
         wasGenerating = isGenerating
     }
 
+    LaunchedEffect(liveVoiceState.isActive, liveVoiceState.isMinimized) {
+        if (liveVoiceState.isActive && liveVoiceState.isMinimized) {
+            shouldAutoScroll = true
+            val total = listState.layoutInfo.totalItemsCount
+            if (total > 0 && !listState.isScrollInProgress) {
+                listState.animateScrollToItem((total - 1).coerceAtLeast(0))
+            }
+        }
+    }
+
     val isScrolledUp by remember {
         derivedStateOf {
             listState.canScrollForward
@@ -2315,9 +2325,21 @@ fun ChatScreen(
             }
 
             // Unified Gemini-Style Two-Tier Composer Surface
+            val isDarkComposer = com.androidworkspace.ui.theme.LocalIsDarkTheme.current
+            val isVoiceDock = liveVoiceState.isActive && liveVoiceState.isMinimized
             Surface(
                 shape = RoundedCornerShape(28.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                color = when {
+                    isDarkComposer -> MaterialTheme.colorScheme.surfaceContainerHigh
+                    isVoiceDock -> MaterialTheme.colorScheme.surfaceContainerLow
+                    else -> MaterialTheme.colorScheme.surfaceContainerLowest
+                },
+                border = if (isDarkComposer) {
+                    null
+                } else {
+                    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f))
+                },
+                shadowElevation = if (isDarkComposer) 0.dp else 3.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 if (liveVoiceState.isActive && liveVoiceState.isMinimized) {

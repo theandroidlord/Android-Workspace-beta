@@ -13,6 +13,7 @@ import com.androidworkspace.service.AgySessionService
 import com.androidworkspace.service.AppSettings
 import com.androidworkspace.service.ChatLogger
 import com.androidworkspace.service.ConversationManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -24,6 +25,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
@@ -99,9 +102,12 @@ class LiveVoiceCoordinator(
     private var cliModelReady = false
     @Volatile
     private var liveCallConnected = false
+    @Volatile
     private var liveSessionConvId: String? = null
     private var sessionStartTimeMs: Long = 0L
+    @Volatile
     private var lastSyncedTranscriptFingerprint: Pair<Long, Long>? = null
+    private val transcriptSyncMutex = Mutex()
     private var lastOnboardingEnterAtMs = 0L
     private var lastLoggedPtyLine = ""
 
@@ -644,7 +650,7 @@ class LiveVoiceCoordinator(
         if (_uiState.value.isActive) {
             chatLogger.logVoice("SESSION_STOP", "Stopping /voice live session")
         }
-        val wasConnected = liveCallConnected
+        val startedAtMs = sessionStartTimeMs
         val convToSync = liveSessionConvId ?: streamManager.conversationId.value
         launchJob?.cancel()
         launchJob = null
@@ -677,13 +683,21 @@ class LiveVoiceCoordinator(
                 while (closingSession.isAlive && System.currentTimeMillis() < waitDeadline) {
                     delay(100L)
                 }
-                if (wasConnected && !convToSync.isNullOrBlank()) {
-                    streamManager.switchConversation(convToSync)
+                val finalConvId = convToSync
+                    ?: ConversationManager(context).findLatestConversationIdSince(startedAtMs)
+                if (!finalConvId.isNullOrBlank()) {
+                    runCatching { streamManager.switchConversation(finalConvId) }
                 }
             }
-        } else if (wasConnected && !convToSync.isNullOrBlank()) {
+        } else {
             closingJob = scope.launch {
-                streamManager.switchConversation(convToSync)
+                val finalConvId = convToSync
+                    ?: if (startedAtMs > 0L) {
+                        ConversationManager(context).findLatestConversationIdSince(startedAtMs)
+                    } else null
+                if (!finalConvId.isNullOrBlank()) {
+                    runCatching { streamManager.switchConversation(finalConvId) }
+                }
             }
         }
 
@@ -710,23 +724,33 @@ class LiveVoiceCoordinator(
         transcriptSyncJob = scope.launch {
             val convMgr = ConversationManager(context)
             while (_uiState.value.isActive) {
-                syncTranscriptNow(convMgr)
-                delay(1500L)
+                try {
+                    syncTranscriptNow(convMgr)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    chatLogger.logVoice("TRANSCRIPT_SYNC_ERR", t.message ?: "unknown")
+                }
+                delay(1000L)
             }
         }
     }
 
     private suspend fun syncTranscriptNow(convMgr: ConversationManager = ConversationManager(context)) {
-        val convId = liveSessionConvId
-            ?: convMgr.findLatestConversationIdSince(sessionStartTimeMs)?.also { discovered ->
-                liveSessionConvId = discovered
+        transcriptSyncMutex.withLock {
+            val convId = liveSessionConvId
+                ?: convMgr.findLatestConversationIdSince(sessionStartTimeMs)?.also { discovered ->
+                    liveSessionConvId = discovered
+                }
+                ?: streamManager.conversationId.value
+            if (convId.isNullOrBlank()) return
+            val fingerprint = convMgr.getTranscriptFingerprint(convId) ?: return
+            if (fingerprint != lastSyncedTranscriptFingerprint) {
+                val synced = streamManager.syncMessagesFromDiskIfIdle(convId)
+                if (synced) {
+                    lastSyncedTranscriptFingerprint = fingerprint
+                }
             }
-            ?: streamManager.conversationId.value
-        if (convId.isNullOrBlank()) return
-        val fingerprint = convMgr.getTranscriptFingerprint(convId) ?: return
-        if (fingerprint != lastSyncedTranscriptFingerprint) {
-            lastSyncedTranscriptFingerprint = fingerprint
-            streamManager.syncMessagesFromDiskIfIdle(convId)
         }
     }
 

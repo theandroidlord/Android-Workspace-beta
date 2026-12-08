@@ -16,6 +16,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -93,6 +94,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import com.androidworkspace.ui.theme.LocalIsDarkTheme
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -737,6 +739,7 @@ fun MinimizedVoiceLogoOrb(
         label = "mini_orb_color"
     )
 
+    val isDark = LocalIsDarkTheme.current
     val cornerRadius = (orbSize.value * 0.34f).dp
 
     Box(
@@ -749,6 +752,11 @@ fun MinimizedVoiceLogoOrb(
             }
             .clip(RoundedCornerShape(cornerRadius))
             .background(containerColor)
+            .border(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.35f else 0.7f),
+                shape = RoundedCornerShape(cornerRadius)
+            )
             .clickable(onClick = onExpand)
             .semantics {
                 contentDescription = "Live Voice ${state.statusLabel}. Tap to expand"
@@ -808,11 +816,14 @@ fun MinimizedVoiceComposerDock(
         )
     }
 
+    val isDark = LocalIsDarkTheme.current
     val muteContainerColor by animateColorAsState(
         targetValue = if (state.isMuted) {
             MaterialTheme.colorScheme.errorContainer
-        } else {
+        } else if (isDark) {
             MaterialTheme.colorScheme.surfaceContainerHighest
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLowest
         },
         animationSpec = tween(180),
         label = "dock_mute_bg"
@@ -835,8 +846,16 @@ fun MinimizedVoiceComposerDock(
     ) {
         Surface(
             shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+            color = if (isDark) {
+                MaterialTheme.colorScheme.surfaceContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerLowest
+            },
+            border = BorderStroke(
+                1.dp,
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.4f else 0.75f)
+            ),
+            shadowElevation = if (isDark) 0.dp else 1.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(22.dp))
@@ -905,8 +924,16 @@ fun MinimizedVoiceComposerDock(
                 FilledTonalIconButton(
                     onClick = onExpand,
                     colors = IconButtonDefaults.filledTonalIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        containerColor = if (isDark) {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        } else {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                        },
+                        contentColor = if (isDark) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        }
                     ),
                     modifier = Modifier.size(38.dp)
                 ) {
@@ -931,6 +958,11 @@ fun MinimizedVoiceComposerDock(
                     containerColor = muteContainerColor,
                     contentColor = muteContentColor
                 ),
+                border = if (!state.isMuted && !isDark) {
+                    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f))
+                } else {
+                    null
+                },
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                 elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
                 modifier = Modifier
@@ -1069,12 +1101,20 @@ fun MinimizedVoiceFloatingPill(
     onEndSession: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isDark = LocalIsDarkTheme.current
     Surface(
         shape = RoundedCornerShape(28.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-        tonalElevation = 6.dp,
-        shadowElevation = 4.dp,
+        color = if (isDark) {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLowest
+        },
+        border = BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.45f else 0.75f)
+        ),
+        tonalElevation = if (isDark) 6.dp else 2.dp,
+        shadowElevation = if (isDark) 4.dp else 6.dp,
         modifier = modifier
     ) {
         Row(
@@ -1111,7 +1151,11 @@ fun MinimizedVoiceFloatingPill(
                 checked = state.isMuted,
                 onCheckedChange = { onToggleMute() },
                 colors = IconButtonDefaults.filledIconToggleButtonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    containerColor = if (isDark) {
+                        MaterialTheme.colorScheme.surfaceContainerHighest
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLow
+                    },
                     contentColor = MaterialTheme.colorScheme.onSurface,
                     checkedContainerColor = MaterialTheme.colorScheme.errorContainer,
                     checkedContentColor = MaterialTheme.colorScheme.onErrorContainer

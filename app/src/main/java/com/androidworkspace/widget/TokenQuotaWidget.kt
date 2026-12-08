@@ -62,9 +62,10 @@ abstract class BaseFamilyQuotaWidget(
     companion object {
         private val SIZE_2X2 = DpSize(110.dp, 110.dp)
         private val SIZE_4X2 = DpSize(215.dp, 110.dp)
+        private val SIZE_4X3 = DpSize(215.dp, 170.dp)
     }
 
-    override val sizeMode = SizeMode.Responsive(setOf(SIZE_2X2, SIZE_4X2))
+    override val sizeMode = SizeMode.Responsive(setOf(SIZE_2X2, SIZE_4X2, SIZE_4X3))
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val initialSnapshot = WidgetStateStore.readSnapshot(context)
@@ -98,6 +99,7 @@ private fun FamilyQuotaWidgetContent(
 ) {
     val size = LocalSize.current
     val isWide4x2 = size.width >= 215.dp
+    val showTokenBreakdown = size.height >= 170.dp
     val isAuthenticated = snapshot.setupCompleted && snapshot.hasCredentials
 
     val selectedGroup = WidgetStateStore.selectQuotaGroupForFamily(
@@ -143,6 +145,7 @@ private fun FamilyQuotaWidgetContent(
             dailyCounters = dailyCounters,
             groupLabel = groupLabel,
             isAuthenticated = isAuthenticated,
+            showTokenBreakdown = showTokenBreakdown,
             fiveHour = fiveHourWindow,
             weekly = weeklyWindow,
             refreshPill = refreshPill,
@@ -385,6 +388,7 @@ private fun WideM3QuotaWidget(
     dailyCounters: DailyTokenCounters,
     groupLabel: String,
     isAuthenticated: Boolean,
+    showTokenBreakdown: Boolean,
     fiveHour: WidgetQuotaWindow?,
     weekly: WidgetQuotaWindow?,
     refreshPill: RefreshPillSpec,
@@ -608,32 +612,34 @@ private fun WideM3QuotaWidget(
                                 contentDescription = null
                             )
                         }
-                        Spacer(GlanceModifier.height(6.dp))
-                        Row(
-                            modifier = GlanceModifier
-                                .fillMaxWidth()
-                                .semantics {
-                                    contentDescription = "Input ${dailyCounters.inputTokens} tokens, Output ${dailyCounters.outputTokens} tokens, Thinking ${dailyCounters.thinkingTokens} tokens"
-                                },
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            TokenBreakdownCell(
-                                label = "In",
-                                count = dailyCounters.inputTokens,
-                                modifier = GlanceModifier.defaultWeight()
-                            )
-                            Spacer(GlanceModifier.width(4.dp))
-                            TokenBreakdownCell(
-                                label = "Out",
-                                count = dailyCounters.outputTokens,
-                                modifier = GlanceModifier.defaultWeight()
-                            )
-                            Spacer(GlanceModifier.width(4.dp))
-                            TokenBreakdownCell(
-                                label = "Thk",
-                                count = dailyCounters.thinkingTokens,
-                                modifier = GlanceModifier.defaultWeight()
-                            )
+                        if (showTokenBreakdown) {
+                            Spacer(GlanceModifier.height(6.dp))
+                            Row(
+                                modifier = GlanceModifier
+                                    .fillMaxWidth()
+                                    .semantics {
+                                        contentDescription = "Input ${dailyCounters.inputTokens} tokens, Output ${dailyCounters.outputTokens} tokens, Thinking ${dailyCounters.thinkingTokens} tokens"
+                                    },
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TokenBreakdownCell(
+                                    label = "In",
+                                    count = dailyCounters.inputTokens,
+                                    modifier = GlanceModifier.defaultWeight()
+                                )
+                                Spacer(GlanceModifier.width(4.dp))
+                                TokenBreakdownCell(
+                                    label = "Out",
+                                    count = dailyCounters.outputTokens,
+                                    modifier = GlanceModifier.defaultWeight()
+                                )
+                                Spacer(GlanceModifier.width(4.dp))
+                                TokenBreakdownCell(
+                                    label = "Thk",
+                                    count = dailyCounters.thinkingTokens,
+                                    modifier = GlanceModifier.defaultWeight()
+                                )
+                            }
                         }
                     }
                 }

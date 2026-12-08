@@ -149,9 +149,22 @@ fun MessageBubble(
                 contentAlignment = Alignment.CenterEnd
             ) {
                 val maxBubbleWidth = maxWidth * 0.85f
+                val isDarkBubble = com.androidworkspace.ui.theme.LocalIsDarkTheme.current
                 Surface(
                     shape = RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    color = if (isDarkBubble) {
+                        MaterialTheme.colorScheme.surfaceContainerHighest
+                    } else {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                    },
+                    border = if (isDarkBubble) {
+                        null
+                    } else {
+                        androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                        )
+                    },
                     tonalElevation = 0.dp,
                     modifier = Modifier.widthIn(max = maxBubbleWidth)
                 ) {

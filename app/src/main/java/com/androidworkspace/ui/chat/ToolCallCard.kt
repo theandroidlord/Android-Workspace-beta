@@ -75,17 +75,23 @@ fun ToolCallCard(
         }
     }
 
+    val isDark = com.androidworkspace.ui.theme.LocalIsDarkTheme.current
     Surface(
         modifier = modifier
             .padding(vertical = 2.dp)
             .animateContentSize(),
         shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = if (isDark) {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLowest
+        },
+        shadowElevation = if (isDark) 0.dp else 1.dp,
         border = BorderStroke(
             1.dp,
             if (toolCall.isError) MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
-            else if (toolCall.isExecuting) MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
-            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            else if (toolCall.isExecuting) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.5f else 0.75f)
         )
     ) {
         Column(

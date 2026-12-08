@@ -2631,14 +2631,16 @@ class StreamJsonManager private constructor(
     /**
      * Refreshes the in-memory message list from disk without restarting the active session.
      * Used during live voice conversations so the chat timeline updates in real time.
+     * Returns true if disk state was synced (or already matched memory), false if skipped.
      */
-    suspend fun syncMessagesFromDiskIfIdle(conversationId: String) = withContext(Dispatchers.IO) {
-        if (conversationId.isBlank() || _isGenerating.value) return@withContext
+    suspend fun syncMessagesFromDiskIfIdle(conversationId: String): Boolean = withContext(Dispatchers.IO) {
+        if (conversationId.isBlank() || _isGenerating.value) return@withContext false
         val convMgr = ConversationManager(context)
         val history = convMgr.loadConversationMessages(conversationId)
-        if (history.isEmpty()) return@withContext
+        if (history.isEmpty()) return@withContext false
 
         var updated = false
+        var syncedOrMatched = false
         updateMessages { current ->
             if (_isGenerating.value) return@updateMessages current
             val persistentCurrentCount = current.count {
@@ -2651,12 +2653,14 @@ class StreamJsonManager private constructor(
                 it !is ChatMessage.SystemNotice && it !is ChatMessage.Btw
             }
             if (messagesContentEquals(currentPersistent, history)) {
+                syncedOrMatched = true
                 return@updateMessages current
             }
             val transient = current.filter {
                 it is ChatMessage.SystemNotice || it is ChatMessage.Btw
             }
             updated = true
+            syncedOrMatched = true
             if (transient.isEmpty()) history else history + transient
         }
 
@@ -2667,6 +2671,7 @@ class StreamJsonManager private constructor(
         if (updated) {
             recalculateSessionTokenUsage()
         }
+        syncedOrMatched
     }
 
     private fun messagesContentEquals(a: List<ChatMessage>, b: List<ChatMessage>): Boolean {
