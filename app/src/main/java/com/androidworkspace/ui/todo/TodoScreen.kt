@@ -164,14 +164,14 @@ fun TodoScreen(
     var quickTitle by remember { mutableStateOf("") }
     var editorTarget by remember { mutableStateOf<TodoItem?>(null) }
     var showCreateSheet by remember { mutableStateOf(false) }
-    val pendingOpenCreateSheet by viewModel.pendingOpenCreateSheet.collectAsState()
+    val pendingOpenCreateSheet by todoViewModel.pendingOpenCreateSheet.collectAsState()
     var selectedIds by remember { mutableStateOf(emptySet<String>()) }
     val isSelectionMode = selectedIds.isNotEmpty()
 
     LaunchedEffect(pendingOpenCreateSheet) {
         if (pendingOpenCreateSheet) {
             showCreateSheet = true
-            viewModel.consumeOpenCreateSheet()
+            todoViewModel.consumeOpenCreateSheet()
         }
     }
 
