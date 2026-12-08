@@ -103,8 +103,12 @@ class AppSettings(private val context: Context) {
     )
     val themeMode: StateFlow<String> = _themeMode.asStateFlow()
 
-    private val _dynamicColorEnabled = MutableStateFlow(prefs.getBoolean(KEY_DYNAMIC_COLOR, true))
-    val dynamicColorEnabled: StateFlow<Boolean> = _dynamicColorEnabled.asStateFlow()
+    private val _themePalette = MutableStateFlow(
+        prefs.getString(KEY_THEME_PALETTE, DEFAULT_THEME_PALETTE)
+            ?.takeIf { id -> com.androidworkspace.ui.theme.AppThemePalette.entries.any { it.id == id } }
+            ?: DEFAULT_THEME_PALETTE
+    )
+    val themePalette: StateFlow<String> = _themePalette.asStateFlow()
 
     private val _workspaceTreeViewEnabled = MutableStateFlow(prefs.getBoolean(KEY_WORKSPACE_TREE_VIEW, true))
     val workspaceTreeViewEnabled: StateFlow<Boolean> = _workspaceTreeViewEnabled.asStateFlow()
@@ -263,10 +267,11 @@ class AppSettings(private val context: Context) {
         ChatLogger.getInstance(context).logSettings("SET_THEME_MODE", normalized)
     }
 
-    fun setDynamicColorEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_DYNAMIC_COLOR, enabled).apply()
-        _dynamicColorEnabled.value = enabled
-        ChatLogger.getInstance(context).logSettings("SET_DYNAMIC_COLOR", enabled.toString())
+    fun setThemePalette(paletteId: String) {
+        val normalized = com.androidworkspace.ui.theme.AppThemePalette.fromId(paletteId).id
+        prefs.edit().putString(KEY_THEME_PALETTE, normalized).apply()
+        _themePalette.value = normalized
+        ChatLogger.getInstance(context).logSettings("SET_THEME_PALETTE", normalized)
     }
 
     fun setWorkspaceTreeViewEnabled(enabled: Boolean) {
@@ -308,7 +313,7 @@ class AppSettings(private val context: Context) {
         private const val KEY_VOICE_TTS_RATE = "pref_voice_tts_rate"
         private const val KEY_VOICE_HANDS_FREE_DUPLEX = "pref_voice_hands_free_duplex"
         private const val KEY_THEME_MODE = "pref_theme_mode"
-        private const val KEY_DYNAMIC_COLOR = "pref_dynamic_color"
+        private const val KEY_THEME_PALETTE = "pref_theme_palette"
         private const val KEY_WORKSPACE_TREE_VIEW = "pref_workspace_tree_view"
         private const val KEY_WORKSPACE_SHOW_HIDDEN = "pref_workspace_show_hidden"
         private const val KEY_CODE_PREVIEW_WORD_WRAP = "pref_code_preview_word_wrap"
@@ -321,6 +326,7 @@ class AppSettings(private val context: Context) {
         const val DEFAULT_TERMINAL_FONT_SIZE = 13
         const val DEFAULT_VOICE_TTS_RATE = 1.05f
         const val DEFAULT_THEME_MODE = "system"
+        const val DEFAULT_THEME_PALETTE = "pale_mist"
 
         @Volatile
         private var INSTANCE: AppSettings? = null

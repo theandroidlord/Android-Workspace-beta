@@ -1,0 +1,1105 @@
+package com.androidworkspace.ui.todo
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Sort
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScaffoldDefaults
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TodoScreen(
+    todoViewModel: TodoViewModel,
+    isDrawerOpen: Boolean = false,
+    onOpenDrawer: () -> Unit = {}
+) {
+    val todos by todoViewModel.filteredTodos.collectAsState()
+    val stats by todoViewModel.stats.collectAsState()
+    val searchQuery by todoViewModel.searchQuery.collectAsState()
+    val selectedFilter by todoViewModel.selectedFilter.collectAsState()
+    val selectedCategory by todoViewModel.selectedCategory.collectAsState()
+    val selectedSort by todoViewModel.selectedSort.collectAsState()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    var showSearchBar by remember { mutableStateOf(false) }
+    var showSortMenu by remember { mutableStateOf(false) }
+    var quickTitle by remember { mutableStateOf("") }
+    var editorTarget by remember { mutableStateOf<TodoItem?>(null) }
+    var showCreateSheet by remember { mutableStateOf(false) }
+
+    Scaffold(
+        contentWindowInsets = ScaffoldDefaults.contentWindowInsets.union(
+            WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
+        ),
+        containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        topBar = {
+            TopAppBar(
+                navigationIcon = {
+                    if (!isDrawerOpen) {
+                        IconButton(onClick = onOpenDrawer) {
+                            Icon(
+                                imageVector = Icons.Default.Menu,
+                                contentDescription = "Open navigation menu"
+                            )
+                        }
+                    }
+                },
+                title = {
+                    Column {
+                        Text(
+                            text = "To-Do List",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        if (stats.total > 0) {
+                            Text(
+                                text = "${stats.active} active · ${stats.completed} done",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                },
+                actions = {
+                    IconButton(onClick = {
+                        showSearchBar = !showSearchBar
+                        if (!showSearchBar) todoViewModel.setSearchQuery("")
+                    }) {
+                        Icon(
+                            imageVector = if (showSearchBar) Icons.Default.Clear else Icons.Default.Search,
+                            contentDescription = "Search tasks"
+                        )
+                    }
+                    Box {
+                        IconButton(onClick = { showSortMenu = true }) {
+                            Icon(
+                                imageVector = Icons.Default.Sort,
+                                contentDescription = "Sort tasks"
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showSortMenu,
+                            onDismissRequest = { showSortMenu = false }
+                        ) {
+                            TodoSort.entries.forEach { sortOption ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = sortOption.label,
+                                            fontWeight = if (selectedSort == sortOption) {
+                                                FontWeight.SemiBold
+                                            } else {
+                                                FontWeight.Normal
+                                            }
+                                        )
+                                    },
+                                    trailingIcon = if (selectedSort == sortOption) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Default.CheckCircle,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                    onClick = {
+                                        todoViewModel.setSort(sortOption)
+                                        showSortMenu = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    if (stats.completed > 0) {
+                        IconButton(onClick = {
+                            val removed = todoViewModel.clearCompleted()
+                            if (removed.isNotEmpty()) {
+                                scope.launch {
+                                    val result = snackbarHostState.showSnackbar(
+                                        message = "Cleared ${removed.size} completed task(s)",
+                                        actionLabel = "Undo",
+                                        duration = SnackbarDuration.Short
+                                    )
+                                    if (result == SnackbarResult.ActionPerformed) {
+                                        removed.forEach { todoViewModel.restoreTodo(it) }
+                                    }
+                                }
+                            }
+                        }) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteSweep,
+                                contentDescription = "Clear completed"
+                            )
+                        }
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                )
+            )
+        },
+        floatingActionButton = {
+            ExtendedFloatingActionButton(
+                onClick = { showCreateSheet = true },
+                icon = { Icon(Icons.Default.Add, contentDescription = null) },
+                text = { Text("New Task") },
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+            )
+        }
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item(key = "overview") {
+                TodoProgressCard(stats = stats)
+            }
+
+            if (showSearchBar) {
+                item(key = "search_bar") {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { todoViewModel.setSearchQuery(it) },
+                        placeholder = { Text("Search tasks, notes, or subtasks...") },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { todoViewModel.setSearchQuery("") }) {
+                                    Icon(Icons.Default.Clear, contentDescription = "Clear search")
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            item(key = "quick_add") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = quickTitle,
+                        onValueChange = { quickTitle = it },
+                        placeholder = { Text("Quick add a task...") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                if (quickTitle.isNotBlank()) {
+                                    todoViewModel.addTodo(title = quickTitle)
+                                    quickTitle = ""
+                                }
+                            }
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilledIconButton(
+                        onClick = {
+                            if (quickTitle.isNotBlank()) {
+                                todoViewModel.addTodo(title = quickTitle)
+                                quickTitle = ""
+                            }
+                        },
+                        enabled = quickTitle.isNotBlank(),
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = "Add task")
+                    }
+                }
+            }
+
+            item(key = "filter_chips") {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TodoFilter.entries.forEach { filter ->
+                            FilterChip(
+                                selected = selectedFilter == filter,
+                                onClick = { todoViewModel.setFilter(filter) },
+                                label = { Text(filter.label) }
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = selectedCategory == null,
+                            onClick = { todoViewModel.setCategory(null) },
+                            label = { Text("All Categories") }
+                        )
+                        TodoCategory.entries.forEach { cat ->
+                            FilterChip(
+                                selected = selectedCategory == cat,
+                                onClick = {
+                                    todoViewModel.setCategory(if (selectedCategory == cat) null else cat)
+                                },
+                                label = { Text(cat.label) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (todos.isEmpty()) {
+                item(key = "empty_state") {
+                    TodoEmptyState(
+                        hasAnyTasks = stats.total > 0,
+                        onCreateTask = { showCreateSheet = true }
+                    )
+                }
+            } else {
+                items(todos, key = { it.id }) { item ->
+                    TodoItemCard(
+                        item = item,
+                        onToggleDone = { todoViewModel.toggleDone(item.id) },
+                        onTogglePin = { todoViewModel.togglePin(item.id) },
+                        onEdit = { editorTarget = item },
+                        onDelete = {
+                            val removed = todoViewModel.deleteTodo(item.id)
+                            if (removed != null) {
+                                scope.launch {
+                                    val result = snackbarHostState.showSnackbar(
+                                        message = "Deleted \"${removed.title}\"",
+                                        actionLabel = "Undo",
+                                        duration = SnackbarDuration.Short
+                                    )
+                                    if (result == SnackbarResult.ActionPerformed) {
+                                        todoViewModel.restoreTodo(removed)
+                                    }
+                                }
+                            }
+                        },
+                        onAddSubtask = { title -> todoViewModel.addSubtask(item.id, title) },
+                        onToggleSubtask = { subId -> todoViewModel.toggleSubtask(item.id, subId) },
+                        onDeleteSubtask = { subId -> todoViewModel.deleteSubtask(item.id, subId) }
+                    )
+                }
+            }
+        }
+    }
+
+    if (showCreateSheet) {
+        TodoEditorBottomSheet(
+            initial = null,
+            onDismiss = { showCreateSheet = false },
+            onSave = { title, notes, priority, category, dueMillis, isPinned, subtasks ->
+                todoViewModel.addTodo(
+                    title = title,
+                    notes = notes,
+                    priority = priority,
+                    category = category,
+                    dueDateMillis = dueMillis,
+                    isPinned = isPinned,
+                    subtasks = subtasks
+                )
+                showCreateSheet = false
+            }
+        )
+    }
+
+    editorTarget?.let { target ->
+        TodoEditorBottomSheet(
+            initial = target,
+            onDismiss = { editorTarget = null },
+            onSave = { title, notes, priority, category, dueMillis, isPinned, subtasks ->
+                todoViewModel.updateTodo(
+                    target.copy(
+                        title = title,
+                        notes = notes,
+                        priority = priority,
+                        category = category,
+                        dueDateMillis = dueMillis,
+                        isPinned = isPinned,
+                        subtasks = subtasks
+                    )
+                )
+                editorTarget = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun TodoProgressCard(stats: TodoStats) {
+    val animatedProgress by animateFloatAsState(
+        targetValue = stats.completionFraction,
+        label = "todo_progress"
+    )
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = "Workspace Progress",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = if (stats.total == 0) {
+                            "No tasks yet — add your first task below"
+                        } else {
+                            "${(stats.completionFraction * 100).toInt()}% completed (${stats.completed}/${stats.total})"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer
+                ) {
+                    Text(
+                        text = "${stats.active} left",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
+
+            LinearProgressIndicator(
+                progress = { animatedProgress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(8.dp)
+                    .clip(RoundedCornerShape(4.dp)),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+            )
+
+            if (stats.highPriorityActive > 0 || stats.overdueActive > 0) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (stats.highPriorityActive > 0) {
+                        StatPill(
+                            text = "${stats.highPriorityActive} high priority",
+                            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
+                    }
+                    if (stats.overdueActive > 0) {
+                        StatPill(
+                            text = "${stats.overdueActive} overdue",
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatPill(
+    text: String,
+    containerColor: Color,
+    contentColor: Color
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = containerColor
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
+            color = contentColor,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TodoItemCard(
+    item: TodoItem,
+    onToggleDone: () -> Unit,
+    onTogglePin: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+    onAddSubtask: (String) -> Unit,
+    onToggleSubtask: (String) -> Unit,
+    onDeleteSubtask: (String) -> Unit
+) {
+    var expanded by remember(item.id) { mutableStateOf(item.subtasks.isNotEmpty()) }
+    var newSubtaskTitle by remember(item.id) { mutableStateOf("") }
+    val now = System.currentTimeMillis()
+    val isOverdue = !item.isDone && item.dueDateMillis != null && item.dueDateMillis < now
+
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (item.isDone) {
+                MaterialTheme.colorScheme.surfaceContainerLowest
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerLow
+            }
+        ),
+        border = if (item.isPinned && !item.isDone) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+        } else {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(if (item.isDone) 0.72f else 1f)
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top
+            ) {
+                Checkbox(
+                    checked = item.isDone,
+                    onCheckedChange = { onToggleDone() }
+                )
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(top = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = item.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        textDecoration = if (item.isDone) TextDecoration.LineThrough else TextDecoration.None,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (item.notes.isNotBlank()) {
+                        Text(
+                            text = item.notes,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(top = 2.dp)
+                    ) {
+                        PriorityBadge(priority = item.priority)
+                        StatPill(
+                            text = item.category.label,
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        if (item.dueDateMillis != null) {
+                            StatPill(
+                                text = formatDueDate(item.dueDateMillis),
+                                containerColor = if (isOverdue) {
+                                    MaterialTheme.colorScheme.errorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHighest
+                                },
+                                contentColor = if (isOverdue) {
+                                    MaterialTheme.colorScheme.onErrorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                        if (item.subtasks.isNotEmpty()) {
+                            val doneSubs = item.subtasks.count { it.isDone }
+                            StatPill(
+                                text = "$doneSubs/${item.subtasks.size} subtasks",
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onTogglePin) {
+                        Icon(
+                            imageVector = if (item.isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                            contentDescription = if (item.isPinned) "Unpin task" else "Pin task",
+                            tint = if (item.isPinned) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+                    IconButton(onClick = { expanded = !expanded }) {
+                        Icon(
+                            imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = "Toggle subtasks"
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                    item.subtasks.forEach { sub ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = sub.isDone,
+                                onCheckedChange = { onToggleSubtask(sub.id) },
+                                modifier = Modifier.size(36.dp)
+                            )
+                            Text(
+                                text = sub.title,
+                                style = MaterialTheme.typography.bodySmall,
+                                textDecoration = if (sub.isDone) TextDecoration.LineThrough else TextDecoration.None,
+                                color = if (sub.isDone) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 4.dp)
+                            )
+                            IconButton(
+                                onClick = { onDeleteSubtask(sub.id) },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Clear,
+                                    contentDescription = "Remove subtask",
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = newSubtaskTitle,
+                            onValueChange = { newSubtaskTitle = it },
+                            placeholder = { Text("Add subtask...", style = MaterialTheme.typography.bodySmall) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            textStyle = MaterialTheme.typography.bodySmall,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    if (newSubtaskTitle.isNotBlank()) {
+                                        onAddSubtask(newSubtaskTitle)
+                                        newSubtaskTitle = ""
+                                    }
+                                }
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = {
+                                if (newSubtaskTitle.isNotBlank()) {
+                                    onAddSubtask(newSubtaskTitle)
+                                    newSubtaskTitle = ""
+                                }
+                            },
+                            enabled = newSubtaskTitle.isNotBlank()
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = "Add subtask")
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(onClick = onEdit) {
+                            Icon(
+                                imageVector = Icons.Default.Edit,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Edit")
+                        }
+                        TextButton(onClick = onDelete) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Delete", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PriorityBadge(priority: TodoPriority) {
+    val (bg, fg) = when (priority) {
+        TodoPriority.LOW -> MaterialTheme.colorScheme.surfaceContainerHighest to MaterialTheme.colorScheme.onSurfaceVariant
+        TodoPriority.MEDIUM -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+        TodoPriority.HIGH -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
+        TodoPriority.URGENT -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
+    }
+    StatPill(text = priority.label, containerColor = bg, contentColor = fg)
+}
+
+@Composable
+private fun TodoEmptyState(
+    hasAnyTasks: Boolean,
+    onCreateTask: () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Checklist,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+            Text(
+                text = if (hasAnyTasks) "No tasks match your filters" else "Your To-Do List is clear",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = if (hasAnyTasks) {
+                    "Try clearing search or switching filter chips."
+                } else {
+                    "Capture coding tasks, bugfixes, subtasks, and due dates in one place."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (!hasAnyTasks) {
+                Button(onClick = onCreateTask) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Create First Task")
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun TodoEditorBottomSheet(
+    initial: TodoItem?,
+    onDismiss: () -> Unit,
+    onSave: (
+        title: String,
+        notes: String,
+        priority: TodoPriority,
+        category: TodoCategory,
+        dueMillis: Long?,
+        isPinned: Boolean,
+        subtasks: List<TodoSubtask>
+    ) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var title by remember { mutableStateOf(initial?.title ?: "") }
+    var notes by remember { mutableStateOf(initial?.notes ?: "") }
+    var priority by remember { mutableStateOf(initial?.priority ?: TodoPriority.MEDIUM) }
+    var category by remember { mutableStateOf(initial?.category ?: TodoCategory.GENERAL) }
+    var dueMillis by remember { mutableStateOf(initial?.dueDateMillis) }
+    var isPinned by remember { mutableStateOf(initial?.isPinned ?: false) }
+    val subtasks = remember {
+        mutableStateListOf<TodoSubtask>().apply {
+            if (initial != null) addAll(initial.subtasks)
+        }
+    }
+    var subtaskDraft by remember { mutableStateOf("") }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = if (initial == null) "New Task" else "Edit Task",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold
+            )
+
+            OutlinedTextField(
+                value = title,
+                onValueChange = { title = it },
+                label = { Text("Task title") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedTextField(
+                value = notes,
+                onValueChange = { notes = it },
+                label = { Text("Notes (optional)") },
+                minLines = 2,
+                maxLines = 4,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Text(
+                text = "Priority",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                TodoPriority.entries.forEachIndexed { index, option ->
+                    SegmentedButton(
+                        selected = priority == option,
+                        onClick = { priority = option },
+                        shape = SegmentedButtonDefaults.itemShape(
+                            index = index,
+                            count = TodoPriority.entries.size
+                        )
+                    ) {
+                        Text(option.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+
+            Text(
+                text = "Category",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                TodoCategory.entries.forEach { cat ->
+                    FilterChip(
+                        selected = category == cat,
+                        onClick = { category = cat },
+                        label = { Text(cat.label) }
+                    )
+                }
+            }
+
+            Text(
+                text = "Due Date",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                AssistChip(
+                    onClick = { dueMillis = endOfDayOffset(0) },
+                    label = { Text("Today") },
+                    leadingIcon = { Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                )
+                AssistChip(
+                    onClick = { dueMillis = endOfDayOffset(1) },
+                    label = { Text("Tomorrow") }
+                )
+                AssistChip(
+                    onClick = { dueMillis = endOfDayOffset(7) },
+                    label = { Text("Next Week") }
+                )
+                if (dueMillis != null) {
+                    AssistChip(
+                        onClick = { dueMillis = null },
+                        label = { Text("Clear (${formatDueDate(dueMillis!!)})") }
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Pin to top",
+                    style = MaterialTheme.typography.bodyLarge
+                )
+                Switch(
+                    checked = isPinned,
+                    onCheckedChange = { isPinned = it }
+                )
+            }
+
+            Text(
+                text = "Subtasks",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            subtasks.forEachIndexed { idx, sub ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = sub.isDone,
+                        onCheckedChange = { checked ->
+                            subtasks[idx] = sub.copy(isDone = checked)
+                        }
+                    )
+                    Text(
+                        text = sub.title,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = { subtasks.removeAt(idx) }) {
+                        Icon(Icons.Default.Clear, contentDescription = "Remove subtask")
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = subtaskDraft,
+                    onValueChange = { subtaskDraft = it },
+                    placeholder = { Text("Add a subtask...") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f)
+                )
+                FilledIconButton(
+                    onClick = {
+                        if (subtaskDraft.isNotBlank()) {
+                            subtasks.add(
+                                TodoSubtask(
+                                    id = UUID.randomUUID().toString(),
+                                    title = subtaskDraft.trim()
+                                )
+                            )
+                            subtaskDraft = ""
+                        }
+                    },
+                    enabled = subtaskDraft.isNotBlank()
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = "Add subtask")
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp, bottom = 20.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel")
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Button(
+                    onClick = {
+                        onSave(title, notes, priority, category, dueMillis, isPinned, subtasks.toList())
+                    },
+                    enabled = title.isNotBlank()
+                ) {
+                    Text(if (initial == null) "Create Task" else "Save Changes")
+                }
+            }
+        }
+    }
+}
+
+private fun endOfDayOffset(daysFromToday: Int): Long {
+    val cal = Calendar.getInstance().apply {
+        add(Calendar.DAY_OF_YEAR, daysFromToday)
+        set(Calendar.HOUR_OF_DAY, 23)
+        set(Calendar.MINUTE, 59)
+        set(Calendar.SECOND, 59)
+        set(Calendar.MILLISECOND, 0)
+    }
+    return cal.timeInMillis
+}
+
+private fun formatDueDate(millis: Long): String {
+    val target = Calendar.getInstance().apply { timeInMillis = millis }
+    val today = Calendar.getInstance()
+    val tomorrow = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, 1) }
+    return when {
+        target.get(Calendar.YEAR) == today.get(Calendar.YEAR) &&
+            target.get(Calendar.DAY_OF_YEAR) == today.get(Calendar.DAY_OF_YEAR) -> "Today"
+        target.get(Calendar.YEAR) == tomorrow.get(Calendar.YEAR) &&
+            target.get(Calendar.DAY_OF_YEAR) == tomorrow.get(Calendar.DAY_OF_YEAR) -> "Tomorrow"
+        else -> SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(millis))
+    }
+}

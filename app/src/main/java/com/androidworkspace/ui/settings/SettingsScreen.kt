@@ -136,7 +136,7 @@ fun SettingsScreen(
     val showThinking by settingsViewModel.showThinking.collectAsState()
     val terminalFontSizeSp by settingsViewModel.terminalFontSizeSp.collectAsState()
     val themeMode by settingsViewModel.themeMode.collectAsState()
-    val dynamicColorEnabled by settingsViewModel.dynamicColorEnabled.collectAsState()
+    val themePalette by settingsViewModel.themePalette.collectAsState()
     val voiceAutoReadAloud by settingsViewModel.voiceAutoReadAloud.collectAsState()
     val voiceNarrateToolSteps by settingsViewModel.voiceNarrateToolSteps.collectAsState()
     val voiceTtsSpeechRate by settingsViewModel.voiceTtsSpeechRate.collectAsState()
@@ -365,39 +365,73 @@ fun SettingsScreen(
                         }
                     }
 
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                        ListItem(
-                            headlineContent = {
-                                Text(
-                                    text = "Dynamic Color (Material You)",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            },
-                            supportingContent = {
-                                Text(
-                                    text = "Adapt accent and surface colors from your system wallpaper",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            },
-                            trailingContent = {
-                                Switch(
-                                    checked = dynamicColorEnabled,
-                                    onCheckedChange = null
-                                )
-                            },
-                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .toggleable(
-                                    value = dynamicColorEnabled,
-                                    role = Role.Switch,
-                                    onValueChange = { settingsViewModel.setDynamicColorEnabled(it) }
-                                )
-                        )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    Text(
+                        text = "Color Palette",
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Soft, light-pale Material 3 palettes",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .selectableGroup(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        com.androidworkspace.ui.theme.AppThemePalette.entries.forEach { palette ->
+                            val isSelected = themePalette == palette.id
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                                } else {
+                                    Color.Transparent
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .selectable(
+                                        selected = isSelected,
+                                        role = Role.RadioButton,
+                                        onClick = { settingsViewModel.setThemePalette(palette.id) }
+                                    )
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .background(palette.swatchColor, CircleShape)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = palette.label,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = palette.description,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    RadioButton(
+                                        selected = isSelected,
+                                        onClick = null
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

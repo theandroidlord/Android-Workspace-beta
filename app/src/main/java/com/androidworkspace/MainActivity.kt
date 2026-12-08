@@ -48,6 +48,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Forum
@@ -112,11 +113,15 @@ import com.androidworkspace.ui.terminal.TerminalViewModel
 import com.androidworkspace.ui.workspaces.WorkspacesScreen
 import com.androidworkspace.ui.workspaces.WorkspacesViewModel
 import com.androidworkspace.ui.theme.AgyConsoleTheme
+import com.androidworkspace.ui.theme.AppThemePalette
 import com.androidworkspace.ui.theme.LocalReducedMotion
+import com.androidworkspace.ui.todo.TodoScreen
+import com.androidworkspace.ui.todo.TodoViewModel
 import kotlinx.coroutines.launch
 
 enum class AppTab(val title: String, val icon: ImageVector) {
     CHAT("Chat", Icons.Default.Forum),
+    TODO("To-Do List", Icons.Default.Checklist),
     TERMINAL("Terminal", Icons.Default.Terminal),
     WORKSPACES("Workspaces", Icons.Default.FolderOpen),
     SETTINGS("Settings", Icons.Default.Tune)
@@ -129,6 +134,7 @@ class MainActivity : ComponentActivity() {
     private val workspacesViewModel: WorkspacesViewModel by viewModels()
     private val settingsViewModel: SettingsViewModel by viewModels()
     private val setupViewModel: SetupViewModel by viewModels()
+    private val todoViewModel: TodoViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -171,19 +177,23 @@ class MainActivity : ComponentActivity() {
         setContent {
             val appSettings = remember { AppSettings.getInstance(this) }
             val themeMode by appSettings.themeMode.collectAsState()
-            val dynamicColorEnabled by appSettings.dynamicColorEnabled.collectAsState()
+            val themePaletteId by appSettings.themePalette.collectAsState()
             val darkTheme = when (themeMode) {
                 "light" -> false
                 "dark" -> true
                 else -> androidx.compose.foundation.isSystemInDarkTheme()
             }
-            AgyConsoleTheme(darkTheme = darkTheme, dynamicColor = dynamicColorEnabled) {
+            AgyConsoleTheme(
+                darkTheme = darkTheme,
+                themePalette = AppThemePalette.fromId(themePaletteId)
+            ) {
                 AppRoot(
                     chatViewModel = chatViewModel,
                     terminalViewModel = terminalViewModel,
                     workspacesViewModel = workspacesViewModel,
                     settingsViewModel = settingsViewModel,
-                    setupViewModel = setupViewModel
+                    setupViewModel = setupViewModel,
+                    todoViewModel = todoViewModel
                 )
             }
         }
@@ -202,7 +212,8 @@ fun AppRoot(
     terminalViewModel: TerminalViewModel,
     workspacesViewModel: WorkspacesViewModel,
     settingsViewModel: SettingsViewModel,
-    setupViewModel: SetupViewModel
+    setupViewModel: SetupViewModel,
+    todoViewModel: TodoViewModel
 ) {
     val context = LocalContext.current
     val appSettings = remember { AppSettings.getInstance(context) }
@@ -266,7 +277,8 @@ fun AppRoot(
             chatViewModel = chatViewModel,
             terminalViewModel = terminalViewModel,
             workspacesViewModel = workspacesViewModel,
-            settingsViewModel = settingsViewModel
+            settingsViewModel = settingsViewModel,
+            todoViewModel = todoViewModel
         )
     }
 }
@@ -276,7 +288,8 @@ fun MainAppScaffold(
     chatViewModel: ChatViewModel,
     terminalViewModel: TerminalViewModel,
     workspacesViewModel: WorkspacesViewModel,
-    settingsViewModel: SettingsViewModel
+    settingsViewModel: SettingsViewModel,
+    todoViewModel: TodoViewModel
 ) {
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(AppTab.CHAT.ordinal) }
     val currentTab = AppTab.entries[selectedTabIndex]
@@ -404,6 +417,7 @@ fun MainAppScaffold(
                 terminalViewModel = terminalViewModel,
                 workspacesViewModel = workspacesViewModel,
                 settingsViewModel = settingsViewModel,
+                todoViewModel = todoViewModel,
                 isDrawerOpen = false,
                 onSelectTab = { tab -> selectedTabIndex = tab.ordinal },
                 onOpenAbout = { showAboutDialog = true },
@@ -443,7 +457,7 @@ fun MainAppScaffold(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    listOf(AppTab.CHAT, AppTab.WORKSPACES, AppTab.TERMINAL, AppTab.SETTINGS).forEach { tab ->
+                    listOf(AppTab.CHAT, AppTab.WORKSPACES, AppTab.TODO, AppTab.TERMINAL, AppTab.SETTINGS).forEach { tab ->
                         NavigationRailItem(
                             selected = currentTab == tab,
                             onClick = { selectedTabIndex = tab.ordinal },
@@ -537,6 +551,7 @@ fun MainAppScaffold(
                 terminalViewModel = terminalViewModel,
                 workspacesViewModel = workspacesViewModel,
                 settingsViewModel = settingsViewModel,
+                todoViewModel = todoViewModel,
                 isDrawerOpen = drawerState.isOpen,
                 onSelectTab = { tab -> selectedTabIndex = tab.ordinal },
                 onOpenAbout = { showAboutDialog = true },
@@ -683,7 +698,7 @@ private fun ColumnScope.DrawerContentBody(
             unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
-        listOf(AppTab.CHAT, AppTab.WORKSPACES, AppTab.TERMINAL, AppTab.SETTINGS).forEach { tab ->
+        listOf(AppTab.CHAT, AppTab.WORKSPACES, AppTab.TODO, AppTab.TERMINAL, AppTab.SETTINGS).forEach { tab ->
             NavigationDrawerItem(
                 icon = { Icon(tab.icon, contentDescription = null) },
                 label = { Text(tab.title, style = MaterialTheme.typography.labelLarge) },
@@ -839,6 +854,7 @@ private fun MainTabContent(
     terminalViewModel: TerminalViewModel,
     workspacesViewModel: WorkspacesViewModel,
     settingsViewModel: SettingsViewModel,
+    todoViewModel: TodoViewModel,
     isDrawerOpen: Boolean,
     onSelectTab: (AppTab) -> Unit,
     onOpenAbout: () -> Unit,
@@ -878,6 +894,13 @@ private fun MainTabContent(
                     RawTerminalScreen(
                         viewModel = terminalViewModel,
                         onOpenDrawer = onOpenDrawer
+                    )
+                }
+                AppTab.TODO -> {
+                    TodoScreen(
+                        todoViewModel = todoViewModel,
+                        isDrawerOpen = isDrawerOpen,
+                        onOpenDrawer = { onOpenDrawer?.invoke() }
                     )
                 }
                 AppTab.WORKSPACES -> {

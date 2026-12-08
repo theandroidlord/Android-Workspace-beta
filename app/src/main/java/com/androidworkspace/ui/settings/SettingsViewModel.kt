@@ -341,7 +341,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     val showThinking: StateFlow<Boolean> = appSettings.showThinking
     val terminalFontSizeSp: StateFlow<Int> = appSettings.terminalFontSizeSp
     val themeMode: StateFlow<String> = appSettings.themeMode
-    val dynamicColorEnabled: StateFlow<Boolean> = appSettings.dynamicColorEnabled
+    val themePalette: StateFlow<String> = appSettings.themePalette
     val voiceAutoReadAloud: StateFlow<Boolean> = appSettings.voiceAutoReadAloud
     val voiceNarrateToolSteps: StateFlow<Boolean> = appSettings.voiceNarrateToolSteps
     val voiceTtsSpeechRate: StateFlow<Float> = appSettings.voiceTtsSpeechRate
@@ -518,8 +518,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         appSettings.setThemeMode(mode)
     }
 
-    fun setDynamicColorEnabled(enabled: Boolean) {
-        appSettings.setDynamicColorEnabled(enabled)
+    fun setThemePalette(paletteId: String) {
+        appSettings.setThemePalette(paletteId)
     }
 
     fun setVoiceAutoReadAloud(enabled: Boolean) {
