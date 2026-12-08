@@ -171,12 +171,13 @@ class MainActivity : ComponentActivity() {
         setContent {
             val appSettings = remember { AppSettings.getInstance(this) }
             val themeMode by appSettings.themeMode.collectAsState()
+            val dynamicColorEnabled by appSettings.dynamicColorEnabled.collectAsState()
             val darkTheme = when (themeMode) {
                 "light" -> false
                 "dark" -> true
                 else -> androidx.compose.foundation.isSystemInDarkTheme()
             }
-            AgyConsoleTheme(darkTheme = darkTheme, dynamicColor = false) {
+            AgyConsoleTheme(darkTheme = darkTheme, dynamicColor = dynamicColorEnabled) {
                 AppRoot(
                     chatViewModel = chatViewModel,
                     terminalViewModel = terminalViewModel,

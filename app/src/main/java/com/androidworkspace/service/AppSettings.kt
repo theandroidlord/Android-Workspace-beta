@@ -103,6 +103,9 @@ class AppSettings(private val context: Context) {
     )
     val themeMode: StateFlow<String> = _themeMode.asStateFlow()
 
+    private val _dynamicColorEnabled = MutableStateFlow(prefs.getBoolean(KEY_DYNAMIC_COLOR, true))
+    val dynamicColorEnabled: StateFlow<Boolean> = _dynamicColorEnabled.asStateFlow()
+
     private val _workspaceTreeViewEnabled = MutableStateFlow(prefs.getBoolean(KEY_WORKSPACE_TREE_VIEW, true))
     val workspaceTreeViewEnabled: StateFlow<Boolean> = _workspaceTreeViewEnabled.asStateFlow()
 
@@ -260,6 +263,12 @@ class AppSettings(private val context: Context) {
         ChatLogger.getInstance(context).logSettings("SET_THEME_MODE", normalized)
     }
 
+    fun setDynamicColorEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_DYNAMIC_COLOR, enabled).apply()
+        _dynamicColorEnabled.value = enabled
+        ChatLogger.getInstance(context).logSettings("SET_DYNAMIC_COLOR", enabled.toString())
+    }
+
     fun setWorkspaceTreeViewEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_WORKSPACE_TREE_VIEW, enabled).apply()
         _workspaceTreeViewEnabled.value = enabled
@@ -299,6 +308,7 @@ class AppSettings(private val context: Context) {
         private const val KEY_VOICE_TTS_RATE = "pref_voice_tts_rate"
         private const val KEY_VOICE_HANDS_FREE_DUPLEX = "pref_voice_hands_free_duplex"
         private const val KEY_THEME_MODE = "pref_theme_mode"
+        private const val KEY_DYNAMIC_COLOR = "pref_dynamic_color"
         private const val KEY_WORKSPACE_TREE_VIEW = "pref_workspace_tree_view"
         private const val KEY_WORKSPACE_SHOW_HIDDEN = "pref_workspace_show_hidden"
         private const val KEY_CODE_PREVIEW_WORD_WRAP = "pref_code_preview_word_wrap"

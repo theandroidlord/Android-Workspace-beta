@@ -136,6 +136,7 @@ fun SettingsScreen(
     val showThinking by settingsViewModel.showThinking.collectAsState()
     val terminalFontSizeSp by settingsViewModel.terminalFontSizeSp.collectAsState()
     val themeMode by settingsViewModel.themeMode.collectAsState()
+    val dynamicColorEnabled by settingsViewModel.dynamicColorEnabled.collectAsState()
     val voiceAutoReadAloud by settingsViewModel.voiceAutoReadAloud.collectAsState()
     val voiceNarrateToolSteps by settingsViewModel.voiceNarrateToolSteps.collectAsState()
     val voiceTtsSpeechRate by settingsViewModel.voiceTtsSpeechRate.collectAsState()
@@ -362,6 +363,41 @@ fun SettingsScreen(
                                 )
                             }
                         }
+                    }
+
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        ListItem(
+                            headlineContent = {
+                                Text(
+                                    text = "Dynamic Color (Material You)",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            },
+                            supportingContent = {
+                                Text(
+                                    text = "Adapt accent and surface colors from your system wallpaper",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            },
+                            trailingContent = {
+                                Switch(
+                                    checked = dynamicColorEnabled,
+                                    onCheckedChange = null
+                                )
+                            },
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .toggleable(
+                                    value = dynamicColorEnabled,
+                                    role = Role.Switch,
+                                    onValueChange = { settingsViewModel.setDynamicColorEnabled(it) }
+                                )
+                        )
                     }
                 }
             }
