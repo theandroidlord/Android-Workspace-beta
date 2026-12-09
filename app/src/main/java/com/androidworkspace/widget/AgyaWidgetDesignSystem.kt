@@ -117,17 +117,17 @@ object AgyaWidgetColors {
 }
 
 object AgyaWidgetShapes {
-    val innerCardRadius = 16.dp
-    val statTileRadius = 10.dp
-    val compactTileRadius = 12.dp
+    val innerCardRadius = 20.dp
+    val statTileRadius = 12.dp
+    val compactTileRadius = 16.dp
     val pillRadius = 100.dp
 }
 
 object AgyaWidgetSpacing {
-    val outerPaddingCompact = 10.dp
+    val outerPaddingCompact = 8.dp
     val outerPaddingStandard = 12.dp
     val sectionGap = 8.dp
-    val inlineGap = 6.dp
+    val inlineGap = 8.dp
 }
 
 object AgyaWidgetTypography {
@@ -223,7 +223,7 @@ fun WidgetProductSansText(
     maxWidthDp: Float? = null
 ) {
     val glanceContext = LocalContext.current
-    val scale = if (fontSizeSp >= 15f) 4f else 3f
+    val scale = 4f
     val textBitmap = remember(text, fontSizeSp, fontResId, scale, maxWidthDp) {
         renderWidgetCustomFontBitmap(
             context = glanceContext,
@@ -298,22 +298,24 @@ private fun renderWidgetCustomFontBitmap(
         this.typeface = typeface
         isSubpixelText = true
     }
+    val padX = ceil(1.5f * safeScale)
+    val padY = ceil(1.0f * safeScale)
     val displayText = when {
         text.isEmpty() -> ""
         maxWidthDp != null && maxWidthDp <= 0f -> ""
         maxWidthDp != null -> {
-            val maxWidthPx = (maxWidthDp * safeScale).coerceAtLeast(1f)
-            TextUtils.ellipsize(text, TextPaint(paint), maxWidthPx, TextUtils.TruncateAt.END).toString()
+            val availableTextWidthPx = (maxWidthDp * safeScale - padX * 2f).coerceAtLeast(1f)
+            TextUtils.ellipsize(text, TextPaint(paint), availableTextWidthPx, TextUtils.TruncateAt.END).toString()
         }
         else -> text
     }
     val fm = paint.fontMetrics
-    val textWidth = (ceil(paint.measureText(displayText).toDouble()).toInt() + 2).coerceAtLeast(1)
-    val textHeight = ceil((fm.descent - fm.ascent).toDouble()).toInt().coerceAtLeast(1)
+    val textWidth = (ceil(paint.measureText(displayText).toDouble()).toInt() + (padX * 2f).toInt()).coerceAtLeast(1)
+    val textHeight = (ceil((fm.bottom - fm.top).toDouble()).toInt() + (padY * 2f).toInt()).coerceAtLeast(1)
     val bitmap = Bitmap.createBitmap(textWidth, textHeight, Bitmap.Config.ARGB_8888)
     if (displayText.isNotEmpty()) {
         val canvas = Canvas(bitmap)
-        canvas.drawText(displayText, 1f, -fm.ascent, paint)
+        canvas.drawText(displayText, padX, -fm.top + padY, paint)
     }
     return bitmap
 }
