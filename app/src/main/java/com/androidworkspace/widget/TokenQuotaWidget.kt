@@ -257,31 +257,32 @@ private fun CompactM3QuotaWidget(
 ) {
     Column(
         modifier = GlanceModifier
-            .agyaWidgetRoot(padding = 10.dp)
+            .agyaWidgetRoot(padding = 8.dp)
             .clickable(primaryAction)
     ) {
         Row(
             modifier = GlanceModifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            WorkSpaceSquircleLogo(size = 24.dp, contentDescription = "Android WorkSpace")
-            Spacer(GlanceModifier.width(6.dp))
+            WorkSpaceSquircleLogo(size = 20.dp, contentDescription = "Android WorkSpace")
+            Spacer(GlanceModifier.width(5.dp))
             Box(
                 modifier = GlanceModifier.defaultWeight(),
                 contentAlignment = Alignment.CenterStart
             ) {
                 WidgetExpressiveTitle(
                     title = groupLabel,
-                    fontSizeSp = 13f
+                    fontSizeSp = 12f,
+                    maxWidthDp = 38f
                 )
             }
             Spacer(GlanceModifier.width(4.dp))
             Box(
                 modifier = GlanceModifier
+                    .size(26.dp)
                     .background(refreshPill.colors.container)
                     .cornerRadius(AgyaWidgetShapes.pillRadius)
                     .let { base -> if (refreshPill.action != null) base.clickable(refreshPill.action) else base }
-                    .padding(horizontal = 8.dp, vertical = 6.dp)
                     .semantics { contentDescription = refreshPill.semanticDesc },
                 contentAlignment = Alignment.Center
             ) {
@@ -289,7 +290,7 @@ private fun CompactM3QuotaWidget(
                     provider = ImageProvider(refreshPill.iconRes),
                     contentDescription = null,
                     colorFilter = ColorFilter.tint(refreshPill.colors.onContainer),
-                    modifier = GlanceModifier.size(14.dp)
+                    modifier = GlanceModifier.size(13.dp)
                 )
             }
         }
@@ -306,18 +307,20 @@ private fun CompactM3QuotaWidget(
                 window = fiveHour,
                 isAuthenticated = isAuthenticated,
                 isWide4x2 = false,
+                showResetCountdown = false,
                 trackColor = trackColor,
                 nominalActiveColor = fiveHourColor,
                 warningColor = warningColor,
                 errorColor = errorColor
             )
-            Spacer(GlanceModifier.height(5.dp))
+            Spacer(GlanceModifier.height(3.dp))
             M3QuotaWindowRow(
                 shortLabel = "Wk",
                 spokenLabel = "Weekly quota",
                 window = weekly,
                 isAuthenticated = isAuthenticated,
                 isWide4x2 = false,
+                showResetCountdown = false,
                 trackColor = trackColor,
                 nominalActiveColor = weeklyColor,
                 warningColor = warningColor,
@@ -341,10 +344,9 @@ private fun CompactM3QuotaWidget(
         }
         val iconTint = if (isRecovery) pillFg else GlanceTheme.colors.primary
         val pillLabel = when {
-            showSetupPill -> "Finish setup"
-            showOfflinePill -> "Offline · Sign in"
-            !isAuthenticated && hasDailyUsage -> "Offline · ${formatCompactCount(dailyCounters.totalTokens)}"
-            else -> "Today: ${formatCompactCount(dailyCounters.totalTokens)}"
+            showSetupPill -> "Setup"
+            showOfflinePill -> "Sign in"
+            else -> "${formatCompactCount(dailyCounters.totalTokens)} tok"
         }
         val pillSemanticDesc = when {
             showSetupPill -> "Setup incomplete. Tap to finish setup"
@@ -358,7 +360,7 @@ private fun CompactM3QuotaWidget(
                 .fillMaxWidth()
                 .background(pillBg)
                 .cornerRadius(AgyaWidgetShapes.pillRadius)
-                .padding(horizontal = 10.dp, vertical = 5.dp)
+                .padding(horizontal = 10.dp, vertical = 4.dp)
                 .semantics { contentDescription = pillSemanticDesc },
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalAlignment = Alignment.CenterVertically
@@ -403,7 +405,7 @@ private fun WideM3QuotaWidget(
 
     Column(
         modifier = GlanceModifier
-            .agyaWidgetRoot(padding = 12.dp)
+            .agyaWidgetRoot(padding = 10.dp)
             .clickable(primaryAction)
     ) {
         // Header: Brand squircle + clean M3 Expressive title + Tonal status/refresh pill
@@ -411,18 +413,19 @@ private fun WideM3QuotaWidget(
             modifier = GlanceModifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            WorkSpaceSquircleLogo(size = 28.dp, contentDescription = "Android WorkSpace")
-            Spacer(GlanceModifier.width(8.dp))
+            WorkSpaceSquircleLogo(size = 24.dp, contentDescription = "Android WorkSpace")
+            Spacer(GlanceModifier.width(6.dp))
             Box(
                 modifier = GlanceModifier.defaultWeight(),
                 contentAlignment = Alignment.CenterStart
             ) {
                 WidgetExpressiveTitle(
                     title = groupLabel,
-                    fontSizeSp = 15f
+                    fontSizeSp = 15f,
+                    maxWidthDp = 78f
                 )
             }
-            Spacer(GlanceModifier.width(8.dp))
+            Spacer(GlanceModifier.width(6.dp))
             Row(
                 modifier = GlanceModifier
                     .background(refreshPill.colors.container)
@@ -448,7 +451,7 @@ private fun WideM3QuotaWidget(
             }
         }
 
-        Spacer(GlanceModifier.height(8.dp))
+        Spacer(GlanceModifier.height(6.dp))
 
         // Two-pane M3 body: Quota progress card + Daily usage tonal card
         Row(
@@ -464,7 +467,7 @@ private fun WideM3QuotaWidget(
                     .fillMaxHeight()
                     .background(GlanceTheme.colors.surfaceVariant)
                     .cornerRadius(R.dimen.widget_inner_radius)
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 M3QuotaWindowRow(
@@ -490,17 +493,18 @@ private fun WideM3QuotaWidget(
                     warningColor = warningColor,
                     errorColor = errorColor
                 )
-                if (isAuthenticated && snapshot.quotaRefreshedMs > 0L) {
+                if (showTokenBreakdown && isAuthenticated && snapshot.quotaRefreshedMs > 0L) {
                     Spacer(GlanceModifier.height(4.dp))
                     WidgetProductSansText(
                         text = formatLastRefreshedStamp(snapshot.quotaRefreshedMs),
                         fontSizeSp = 10f,
-                        color = GlanceTheme.colors.onSurfaceVariant
+                        color = GlanceTheme.colors.onSurfaceVariant,
+                        maxWidthDp = 76f
                     )
                 }
             }
 
-            Spacer(GlanceModifier.width(8.dp))
+            Spacer(GlanceModifier.width(6.dp))
 
             // Right Pane: Daily Token Usage M3 Tonal Card
             Column(
@@ -509,7 +513,7 @@ private fun WideM3QuotaWidget(
                     .fillMaxHeight()
                     .background(GlanceTheme.colors.secondaryContainer)
                     .cornerRadius(R.dimen.widget_inner_radius)
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
@@ -524,7 +528,7 @@ private fun WideM3QuotaWidget(
                     )
                     Spacer(GlanceModifier.width(4.dp))
                     WidgetProductSansText(
-                        text = "Used Today",
+                        text = "Today",
                         fontSizeSp = 11f,
                         color = GlanceTheme.colors.onSecondaryContainer,
                         modifier = GlanceModifier.defaultWeight()
@@ -553,91 +557,80 @@ private fun WideM3QuotaWidget(
                         WidgetProductSansText(
                             text = "Finish setup",
                             fontSizeSp = 14f,
-                            color = GlanceTheme.colors.onSecondaryContainer
+                            color = GlanceTheme.colors.onSecondaryContainer,
+                            maxWidthDp = 76f
                         )
                         WidgetProductSansText(
                             text = "Track daily tokens",
                             fontSizeSp = 11f,
-                            color = GlanceTheme.colors.onSecondaryContainer
+                            color = GlanceTheme.colors.onSecondaryContainer,
+                            maxWidthDp = 76f
                         )
                     }
                     !isAuthenticated && !hasUsage -> {
                         WidgetProductSansText(
                             text = "Sign in to track",
                             fontSizeSp = 14f,
-                            color = GlanceTheme.colors.onSecondaryContainer
+                            color = GlanceTheme.colors.onSecondaryContainer,
+                            maxWidthDp = 76f
                         )
                         WidgetProductSansText(
                             text = "Daily tokens & turns",
                             fontSizeSp = 11f,
-                            color = GlanceTheme.colors.onSecondaryContainer
+                            color = GlanceTheme.colors.onSecondaryContainer,
+                            maxWidthDp = 76f
                         )
                     }
                     !hasUsage -> {
-                        Row(verticalAlignment = Alignment.Bottom) {
-                            WidgetProductSansText(
-                                text = "0",
-                                fontSizeSp = 18f,
-                                color = GlanceTheme.colors.onSecondaryContainer
-                            )
-                            WidgetProductSansText(
-                                text = " tok",
-                                fontSizeSp = 10f,
-                                color = GlanceTheme.colors.onSecondaryContainer
-                            )
-                        }
+                        WidgetProductSansText(
+                            text = "0 tok",
+                            fontSizeSp = 17f,
+                            color = GlanceTheme.colors.onSecondaryContainer,
+                            maxWidthDp = 76f
+                        )
                         WidgetProductSansText(
                             text = "No usage today",
                             fontSizeSp = 11f,
-                            color = GlanceTheme.colors.onSecondaryContainer
+                            color = GlanceTheme.colors.onSecondaryContainer,
+                            maxWidthDp = 76f
                         )
                     }
                     else -> {
-                        Row(
+                        WidgetProductSansText(
+                            text = "${formatCompactCount(dailyCounters.totalTokens)} tok",
+                            fontSizeSp = 17f,
+                            color = GlanceTheme.colors.onSecondaryContainer,
                             modifier = GlanceModifier.semantics {
                                 contentDescription = "${dailyCounters.totalTokens} tokens used today across ${dailyCounters.turnCount} turns"
                             },
-                            verticalAlignment = Alignment.Bottom
-                        ) {
-                            WidgetProductSansText(
-                                text = formatCompactCount(dailyCounters.totalTokens),
-                                fontSizeSp = 19f,
-                                color = GlanceTheme.colors.onSecondaryContainer,
-                                contentDescription = null
-                            )
-                            WidgetProductSansText(
-                                text = " tok",
-                                fontSizeSp = 11f,
-                                color = GlanceTheme.colors.onSecondaryContainer,
-                                contentDescription = null
-                            )
-                        }
+                            contentDescription = null,
+                            maxWidthDp = 76f
+                        )
                         if (showTokenBreakdown) {
                             Spacer(GlanceModifier.height(6.dp))
-                            Row(
+                            Column(
                                 modifier = GlanceModifier
                                     .fillMaxWidth()
+                                    .background(GlanceTheme.colors.widgetBackground)
+                                    .cornerRadius(AgyaWidgetShapes.statTileRadius)
+                                    .padding(horizontal = 8.dp, vertical = 5.dp)
                                     .semantics {
                                         contentDescription = "Input ${dailyCounters.inputTokens} tokens, Output ${dailyCounters.outputTokens} tokens, Thinking ${dailyCounters.thinkingTokens} tokens"
-                                    },
-                                verticalAlignment = Alignment.CenterVertically
+                                    }
                             ) {
-                                TokenBreakdownCell(
+                                TokenBreakdownRow(
                                     label = "In",
-                                    count = dailyCounters.inputTokens,
-                                    modifier = GlanceModifier.defaultWeight()
+                                    count = dailyCounters.inputTokens
                                 )
-                                Spacer(GlanceModifier.width(4.dp))
-                                TokenBreakdownCell(
+                                Spacer(GlanceModifier.height(2.dp))
+                                TokenBreakdownRow(
                                     label = "Out",
-                                    count = dailyCounters.outputTokens,
-                                    modifier = GlanceModifier.defaultWeight()
+                                    count = dailyCounters.outputTokens
                                 )
-                                Spacer(GlanceModifier.width(4.dp))
-                                TokenBreakdownCell(
+                                Spacer(GlanceModifier.height(2.dp))
+                                TokenBreakdownRow(
                                     label = "Thk",
-                                    count = dailyCounters.thinkingTokens,
-                                    modifier = GlanceModifier.defaultWeight()
+                                    count = dailyCounters.thinkingTokens
                                 )
                             }
                         }
@@ -655,6 +648,7 @@ private fun M3QuotaWindowRow(
     window: WidgetQuotaWindow?,
     isAuthenticated: Boolean,
     isWide4x2: Boolean,
+    showResetCountdown: Boolean = true,
     trackColor: ColorProvider,
     nominalActiveColor: ColorProvider,
     warningColor: ColorProvider,
@@ -681,7 +675,7 @@ private fun M3QuotaWindowRow(
         else -> nominalActiveColor
     }
 
-    val barHeight = if (isWide4x2) 7.dp else 6.dp
+    val barHeight = if (isWide4x2) 7.dp else 5.dp
     val trackMaskBitmap = remember(isWide4x2, isExhausted) {
         renderM3LinearTrackMaskBitmap(
             isWide4x2 = isWide4x2,
@@ -727,14 +721,14 @@ private fun M3QuotaWindowRow(
             }
             WidgetProductSansText(
                 text = shortLabel,
-                fontSizeSp = if (isWide4x2) 11f else 10f,
+                fontSizeSp = if (isWide4x2) 10.5f else 10f,
                 color = GlanceTheme.colors.onSurfaceVariant,
                 contentDescription = null
             )
-            Spacer(GlanceModifier.width(4.dp))
+            Spacer(GlanceModifier.width(3.dp))
             WidgetProductSansText(
                 text = if (hasQuota) "$percentInt%" else "--%",
-                fontSizeSp = if (isWide4x2) 14f else 13f,
+                fontSizeSp = if (isWide4x2) 13f else 12f,
                 color = when {
                     isExhausted -> errorColor
                     isLow -> warningColor
@@ -743,15 +737,18 @@ private fun M3QuotaWindowRow(
                 },
                 contentDescription = null
             )
-            Spacer(GlanceModifier.defaultWeight())
-            WidgetProductSansText(
-                text = resetCompact,
-                fontSizeSp = 10f,
-                color = GlanceTheme.colors.onSurfaceVariant,
-                contentDescription = null
-            )
+            if (showResetCountdown) {
+                Spacer(GlanceModifier.defaultWeight())
+                WidgetProductSansText(
+                    text = resetCompact,
+                    fontSizeSp = 10f,
+                    color = GlanceTheme.colors.onSurfaceVariant,
+                    contentDescription = null,
+                    maxWidthDp = 32f
+                )
+            }
         }
-        Spacer(GlanceModifier.height(4.dp))
+        Spacer(GlanceModifier.height(if (isWide4x2) 4.dp else 2.dp))
         Box(
             modifier = GlanceModifier
                 .fillMaxWidth()
@@ -782,30 +779,25 @@ private fun M3QuotaWindowRow(
 }
 
 @Composable
-private fun TokenBreakdownCell(
+private fun TokenBreakdownRow(
     label: String,
-    count: Long,
-    modifier: GlanceModifier = GlanceModifier
+    count: Long
 ) {
-    Column(
-        modifier = modifier
-            .background(GlanceTheme.colors.widgetBackground)
-            .cornerRadius(AgyaWidgetShapes.statTileRadius)
-            .padding(horizontal = 3.dp, vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+    Row(
+        modifier = GlanceModifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         WidgetProductSansText(
             text = label,
-            fontSizeSp = 9f,
+            fontSizeSp = 10f,
             color = GlanceTheme.colors.onSurfaceVariant,
-            contentAlignment = Alignment.Center,
             contentDescription = null
         )
+        Spacer(GlanceModifier.defaultWeight())
         WidgetProductSansText(
             text = formatCompactCount(count),
-            fontSizeSp = 11f,
+            fontSizeSp = 10f,
             color = GlanceTheme.colors.onSurface,
-            contentAlignment = Alignment.Center,
             contentDescription = null
         )
     }
@@ -821,7 +813,7 @@ private fun renderM3LinearTrackMaskBitmap(
 ): Bitmap {
     val scale = 3f
     val targetWidthDp = if (isWide4x2) 160f else 120f
-    val targetHeightDp = if (isWide4x2) 7f else 6f
+    val targetHeightDp = if (isWide4x2) 7f else 5f
 
     val widthPx = (targetWidthDp * scale).toInt()
     val heightPx = (targetHeightDp * scale).toInt()
@@ -863,7 +855,7 @@ private fun renderM3LinearFillMaskBitmap(
 ): Bitmap {
     val scale = 3f
     val targetWidthDp = if (isWide4x2) 160f else 120f
-    val targetHeightDp = if (isWide4x2) 7f else 6f
+    val targetHeightDp = if (isWide4x2) 7f else 5f
 
     val widthPx = (targetWidthDp * scale).toInt()
     val heightPx = (targetHeightDp * scale).toInt()

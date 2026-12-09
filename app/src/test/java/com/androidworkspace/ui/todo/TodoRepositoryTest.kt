@@ -1,9 +1,11 @@
 package com.androidworkspace.ui.todo
 
+import org.json.JSONException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -237,5 +239,175 @@ class TodoRepositoryTest {
         // Unknown ID should also be safe
         repo.markDone("non-existent-id")
         assertEquals(1, repo.items.value.size)
+    }
+
+    @Test
+    fun importItems_mergesByIdAndRespectsUpdatedAt() {
+        val file = tempFolder.newFile("import_merge_todos.json")
+        file.delete()
+
+        val repo = TodoRepository(file)
+        val existingOlder = TodoItem(
+            id = "id-1",
+            title = "Original 1",
+            updatedAt = 200L,
+            createdAt = 100L
+        )
+        val existingNewer = TodoItem(
+            id = "id-2",
+            title = "Original 2",
+            updatedAt = 500L,
+            createdAt = 100L
+        )
+        repo.importItems(listOf(existingOlder, existingNewer))
+        assertEquals(2, repo.items.value.size)
+
+        val incoming = listOf(
+            // Newer updatedAt -> should update
+            TodoItem(id = "id-1", title = "Updated 1", updatedAt = 300L, createdAt = 100L),
+            // Equal updatedAt -> should skip
+            TodoItem(id = "id-2", title = "Equal 2", updatedAt = 500L, createdAt = 100L),
+            // New ID -> should add
+            TodoItem(id = "id-3", title = "Added 3", updatedAt = 150L, createdAt = 150L)
+        )
+        val result1 = repo.importItems(incoming)
+        assertEquals(TodoImportResult(added = 1, updated = 1, skipped = 1), result1)
+        assertEquals("Updated 1", repo.items.value.first { it.id == "id-1" }.title)
+        assertEquals("Original 2", repo.items.value.first { it.id == "id-2" }.title)
+        assertEquals("Added 3", repo.items.value.first { it.id == "id-3" }.title)
+
+        // Older updatedAt -> should skip
+        val olderIncoming = listOf(
+            TodoItem(id = "id-1", title = "Stale 1", updatedAt = 100L, createdAt = 100L)
+        )
+        val result2 = repo.importItems(olderIncoming)
+        assertEquals(TodoImportResult(added = 0, updated = 0, skipped = 1), result2)
+        assertEquals("Updated 1", repo.items.value.first { it.id == "id-1" }.title)
+    }
+
+    @Test
+    fun decodeImportJson_supportsArrayAndWrappedObjectFormats() {
+        val file = tempFolder.newFile("decode_import.json")
+        file.delete()
+        val repo = TodoRepository(file)
+
+        val items = listOf(
+            TodoItem(id = "j-1", title = "Array Task", isDone = true, updatedAt = 100L, createdAt = 100L)
+        )
+        val arrayJson = repo.exportJson(items)
+        val wrappedJson = """{"version": 1, "items": $arrayJson}"""
+
+        val decodedFromArray = repo.decodeImportJson(arrayJson)
+        val decodedFromWrapped = repo.decodeImportJson(wrappedJson)
+
+        assertEquals(1, decodedFromArray.size)
+        assertEquals("j-1", decodedFromArray.first().id)
+        assertEquals("Array Task", decodedFromArray.first().title)
+        assertTrue(decodedFromArray.first().isDone)
+
+        assertEquals(1, decodedFromWrapped.size)
+        assertEquals("j-1", decodedFromWrapped.first().id)
+        assertEquals("Array Task", decodedFromWrapped.first().title)
+        assertTrue(decodedFromWrapped.first().isDone)
+    }
+
+    @Test
+    fun markdownCodec_roundtripsTasksAndSubtasks() {
+        val items = listOf(
+            TodoItem(
+                id = "m-1",
+                title = "Build widget",
+                isDone = false,
+                subtasks = listOf(
+                    TodoSubtask(id = "s-1", title = "Add ellipsize", isDone = true),
+                    TodoSubtask(id = "s-2", title = "Fix 4x2 layout", isDone = false)
+                )
+            ),
+            TodoItem(
+                id = "m-2",
+                title = "Run unit tests",
+                isDone = true,
+                subtasks = emptyList()
+            )
+        )
+
+        val markdown = TodoMarkdownCodec.exportMarkdown(items)
+        val expected = """
+            - [ ] Build widget
+              - [x] Add ellipsize
+              - [ ] Fix 4x2 layout
+            - [x] Run unit tests
+        """.trimIndent()
+        assertEquals(expected, markdown)
+
+        val parsed = TodoMarkdownCodec.parseMarkdown(markdown, workspacePath = "  /ws/demo  ")
+        assertEquals(2, parsed.size)
+        assertEquals("Build widget", parsed[0].title)
+        assertFalse(parsed[0].isDone)
+        assertEquals("/ws/demo", parsed[0].workspacePath)
+        assertEquals(2, parsed[0].subtasks.size)
+        assertEquals("Add ellipsize", parsed[0].subtasks[0].title)
+        assertTrue(parsed[0].subtasks[0].isDone)
+        assertEquals("Fix 4x2 layout", parsed[0].subtasks[1].title)
+        assertFalse(parsed[0].subtasks[1].isDone)
+
+        assertEquals("Run unit tests", parsed[1].title)
+        assertTrue(parsed[1].isDone)
+        assertTrue(parsed[1].subtasks.isEmpty())
+    }
+
+    @Test
+    fun decodeImportJson_handlesEmptyBomAndInvalidJson() {
+        val file = tempFolder.newFile("decode_edge.json")
+        file.delete()
+        val repo = TodoRepository(file)
+
+        assertTrue(repo.decodeImportJson("").isEmpty())
+        assertTrue(repo.decodeImportJson("   \n\t ").isEmpty())
+        assertTrue(repo.decodeImportJson("""{"version": 1}""").isEmpty())
+
+        val bomJson = "\uFEFF" + """[{"id":"b-1","title":"BOM task","workspacePath":"  ","subtasks":[{"title":"  sub 1  ","isDone":true}]}]"""
+        val decoded = repo.decodeImportJson(bomJson)
+        assertEquals(1, decoded.size)
+        assertEquals("b-1", decoded[0].id)
+        assertEquals("BOM task", decoded[0].title)
+        assertNull(decoded[0].workspacePath)
+        assertEquals(0, decoded[0].orderIndex)
+        assertEquals(1, decoded[0].subtasks.size)
+        assertEquals("sub 1", decoded[0].subtasks[0].title)
+        assertTrue(decoded[0].subtasks[0].isDone)
+
+        assertThrows(JSONException::class.java) {
+            repo.decodeImportJson("{not valid json")
+        }
+    }
+
+    @Test
+    fun markdownCodec_handlesAsterisksUppercaseXAndNonTaskLines() {
+        val markdown = """
+            # Project Tasks
+            Some intro paragraph
+
+              - [ ] Orphan subtask before any parent should be ignored
+            * [ ] First asterisk task
+              * [X] Subtask with asterisk and uppercase X
+            - regular bullet without checkbox
+            - [X] Second task
+        """.trimIndent()
+
+        val parsed = TodoMarkdownCodec.parseMarkdown(markdown, workspacePath = "   ")
+        assertEquals(2, parsed.size)
+        assertNull(parsed[0].workspacePath)
+        assertEquals("First asterisk task", parsed[0].title)
+        assertFalse(parsed[0].isDone)
+        assertEquals(1, parsed[0].subtasks.size)
+        assertEquals("Subtask with asterisk and uppercase X", parsed[0].subtasks[0].title)
+        assertTrue(parsed[0].subtasks[0].isDone)
+
+        assertEquals("Second task", parsed[1].title)
+        assertTrue(parsed[1].isDone)
+        assertTrue(parsed[1].subtasks.isEmpty())
+
+        assertTrue(TodoMarkdownCodec.parseMarkdown("# Only heading\nNo tasks here").isEmpty())
     }
 }

@@ -10,6 +10,98 @@ import java.io.File
 import java.util.UUID
 
 /**
+ * Summary of a To-Do import operation.
+ */
+data class TodoImportResult(
+    val added: Int,
+    val updated: Int,
+    val skipped: Int
+)
+
+/**
+ * Codec for exporting and parsing To-Do lists in Markdown checklist format.
+ */
+object TodoMarkdownCodec {
+    private val TOP_LEVEL_TASK_REGEX = Regex("""^[-*]\s+\[([ xX])]\s+(.+)$""")
+    private val SUBTASK_REGEX = Regex("""^\s+[-*]\s+\[([ xX])]\s+(.+)$""")
+
+    fun exportMarkdown(items: List<TodoItem>): String {
+        if (items.isEmpty()) return ""
+        return buildString {
+            items.forEachIndexed { index, item ->
+                val check = if (item.isDone) "x" else " "
+                append("- [").append(check).append("] ").append(item.title)
+                item.subtasks.forEach { sub ->
+                    val subCheck = if (sub.isDone) "x" else " "
+                    append("\n  - [").append(subCheck).append("] ").append(sub.title)
+                }
+                if (index < items.lastIndex) {
+                    append('\n')
+                }
+            }
+        }
+    }
+
+    fun parseMarkdown(raw: String, workspacePath: String? = null): List<TodoItem> {
+        if (raw.isBlank()) return emptyList()
+        val normalizedWorkspace = workspacePath?.trim()?.ifBlank { null }
+        val now = System.currentTimeMillis()
+        val result = mutableListOf<TodoItem>()
+        val currentSubtasks = mutableListOf<TodoSubtask>()
+        var currentTitle: String? = null
+        var currentDone = false
+
+        fun flushCurrent() {
+            val title = currentTitle?.trim()
+            if (!title.isNullOrEmpty()) {
+                result.add(
+                    TodoItem(
+                        id = UUID.randomUUID().toString(),
+                        title = title,
+                        isDone = currentDone,
+                        subtasks = currentSubtasks.toList(),
+                        workspacePath = normalizedWorkspace,
+                        orderIndex = result.size,
+                        createdAt = now,
+                        updatedAt = now
+                    )
+                )
+            }
+            currentTitle = null
+            currentDone = false
+            currentSubtasks.clear()
+        }
+
+        for (line in raw.lineSequence()) {
+            val subMatch = SUBTASK_REGEX.matchEntire(line)
+            if (subMatch != null && currentTitle != null) {
+                val subDone = subMatch.groupValues[1].equals("x", ignoreCase = true)
+                val subTitle = subMatch.groupValues[2].trim()
+                if (subTitle.isNotEmpty()) {
+                    currentSubtasks.add(
+                        TodoSubtask(
+                            id = UUID.randomUUID().toString(),
+                            title = subTitle,
+                            isDone = subDone
+                        )
+                    )
+                }
+                continue
+            }
+
+            val topMatch = TOP_LEVEL_TASK_REGEX.matchEntire(line)
+            if (topMatch != null) {
+                flushCurrent()
+                currentDone = topMatch.groupValues[1].equals("x", ignoreCase = true)
+                currentTitle = topMatch.groupValues[2].trim()
+            }
+        }
+        flushCurrent()
+        return result
+    }
+}
+
+/**
  * Thread-safe, atomic JSON-backed repository for [TodoItem] persistence.
  */
 class TodoRepository(private val storageFile: File) {
@@ -267,6 +359,61 @@ class TodoRepository(private val storageFile: File) {
         return removed
     }
 
+    fun exportJson(items: List<TodoItem> = _items.value): String = encodeJson(items)
+
+    fun decodeImportJson(raw: String): List<TodoItem> {
+        val trimmed = raw.trimStart('\uFEFF').trim()
+        if (trimmed.isEmpty()) return emptyList()
+        val array = if (trimmed.startsWith("{")) {
+            val obj = JSONObject(trimmed)
+            obj.optJSONArray("items") ?: JSONArray()
+        } else {
+            JSONArray(trimmed)
+        }
+        return decodeJsonArray(array)
+    }
+
+    fun importItems(imported: List<TodoItem>): TodoImportResult {
+        if (imported.isEmpty()) return TodoImportResult(added = 0, updated = 0, skipped = 0)
+        var added = 0
+        var updated = 0
+        var skipped = 0
+        mutate { current ->
+            val byId = current.associateBy { it.id }.toMutableMap()
+            val newItems = mutableListOf<TodoItem>()
+            for (incoming in imported) {
+                val cleanTitle = incoming.title.trim()
+                if (cleanTitle.isEmpty()) {
+                    skipped++
+                    continue
+                }
+                val normalizedIncoming = incoming.copy(
+                    title = cleanTitle,
+                    notes = incoming.notes.trim(),
+                    subtasks = incoming.subtasks.mapNotNull { sub ->
+                        val subTitle = sub.title.trim()
+                        if (subTitle.isEmpty()) null else sub.copy(title = subTitle)
+                    },
+                    workspacePath = incoming.workspacePath?.trim()?.ifBlank { null }
+                )
+                val existing = byId[normalizedIncoming.id]
+                if (existing == null) {
+                    byId[normalizedIncoming.id] = normalizedIncoming
+                    newItems.add(normalizedIncoming)
+                    added++
+                } else if (normalizedIncoming.updatedAt > existing.updatedAt) {
+                    byId[normalizedIncoming.id] = normalizedIncoming
+                    updated++
+                } else {
+                    skipped++
+                }
+            }
+            val updatedCurrent = current.map { byId[it.id] ?: it }
+            newItems + updatedCurrent
+        }
+        return TodoImportResult(added = added, updated = updated, skipped = skipped)
+    }
+
     private inline fun mutate(transform: (List<TodoItem>) -> List<TodoItem>) {
         synchronized(lock) {
             val next = transform(_items.value)
@@ -355,8 +502,9 @@ class TodoRepository(private val storageFile: File) {
             return array.toString()
         }
 
-        internal fun decodeJson(raw: String): List<TodoItem> {
-            val array = JSONArray(raw)
+        internal fun decodeJson(raw: String): List<TodoItem> = decodeJsonArray(JSONArray(raw))
+
+        internal fun decodeJsonArray(array: JSONArray): List<TodoItem> {
             val result = ArrayList<TodoItem>(array.length())
             for (i in 0 until array.length()) {
                 val obj = array.optJSONObject(i) ?: continue

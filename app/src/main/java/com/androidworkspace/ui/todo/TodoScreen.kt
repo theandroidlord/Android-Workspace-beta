@@ -1,6 +1,8 @@
 package com.androidworkspace.ui.todo
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -63,9 +65,11 @@ import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Menu
@@ -74,6 +78,7 @@ import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sort
+import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AlertDialog
@@ -134,7 +139,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
@@ -170,8 +177,53 @@ fun TodoScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
+    val clipboardManager = LocalClipboardManager.current
     val listState = rememberLazyListState()
     var showFabOnScroll by remember { mutableStateOf(true) }
+
+    val exportJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                todoViewModel.exportTodosToUri(uri)
+                    .onSuccess { count ->
+                        snackbarHostState.showSnackbar(
+                            message = "Exported $count task(s) to JSON",
+                            duration = SnackbarDuration.Short
+                        )
+                    }
+                    .onFailure { err ->
+                        snackbarHostState.showSnackbar(
+                            message = err.message ?: "Failed to export tasks",
+                            duration = SnackbarDuration.Short
+                        )
+                    }
+            }
+        }
+    }
+
+    val importTodosLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                todoViewModel.importTodosFromUri(uri)
+                    .onSuccess { result ->
+                        snackbarHostState.showSnackbar(
+                            message = "Imported: ${result.added} added, ${result.updated} updated, ${result.skipped} skipped",
+                            duration = SnackbarDuration.Short
+                        )
+                    }
+                    .onFailure { err ->
+                        snackbarHostState.showSnackbar(
+                            message = err.message ?: "Failed to import tasks",
+                            duration = SnackbarDuration.Short
+                        )
+                    }
+            }
+        }
+    }
 
     LaunchedEffect(listState) {
         var prevIndex = listState.firstVisibleItemIndex
@@ -339,7 +391,7 @@ fun TodoScreen(
                             if (stats.total > 0) {
                                 Text(
                                     text = "${stats.active} active · ${stats.completed} done",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
@@ -459,6 +511,72 @@ fun TodoScreen(
                                                     repoScanError = err.message ?: "Failed to scan workspace"
                                                     isScanningRepo = false
                                                 }
+                                        }
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Export To-Dos (JSON)") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.Upload,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        if (todoViewModel.exportMarkdownText().isBlank()) {
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(
+                                                    message = "No tasks to export",
+                                                    duration = SnackbarDuration.Short
+                                                )
+                                            }
+                                        } else {
+                                            exportJsonLauncher.launch("agya_todos.json")
+                                        }
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Import To-Dos (JSON / MD)") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.Download,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        importTodosLauncher.launch(
+                                            arrayOf("application/json", "text/markdown", "text/plain", "*/*")
+                                        )
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Copy as Markdown") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.ContentCopy,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        val markdown = todoViewModel.exportMarkdownText()
+                                        if (markdown.isBlank()) {
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(
+                                                    message = "No tasks to export",
+                                                    duration = SnackbarDuration.Short
+                                                )
+                                            }
+                                        } else {
+                                            clipboardManager.setText(AnnotatedString(markdown))
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(
+                                                    message = "Copied tasks as Markdown",
+                                                    duration = SnackbarDuration.Short
+                                                )
+                                            }
                                         }
                                     }
                                 )
@@ -939,7 +1057,7 @@ fun TodoScreen(
                 )
                 Text(
                     text = "Workspace: ${File(activeWorkspace).name.ifBlank { activeWorkspace }}",
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
@@ -1044,7 +1162,7 @@ fun TodoScreen(
                                             )
                                             Text(
                                                 text = "${comment.filePath}:${comment.lineNumber}",
-                                                style = MaterialTheme.typography.labelSmall,
+                                                style = MaterialTheme.typography.labelMedium,
                                                 color = MaterialTheme.colorScheme.primary
                                             )
                                         }
@@ -1125,7 +1243,7 @@ private fun TodoProgressCard(stats: TodoStats) {
                         } else {
                             "${(stats.completionFraction * 100).toInt()}% completed (${stats.completed}/${stats.total})"
                         },
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -1196,10 +1314,10 @@ private fun StatPill(
     ) {
         Text(
             text = text,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Medium,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
             color = contentColor,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
         )
     }
 }
@@ -1338,7 +1456,7 @@ private fun TodoItemCard(
                     if (item.notes.isNotBlank()) {
                         Text(
                             text = item.notes,
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 3,
                             overflow = TextOverflow.Ellipsis
@@ -1469,7 +1587,7 @@ private fun TodoItemCard(
                             )
                             Text(
                                 text = sub.title,
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.bodyMedium,
                                 textDecoration = if (sub.isDone) TextDecoration.LineThrough else TextDecoration.None,
                                 color = if (sub.isDone) {
                                     MaterialTheme.colorScheme.onSurfaceVariant
@@ -1502,10 +1620,10 @@ private fun TodoItemCard(
                         OutlinedTextField(
                             value = newSubtaskTitle,
                             onValueChange = { newSubtaskTitle = it },
-                            placeholder = { Text("Add subtask...", style = MaterialTheme.typography.bodySmall) },
+                            placeholder = { Text("Add subtask...", style = MaterialTheme.typography.bodyMedium) },
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
-                            textStyle = MaterialTheme.typography.bodySmall,
+                            textStyle = MaterialTheme.typography.bodyMedium,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                             keyboardActions = KeyboardActions(
                                 onDone = {
@@ -1613,7 +1731,7 @@ private fun TodoEmptyState(
                 } else {
                     "Capture coding tasks, bugfixes, subtasks, and due dates in one place."
                 },
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             if (!hasAnyTasks) {
@@ -1897,7 +2015,7 @@ private fun TodoEditorBottomSheet(
                     val wsName = File(initial?.workspacePath ?: activeWorkspace).name.ifBlank { "current workspace" }
                     Text(
                         text = if (isGlobalScope) "Visible across all workspaces" else "Scoped to $wsName",
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -1978,7 +2096,7 @@ private fun TodoEditorBottomSheet(
             if (breakdownError != null) {
                 Text(
                     text = breakdownError!!,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.error
                 )
             }

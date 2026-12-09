@@ -6,6 +6,8 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.os.Build
+import android.text.TextPaint
+import android.text.TextUtils
 import androidx.annotation.FontRes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -217,18 +219,20 @@ fun WidgetProductSansText(
     modifier: GlanceModifier = GlanceModifier,
     @FontRes fontResId: Int = R.font.product_sans_bold,
     contentAlignment: Alignment = Alignment.CenterStart,
-    contentDescription: String? = text
+    contentDescription: String? = text,
+    maxWidthDp: Float? = null
 ) {
     val glanceContext = LocalContext.current
     val scale = if (fontSizeSp >= 15f) 4f else 3f
-    val textBitmap = remember(text, fontSizeSp, fontResId, scale) {
+    val textBitmap = remember(text, fontSizeSp, fontResId, scale, maxWidthDp) {
         renderWidgetCustomFontBitmap(
             context = glanceContext,
             text = text,
             fontResId = fontResId,
             fontSizeSp = fontSizeSp,
             textColorArgb = android.graphics.Color.WHITE,
-            scale = scale
+            scale = scale,
+            maxWidthDp = maxWidthDp
         )
     }
     val widthDp = (textBitmap.width / scale).dp
@@ -258,7 +262,8 @@ fun WidgetProductSansText(
 fun WidgetExpressiveTitle(
     title: String,
     fontSizeSp: Float,
-    modifier: GlanceModifier = GlanceModifier
+    modifier: GlanceModifier = GlanceModifier,
+    maxWidthDp: Float? = null
 ) {
     WidgetProductSansText(
         text = title,
@@ -267,7 +272,8 @@ fun WidgetExpressiveTitle(
         modifier = modifier,
         fontResId = R.font.product_sans_bold,
         contentAlignment = Alignment.CenterStart,
-        contentDescription = title
+        contentDescription = title,
+        maxWidthDp = maxWidthDp
     )
 }
 
@@ -277,24 +283,38 @@ private fun renderWidgetCustomFontBitmap(
     @FontRes fontResId: Int,
     fontSizeSp: Float,
     textColorArgb: Int,
-    scale: Float = 4f
+    scale: Float = 4f,
+    maxWidthDp: Float? = null
 ): Bitmap {
+    val safeScale = scale.coerceAtLeast(1f)
+    val safeFontSizeSp = fontSizeSp.coerceAtLeast(1f)
     val typeface = runCatching {
         ResourcesCompat.getFont(context, fontResId)
     }.getOrNull() ?: Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
 
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = textColorArgb
-        textSize = fontSizeSp * scale
+        textSize = safeFontSizeSp * safeScale
         this.typeface = typeface
         isSubpixelText = true
     }
+    val displayText = when {
+        text.isEmpty() -> ""
+        maxWidthDp != null && maxWidthDp <= 0f -> ""
+        maxWidthDp != null -> {
+            val maxWidthPx = (maxWidthDp * safeScale).coerceAtLeast(1f)
+            TextUtils.ellipsize(text, TextPaint(paint), maxWidthPx, TextUtils.TruncateAt.END).toString()
+        }
+        else -> text
+    }
     val fm = paint.fontMetrics
-    val textWidth = (ceil(paint.measureText(text).toDouble()).toInt() + 2).coerceAtLeast(1)
+    val textWidth = (ceil(paint.measureText(displayText).toDouble()).toInt() + 2).coerceAtLeast(1)
     val textHeight = ceil((fm.descent - fm.ascent).toDouble()).toInt().coerceAtLeast(1)
     val bitmap = Bitmap.createBitmap(textWidth, textHeight, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(bitmap)
-    canvas.drawText(text, 1f, -fm.ascent, paint)
+    if (displayText.isNotEmpty()) {
+        val canvas = Canvas(bitmap)
+        canvas.drawText(displayText, 1f, -fm.ascent, paint)
+    }
     return bitmap
 }
 

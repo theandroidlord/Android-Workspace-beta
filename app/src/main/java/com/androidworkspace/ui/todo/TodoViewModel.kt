@@ -1,6 +1,7 @@
 package com.androidworkspace.ui.todo
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.androidworkspace.runtime.AgyProcessManager
@@ -193,6 +194,46 @@ class TodoViewModel(application: Application) : AndroidViewModel(application) {
         workspacePath = activeWorkspace.value,
         includeAllWorkspaces = _showAllWorkspaces.value
     )
+
+    fun exportMarkdownText(): String = TodoMarkdownCodec.exportMarkdown(repository.items.value)
+
+    suspend fun exportTodosToUri(uri: Uri): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            val items = repository.items.value
+            val json = repository.exportJson(items)
+            val stream = getApplication<Application>().contentResolver.openOutputStream(uri)
+                ?: throw IllegalStateException("Unable to open output stream for export.")
+            stream.bufferedWriter(Charsets.UTF_8).use { writer ->
+                writer.write(json)
+            }
+            items.size
+        }.onFailure { err ->
+            if (err is CancellationException) throw err
+        }
+    }
+
+    suspend fun importTodosFromUri(uri: Uri): Result<TodoImportResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val stream = getApplication<Application>().contentResolver.openInputStream(uri)
+                ?: throw IllegalStateException("Unable to open input stream for import.")
+            val raw = stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val trimmed = raw.trimStart('\uFEFF').trimStart()
+            if (trimmed.isBlank()) {
+                throw IllegalArgumentException("Selected file is empty.")
+            }
+            val parsed = if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
+                repository.decodeImportJson(trimmed)
+            } else {
+                TodoMarkdownCodec.parseMarkdown(trimmed, workspacePath = activeWorkspace.value)
+            }
+            if (parsed.isEmpty()) {
+                throw IllegalArgumentException("No tasks found in selected file.")
+            }
+            repository.importItems(parsed)
+        }.onFailure { err ->
+            if (err is CancellationException) throw err
+        }
+    }
 
     suspend fun breakDownTaskWithAi(title: String, notes: String): Result<AiBreakdownResult> =
         withContext(Dispatchers.IO) {
