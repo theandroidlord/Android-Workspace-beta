@@ -38,6 +38,9 @@ class TodoViewModel(application: Application) : AndroidViewModel(application) {
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
+    private val _quickInputDraft = MutableStateFlow("")
+    val quickInputDraft: StateFlow<String> = _quickInputDraft.asStateFlow()
+
     private val _selectedFilter = MutableStateFlow(TodoFilter.ALL)
     val selectedFilter: StateFlow<TodoFilter> = _selectedFilter.asStateFlow()
 
@@ -102,6 +105,10 @@ class TodoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setSearchQuery(query: String) {
         _searchQuery.value = query
+    }
+
+    fun setQuickInputDraft(draft: String) {
+        _quickInputDraft.value = draft
     }
 
     fun setFilter(filter: TodoFilter) {

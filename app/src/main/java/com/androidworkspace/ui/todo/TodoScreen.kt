@@ -61,6 +61,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -85,6 +86,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -161,7 +163,7 @@ fun TodoScreen(
     var scannedRepoTodos by remember { mutableStateOf<List<ScannedTodoComment>>(emptyList()) }
     var selectedRepoIndices by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var repoScanJob by remember { mutableStateOf<Job?>(null) }
-    var quickTitle by remember { mutableStateOf("") }
+    val quickTitle by todoViewModel.quickInputDraft.collectAsState()
     var editorTarget by remember { mutableStateOf<TodoItem?>(null) }
     var showCreateSheet by remember { mutableStateOf(false) }
     val pendingOpenCreateSheet by todoViewModel.pendingOpenCreateSheet.collectAsState()
@@ -486,7 +488,7 @@ fun TodoScreen(
                 ) {
                     OutlinedTextField(
                         value = quickTitle,
-                        onValueChange = { quickTitle = it },
+                        onValueChange = { todoViewModel.setQuickInputDraft(it) },
                         placeholder = { Text("Quick add (e.g. Fix auth !high #bugfix @today)") },
                         singleLine = true,
                         shape = RoundedCornerShape(16.dp),
@@ -496,7 +498,7 @@ fun TodoScreen(
                                 if (quickTitle.isNotBlank()) {
                                     val created = todoViewModel.addTodoFromQuickInput(quickTitle)
                                     if (created != null) {
-                                        quickTitle = ""
+                                        todoViewModel.setQuickInputDraft("")
                                     }
                                 }
                             }
@@ -508,7 +510,7 @@ fun TodoScreen(
                             if (quickTitle.isNotBlank()) {
                                 val created = todoViewModel.addTodoFromQuickInput(quickTitle)
                                 if (created != null) {
-                                    quickTitle = ""
+                                    todoViewModel.setQuickInputDraft("")
                                 }
                             }
                         },
@@ -1392,7 +1394,6 @@ private fun TodoEditorBottomSheet(
         workspacePath: String?
     ) -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var title by remember { mutableStateOf(initial?.title ?: "") }
     var notes by remember { mutableStateOf(initial?.notes ?: "") }
     var priority by remember { mutableStateOf(initial?.priority ?: TodoPriority.MEDIUM) }
@@ -1408,10 +1409,111 @@ private fun TodoEditorBottomSheet(
     var subtaskDraft by remember { mutableStateOf("") }
     var isBreakingDown by remember { mutableStateOf(false) }
     var breakdownError by remember { mutableStateOf<String?>(null) }
+    var showUnsavedDialog by remember { mutableStateOf(false) }
     val sheetScope = rememberCoroutineScope()
 
+    val hasUnsavedChanges = if (initial == null) {
+        title.isNotBlank() || notes.isNotBlank() || subtasks.isNotEmpty() || subtaskDraft.isNotBlank()
+    } else {
+        title != initial.title ||
+            notes != initial.notes ||
+            priority != initial.priority ||
+            category != initial.category ||
+            dueMillis != initial.dueDateMillis ||
+            isPinned != initial.isPinned ||
+            isGlobalScope != (initial.workspacePath == null) ||
+            subtasks.toList() != initial.subtasks ||
+            subtaskDraft.isNotBlank()
+    }
+
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { targetValue ->
+            if (targetValue == SheetValue.Hidden && hasUnsavedChanges) {
+                showUnsavedDialog = true
+                false
+            } else {
+                true
+            }
+        }
+    )
+
+    val saveCurrentTask = {
+        val finalSubtasks = if (subtaskDraft.isNotBlank()) {
+            subtasks.toList() + TodoSubtask(
+                id = UUID.randomUUID().toString(),
+                title = subtaskDraft.trim()
+            )
+        } else {
+            subtasks.toList()
+        }
+        val targetWorkspace = if (isGlobalScope) {
+            null
+        } else {
+            initial?.workspacePath ?: activeWorkspace
+        }
+        onSave(
+            title,
+            notes,
+            priority,
+            category,
+            dueMillis,
+            isPinned,
+            finalSubtasks,
+            targetWorkspace
+        )
+    }
+
+    if (showUnsavedDialog) {
+        AlertDialog(
+            onDismissRequest = { showUnsavedDialog = false },
+            title = { Text("Unsaved changes") },
+            text = {
+                Text(
+                    if (title.isNotBlank()) {
+                        "Save your task before closing?"
+                    } else {
+                        "You have unsaved text. Discard it or keep editing?"
+                    }
+                )
+            },
+            confirmButton = {
+                if (title.isNotBlank()) {
+                    Button(
+                        onClick = {
+                            showUnsavedDialog = false
+                            saveCurrentTask()
+                        }
+                    ) {
+                        Text("Save")
+                    }
+                } else {
+                    Button(onClick = { showUnsavedDialog = false }) {
+                        Text("Keep Editing")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showUnsavedDialog = false
+                        onDismiss()
+                    }
+                ) {
+                    Text("Discard")
+                }
+            }
+        )
+    }
+
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            if (hasUnsavedChanges) {
+                showUnsavedDialog = true
+            } else {
+                onDismiss()
+            }
+        },
         sheetState = sheetState
     ) {
         Column(
@@ -1691,23 +1793,7 @@ private fun TodoEditorBottomSheet(
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 Button(
-                    onClick = {
-                        val targetWorkspace = if (isGlobalScope) {
-                            null
-                        } else {
-                            initial?.workspacePath ?: activeWorkspace
-                        }
-                        onSave(
-                            title,
-                            notes,
-                            priority,
-                            category,
-                            dueMillis,
-                            isPinned,
-                            subtasks.toList(),
-                            targetWorkspace
-                        )
-                    },
+                    onClick = saveCurrentTask,
                     enabled = title.isNotBlank()
                 ) {
                     Text(if (initial == null) "Create Task" else "Save Changes")
