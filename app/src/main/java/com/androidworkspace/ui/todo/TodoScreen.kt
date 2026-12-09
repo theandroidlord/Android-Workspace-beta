@@ -1,8 +1,23 @@
 package com.androidworkspace.ui.todo
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -31,6 +46,7 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -51,7 +67,6 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
@@ -77,6 +92,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -111,11 +127,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
@@ -153,6 +170,29 @@ fun TodoScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
+    val listState = rememberLazyListState()
+    var showFabOnScroll by remember { mutableStateOf(true) }
+
+    LaunchedEffect(listState) {
+        var prevIndex = listState.firstVisibleItemIndex
+        var prevOffset = listState.firstVisibleItemScrollOffset
+        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+            .collect { (index, offset) ->
+                if (!listState.canScrollBackward) {
+                    showFabOnScroll = true
+                    prevIndex = index
+                    prevOffset = offset
+                } else if (index != prevIndex) {
+                    showFabOnScroll = index < prevIndex
+                    prevIndex = index
+                    prevOffset = offset
+                } else if (kotlin.math.abs(offset - prevOffset) > 8) {
+                    showFabOnScroll = offset < prevOffset
+                    prevIndex = index
+                    prevOffset = offset
+                }
+            }
+    }
 
     var showSearchBar by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
@@ -169,6 +209,10 @@ fun TodoScreen(
     val pendingOpenCreateSheet by todoViewModel.pendingOpenCreateSheet.collectAsState()
     var selectedIds by remember { mutableStateOf(emptySet<String>()) }
     val isSelectionMode = selectedIds.isNotEmpty()
+    var lastSelectedCount by remember { mutableStateOf(0) }
+    if (selectedIds.isNotEmpty()) {
+        lastSelectedCount = selectedIds.size
+    }
 
     LaunchedEffect(pendingOpenCreateSheet) {
         if (pendingOpenCreateSheet) {
@@ -182,6 +226,9 @@ fun TodoScreen(
     }
 
     LaunchedEffect(todos) {
+        if (todos.isEmpty()) {
+            showFabOnScroll = true
+        }
         if (selectedIds.isNotEmpty()) {
             val validIds = todos.mapTo(HashSet()) { it.id }
             val pruned = selectedIds.intersect(validIds)
@@ -198,7 +245,14 @@ fun TodoScreen(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            if (isSelectionMode) {
+            AnimatedContent(
+                targetState = isSelectionMode,
+                transitionSpec = {
+                    fadeIn(tween(180)) togetherWith fadeOut(tween(150))
+                },
+                label = "todo_topbar"
+            ) { selectionActive ->
+                if (selectionActive) {
                 val selectedItems = todos.filter { it.id in selectedIds }
                 val allDone = selectedItems.isNotEmpty() && selectedItems.all { it.isDone }
                 val allPinned = selectedItems.isNotEmpty() && selectedItems.all { it.isPinned }
@@ -213,7 +267,7 @@ fun TodoScreen(
                     },
                     title = {
                         Text(
-                            text = "${selectedIds.size} selected",
+                            text = "$lastSelectedCount selected",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -416,9 +470,19 @@ fun TodoScreen(
                     )
                 )
             }
+            }
         },
         floatingActionButton = {
-            if (!isSelectionMode) {
+            AnimatedVisibility(
+                visible = !isSelectionMode && showFabOnScroll,
+                enter = scaleIn(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                ) + fadeIn(),
+                exit = scaleOut() + fadeOut()
+            ) {
                 ExtendedFloatingActionButton(
                     onClick = { showCreateSheet = true },
                     icon = { Icon(Icons.Default.Add, contentDescription = null) },
@@ -430,6 +494,7 @@ fun TodoScreen(
         }
     ) { innerPadding ->
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
@@ -441,7 +506,11 @@ fun TodoScreen(
             }
 
             item(key = "workspace_scope") {
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                SingleChoiceSegmentedButtonRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(40.dp)
+                ) {
                     SegmentedButton(
                         selected = !showAllWorkspaces,
                         onClick = { todoViewModel.setShowAllWorkspaces(false) },
@@ -459,8 +528,12 @@ fun TodoScreen(
                 }
             }
 
-            if (showSearchBar) {
-                item(key = "search_bar") {
+            item(key = "search_bar") {
+                AnimatedVisibility(
+                    visible = showSearchBar,
+                    enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
+                    exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut()
+                ) {
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { todoViewModel.setSearchQuery(it) },
@@ -481,6 +554,31 @@ fun TodoScreen(
             }
 
             item(key = "quick_add") {
+                val hasQuickInput = quickTitle.isNotBlank()
+                val addBtnScale by animateFloatAsState(
+                    targetValue = if (hasQuickInput) 1f else 0.88f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    ),
+                    label = "quick_add_btn_scale"
+                )
+                val addBtnContainerColor by animateColorAsState(
+                    targetValue = if (hasQuickInput) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHighest
+                    },
+                    label = "quick_add_btn_container"
+                )
+                val addBtnContentColor by animateColorAsState(
+                    targetValue = if (hasQuickInput) {
+                        MaterialTheme.colorScheme.onPrimary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    label = "quick_add_btn_content"
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -491,7 +589,7 @@ fun TodoScreen(
                         onValueChange = { todoViewModel.setQuickInputDraft(it) },
                         placeholder = { Text("Quick add (e.g. Fix auth !high #bugfix @today)") },
                         singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(24.dp),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(
                             onDone = {
@@ -514,8 +612,19 @@ fun TodoScreen(
                                 }
                             }
                         },
-                        enabled = quickTitle.isNotBlank(),
-                        modifier = Modifier.size(48.dp)
+                        enabled = hasQuickInput,
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = addBtnContainerColor,
+                            contentColor = addBtnContentColor,
+                            disabledContainerColor = addBtnContainerColor,
+                            disabledContentColor = addBtnContentColor
+                        ),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .graphicsLayer {
+                                scaleX = addBtnScale
+                                scaleY = addBtnScale
+                            }
                     ) {
                         Icon(Icons.Default.Add, contentDescription = "Add task")
                     }
@@ -523,41 +632,80 @@ fun TodoScreen(
             }
 
             item(key = "filter_chips") {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        TodoFilter.entries.forEach { filter ->
-                            FilterChip(
-                                selected = selectedFilter == filter,
-                                onClick = { todoViewModel.setFilter(filter) },
-                                label = { Text(filter.label) }
+                var showCategoryMenu by remember { mutableStateOf(false) }
+                val catChevronRotation by animateFloatAsState(
+                    targetValue = if (showCategoryMenu) 180f else 0f,
+                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                    label = "category_chevron_rotation"
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box {
+                        FilterChip(
+                            selected = selectedCategory != null,
+                            onClick = { showCategoryMenu = true },
+                            shape = CircleShape,
+                            label = { Text(selectedCategory?.label ?: "Category") },
+                            trailingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.ExpandMore,
+                                    contentDescription = null,
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .graphicsLayer { rotationZ = catChevronRotation }
+                                )
+                            }
+                        )
+                        DropdownMenu(
+                            expanded = showCategoryMenu,
+                            onDismissRequest = { showCategoryMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "All Categories",
+                                        fontWeight = if (selectedCategory == null) FontWeight.SemiBold else FontWeight.Normal
+                                    )
+                                },
+                                onClick = {
+                                    todoViewModel.setCategory(null)
+                                    showCategoryMenu = false
+                                }
                             )
+                            TodoCategory.entries.forEach { cat ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = cat.label,
+                                            fontWeight = if (selectedCategory == cat) FontWeight.SemiBold else FontWeight.Normal
+                                        )
+                                    },
+                                    onClick = {
+                                        todoViewModel.setCategory(if (selectedCategory == cat) null else cat)
+                                        showCategoryMenu = false
+                                    }
+                                )
+                            }
                         }
                     }
-                    Row(
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                            .width(1.dp)
+                            .height(20.dp)
+                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                    )
+                    TodoFilter.entries.forEach { filter ->
                         FilterChip(
-                            selected = selectedCategory == null,
-                            onClick = { todoViewModel.setCategory(null) },
-                            label = { Text("All Categories") }
+                            selected = selectedFilter == filter,
+                            onClick = { todoViewModel.setFilter(filter) },
+                            shape = CircleShape,
+                            label = { Text(filter.label) }
                         )
-                        TodoCategory.entries.forEach { cat ->
-                            FilterChip(
-                                selected = selectedCategory == cat,
-                                onClick = {
-                                    todoViewModel.setCategory(if (selectedCategory == cat) null else cat)
-                                },
-                                label = { Text(cat.label) }
-                            )
-                        }
                     }
                 }
             }
@@ -610,19 +758,43 @@ fun TodoScreen(
                             dismissState.snapTo(SwipeToDismissBoxValue.Settled)
                         }
                     }
+                    LaunchedEffect(dismissState.targetValue) {
+                        if (dismissState.targetValue != SwipeToDismissBoxValue.Settled) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                    }
 
                     SwipeToDismissBox(
                         state = dismissState,
                         enableDismissFromStartToEnd = !isSelectionMode,
                         enableDismissFromEndToStart = !isSelectionMode,
-                        modifier = Modifier.animateItem(),
+                        modifier = Modifier.animateItem(
+                            fadeInSpec = tween(200),
+                            fadeOutSpec = tween(180),
+                            placementSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMediumLow
+                            )
+                        ),
                         backgroundContent = {
                             val direction = dismissState.dismissDirection
-                            val bgColor = when (direction) {
-                                SwipeToDismissBoxValue.StartToEnd -> MaterialTheme.colorScheme.primaryContainer
-                                SwipeToDismissBoxValue.EndToStart -> MaterialTheme.colorScheme.errorContainer
-                                SwipeToDismissBoxValue.Settled -> Color.Transparent
-                            }
+                            val bgColor by animateColorAsState(
+                                targetValue = when (direction) {
+                                    SwipeToDismissBoxValue.StartToEnd -> MaterialTheme.colorScheme.primaryContainer
+                                    SwipeToDismissBoxValue.EndToStart -> MaterialTheme.colorScheme.errorContainer
+                                    SwipeToDismissBoxValue.Settled -> Color.Transparent
+                                },
+                                label = "swipe_bg_color"
+                            )
+                            val isTargeted = dismissState.targetValue != SwipeToDismissBoxValue.Settled
+                            val iconScale by animateFloatAsState(
+                                targetValue = if (isTargeted) 1.2f else 0.85f,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                                    stiffness = Spring.StiffnessMediumLow
+                                ),
+                                label = "swipe_icon_scale"
+                            )
                             val alignment = when (direction) {
                                 SwipeToDismissBoxValue.StartToEnd -> Alignment.CenterStart
                                 SwipeToDismissBoxValue.EndToStart -> Alignment.CenterEnd
@@ -631,7 +803,7 @@ fun TodoScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .clip(RoundedCornerShape(18.dp))
+                                    .clip(RoundedCornerShape(20.dp))
                                     .background(bgColor)
                                     .padding(horizontal = 20.dp),
                                 contentAlignment = alignment
@@ -640,12 +812,20 @@ fun TodoScreen(
                                     SwipeToDismissBoxValue.StartToEnd -> Icon(
                                         imageVector = Icons.Default.CheckCircle,
                                         contentDescription = "Toggle done",
-                                        tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.graphicsLayer {
+                                            scaleX = iconScale
+                                            scaleY = iconScale
+                                        }
                                     )
                                     SwipeToDismissBoxValue.EndToStart -> Icon(
                                         imageVector = Icons.Default.DeleteOutline,
                                         contentDescription = "Delete task",
-                                        tint = MaterialTheme.colorScheme.onErrorContainer
+                                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.graphicsLayer {
+                                            scaleX = iconScale
+                                            scaleY = iconScale
+                                        }
                                     )
                                     SwipeToDismissBoxValue.Settled -> Unit
                                 }
@@ -912,16 +1092,20 @@ fun TodoScreen(
 private fun TodoProgressCard(stats: TodoStats) {
     val animatedProgress by animateFloatAsState(
         targetValue = stats.completionFraction,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
         label = "todo_progress"
     )
     Card(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -949,13 +1133,22 @@ private fun TodoProgressCard(stats: TodoStats) {
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.primaryContainer
                 ) {
-                    Text(
-                        text = "${stats.active} left",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                    )
+                    AnimatedContent(
+                        targetState = stats.active,
+                        transitionSpec = {
+                            (slideInVertically { -it / 2 } + fadeIn()) togetherWith
+                                (slideOutVertically { it / 2 } + fadeOut())
+                        },
+                        label = "todo_active_count"
+                    ) { activeCount ->
+                        Text(
+                            text = "$activeCount left",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
                 }
             }
 
@@ -963,8 +1156,8 @@ private fun TodoProgressCard(stats: TodoStats) {
                 progress = { animatedProgress },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(8.dp)
-                    .clip(RoundedCornerShape(4.dp)),
+                    .height(6.dp)
+                    .clip(CircleShape),
                 color = MaterialTheme.colorScheme.primary,
                 trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
             )
@@ -998,7 +1191,7 @@ private fun StatPill(
     contentColor: Color
 ) {
     Surface(
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(50),
         color = containerColor
     ) {
         Text(
@@ -1036,31 +1229,79 @@ private fun TodoItemCard(
 ) {
     var expanded by remember(item.id) { mutableStateOf(item.subtasks.isNotEmpty()) }
     var newSubtaskTitle by remember(item.id) { mutableStateOf("") }
+    val haptic = LocalHapticFeedback.current
     val now = System.currentTimeMillis()
     val isOverdue = !item.isDone && item.dueDateMillis != null && item.dueDateMillis < now
 
-    Card(
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = when {
-                isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                item.isDone -> MaterialTheme.colorScheme.surfaceContainerLowest
-                else -> MaterialTheme.colorScheme.surfaceContainerLow
-            }
+    val cardContainerColor by animateColorAsState(
+        targetValue = when {
+            isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+            item.isDone -> MaterialTheme.colorScheme.surfaceContainerLowest
+            else -> MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        label = "todo_card_container"
+    )
+    val cardAlpha by animateFloatAsState(
+        targetValue = if (item.isDone && !isSelected) 0.72f else 1f,
+        label = "todo_card_alpha"
+    )
+
+    val checkScale = remember(item.id) { Animatable(1f) }
+    var wasDone by remember(item.id) { mutableStateOf(item.isDone) }
+    LaunchedEffect(item.isDone) {
+        if (item.isDone != wasDone) {
+            wasDone = item.isDone
+            checkScale.snapTo(1.18f)
+            checkScale.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMedium
+                )
+            )
+        }
+    }
+
+    val pinRotation by animateFloatAsState(
+        targetValue = if (item.isPinned) 0f else 45f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
         ),
+        label = "pin_rotation"
+    )
+    val pinTint by animateColorAsState(
+        targetValue = if (item.isPinned) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        label = "pin_tint"
+    )
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "subtask_chevron_rotation"
+    )
+
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = cardContainerColor),
         border = when {
             isSelected -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
             item.isPinned && !item.isDone -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+            !item.isDone && item.priority == TodoPriority.URGENT -> BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f))
+            !item.isDone && item.priority == TodoPriority.HIGH -> BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f))
             else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
         },
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(20.dp))
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick
             )
-            .alpha(if (item.isDone && !isSelected) 0.72f else 1f)
+            .graphicsLayer { alpha = cardAlpha }
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -1072,7 +1313,14 @@ private fun TodoItemCard(
             ) {
                 Checkbox(
                     checked = if (isSelectionMode) isSelected else item.isDone,
-                    onCheckedChange = { onToggleDone() }
+                    onCheckedChange = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        if (isSelectionMode) onClick() else onToggleDone()
+                    },
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = checkScale.value
+                        scaleY = checkScale.value
+                    }
                 )
                 Column(
                     modifier = Modifier
@@ -1176,27 +1424,32 @@ private fun TodoItemCard(
                             )
                         }
                     }
-                    IconButton(onClick = onTogglePin) {
+                    IconButton(onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onTogglePin()
+                    }) {
                         Icon(
                             imageVector = if (item.isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
                             contentDescription = if (item.isPinned) "Unpin task" else "Pin task",
-                            tint = if (item.isPinned) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
+                            tint = pinTint,
+                            modifier = Modifier.graphicsLayer { rotationZ = pinRotation }
                         )
                     }
                     IconButton(onClick = { expanded = !expanded }) {
                         Icon(
-                            imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                            contentDescription = "Toggle subtasks"
+                            imageVector = Icons.Default.ExpandMore,
+                            contentDescription = "Toggle subtasks",
+                            modifier = Modifier.graphicsLayer { rotationZ = chevronRotation }
                         )
                     }
                 }
             }
 
-            AnimatedVisibility(visible = expanded) {
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
+                exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut()
+            ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
