@@ -301,7 +301,7 @@ private fun FamilyQuotaCard(
                 modifier = GlanceModifier
                     .width(1.dp)
                     .height(26.dp)
-                    .background(GlanceTheme.colors.outlineVariant)
+                    .background(ColorProvider(day = Color(0x26000000), night = Color(0x2EFFFFFF)))
             ) {}
             SemiCircularQuotaGauge(
                 label = "Weekly",
@@ -328,7 +328,11 @@ private fun SemiCircularQuotaGauge(
     val isExhausted = hasQuota && (fraction <= 0f || percentInt <= 0)
     val isLow = hasQuota && !isExhausted && percentInt in 1..25
 
-    val trackColor = if (isExhausted) GlanceTheme.colors.error else GlanceTheme.colors.outlineVariant
+    val trackColor = if (isExhausted) {
+        GlanceTheme.colors.error
+    } else {
+        ColorProvider(day = Color(0x24000000), night = Color(0x2BFFFFFF))
+    }
     val activeColor = when {
         !hasQuota -> trackColor
         isExhausted -> GlanceTheme.colors.error
