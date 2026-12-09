@@ -4,9 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.glance.ColorFilter
@@ -15,7 +13,6 @@ import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
 import androidx.glance.Image
 import androidx.glance.ImageProvider
-import androidx.glance.LocalSize
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionParametersOf
 import androidx.glance.action.clickable
@@ -43,10 +40,6 @@ import androidx.glance.layout.width
 import androidx.glance.semantics.contentDescription
 import androidx.glance.semantics.semantics
 import androidx.glance.state.PreferencesGlanceStateDefinition
-import androidx.glance.text.FontFamily
-import androidx.glance.text.FontWeight
-import androidx.glance.text.Text
-import androidx.glance.text.TextStyle
 import com.androidworkspace.R
 import com.androidworkspace.service.AppSettings
 import com.androidworkspace.ui.todo.TodoItem
@@ -112,16 +105,12 @@ class TodoGlanceWidgetReceiver : GlanceAppWidgetReceiver() {
 class TodoGlanceWidget : GlanceAppWidget() {
 
     companion object {
-        private val SIZE_2X2 = DpSize(110.dp, 110.dp)
-        private val SIZE_4X2 = DpSize(215.dp, 110.dp)
-        private val SIZE_4X3 = DpSize(215.dp, 170.dp)
-
         internal val KEY_FILTER = stringPreferencesKey("todo_widget_filter")
         internal val PARAM_TODO_ID = ActionParameters.Key<String>("todo_id")
     }
 
     override val stateDefinition = PreferencesGlanceStateDefinition
-    override val sizeMode = SizeMode.Responsive(setOf(SIZE_2X2, SIZE_4X2, SIZE_4X3))
+    override val sizeMode = SizeMode.Single
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val appContext = context.applicationContext
@@ -182,10 +171,7 @@ private fun TodoWidgetContent(
     activeWorkspace: String?,
     filter: TodoWidgetFilter
 ) {
-    val size = LocalSize.current
-    val isCompact2x2 = size.width < 215.dp
-    val isTall4x3 = size.height >= 170.dp
-    val maxItems = if (isTall4x3) 4 else 2
+    val maxItems = 4
 
     val matchingAll = selectWidgetTodos(
         items = allItems,
@@ -201,22 +187,19 @@ private fun TodoWidgetContent(
 
     Column(
         modifier = GlanceModifier.agyaWidgetRoot(
-            padding = if (isTall4x3) AgyaWidgetSpacing.outerPaddingStandard else AgyaWidgetSpacing.outerPaddingCompact
+            padding = AgyaWidgetSpacing.outerPaddingCompact
         )
     ) {
         TodoWidgetHeader(
-            isCompact2x2 = isCompact2x2,
-            isTall4x3 = isTall4x3,
             filter = filter,
             onOpenTodo = openTodoAction,
             onAddTask = newTodoAction
         )
 
-        Spacer(GlanceModifier.height(if (isTall4x3) 6.dp else 4.dp))
+        Spacer(GlanceModifier.height(4.dp))
 
         if (visibleItems.isEmpty()) {
             TodoWidgetEmptyState(
-                isCompact2x2 = isCompact2x2,
                 filter = filter,
                 onAddTask = newTodoAction,
                 modifier = GlanceModifier.fillMaxWidth().defaultWeight()
@@ -228,11 +211,10 @@ private fun TodoWidgetContent(
                 visibleItems.forEachIndexed { index, item ->
                     TodoWidgetItemRow(
                         item = item,
-                        isCompact2x2 = isCompact2x2,
                         onOpenTodo = openTodoAction
                     )
                     if (index < visibleItems.lastIndex) {
-                        Spacer(GlanceModifier.height(if (isCompact2x2) 3.dp else 2.dp))
+                        Spacer(GlanceModifier.height(3.dp))
                     }
                 }
             }
@@ -247,13 +229,9 @@ private fun TodoWidgetContent(
                 ) {
                     WidgetProductSansText(
                         text = "+$remainingCount more",
-                        fontSizeSp = when {
-                            isCompact2x2 -> 10.5f
-                            isTall4x3 -> 11.5f
-                            else -> 11f
-                        },
+                        fontSizeSp = 11f,
                         color = GlanceTheme.colors.primary,
-                        maxWidthDp = if (isCompact2x2) 88f else 160f
+                        maxWidthDp = 160f
                     )
                 }
             }
@@ -263,8 +241,6 @@ private fun TodoWidgetContent(
 
 @Composable
 private fun TodoWidgetHeader(
-    isCompact2x2: Boolean,
-    isTall4x3: Boolean,
     filter: TodoWidgetFilter,
     onOpenTodo: androidx.glance.action.Action,
     onAddTask: androidx.glance.action.Action
@@ -277,77 +253,51 @@ private fun TodoWidgetHeader(
         verticalAlignment = Alignment.CenterVertically
     ) {
         WorkSpaceSquircleLogo(
-            size = when {
-                isCompact2x2 -> 20.dp
-                isTall4x3 -> 26.dp
-                else -> 24.dp
-            },
+            size = 26.dp,
             contentDescription = "Android WorkSpace",
             modifier = GlanceModifier.clickable(onOpenTodo)
         )
 
-        if (!isCompact2x2) {
-            Spacer(GlanceModifier.width(if (isTall4x3) 8.dp else 6.dp))
-            Box(
-                modifier = GlanceModifier
-                    .defaultWeight()
-                    .clickable(onOpenTodo),
-                contentAlignment = Alignment.CenterStart
-            ) {
-                WidgetProductSansText(
-                    text = "To-Do",
-                    fontSizeSp = if (isTall4x3) 16f else 15f,
-                    color = GlanceTheme.colors.onSurface,
-                    maxWidthDp = if (isTall4x3) 72f else 64f
-                )
-            }
-            Spacer(GlanceModifier.width(if (isTall4x3) 8.dp else 6.dp))
-        } else {
-            Spacer(GlanceModifier.width(4.dp))
-        }
-
+        Spacer(GlanceModifier.width(8.dp))
         Box(
-            modifier = if (isCompact2x2) GlanceModifier.defaultWeight() else GlanceModifier,
-            contentAlignment = Alignment.Center
+            modifier = GlanceModifier
+                .defaultWeight()
+                .clickable(onOpenTodo),
+            contentAlignment = Alignment.CenterStart
         ) {
-            Box(
-                modifier = GlanceModifier
-                    .background(neutralColors.container)
-                    .cornerRadius(AgyaWidgetShapes.pillRadius)
-                    .clickable(actionRunCallback<CycleTodoFilterActionCallback>())
-                    .padding(
-                        horizontal = if (isCompact2x2) 6.dp else 8.dp,
-                        vertical = if (isCompact2x2) 2.dp else 3.dp
-                    )
-                    .semantics { contentDescription = "Filter: ${filter.label}. Tap to cycle." },
-                contentAlignment = Alignment.Center
-            ) {
-                WidgetProductSansText(
-                    text = filter.label,
-                    fontSizeSp = when {
-                        isCompact2x2 -> 10.5f
-                        isTall4x3 -> 12f
-                        else -> 11.5f
-                    },
-                    color = neutralColors.onContainer,
-                    contentAlignment = Alignment.Center,
-                    contentDescription = null,
-                    maxWidthDp = if (isCompact2x2) 36f else 52f
-                )
-            }
+            WidgetProductSansText(
+                text = "To-Do",
+                fontSizeSp = 16f,
+                color = GlanceTheme.colors.onSurface,
+                maxWidthDp = 72f
+            )
         }
-
-        Spacer(GlanceModifier.width(if (isCompact2x2) 4.dp else 6.dp))
+        Spacer(GlanceModifier.width(8.dp))
 
         Box(
             modifier = GlanceModifier
-                .size(
-                    when {
-                        isCompact2x2 -> 22.dp
-                        isTall4x3 -> 28.dp
-                        else -> 26.dp
-                    }
-                )
+                .background(neutralColors.container)
+                .cornerRadius(AgyaWidgetShapes.pillRadius)
+                .clickable(actionRunCallback<CycleTodoFilterActionCallback>())
+                .padding(horizontal = 8.dp, vertical = 3.dp)
+                .semantics { contentDescription = "Filter: ${filter.label}. Tap to cycle." },
+            contentAlignment = Alignment.Center
+        ) {
+            WidgetProductSansText(
+                text = filter.label,
+                fontSizeSp = 12f,
+                color = neutralColors.onContainer,
+                contentAlignment = Alignment.Center,
+                contentDescription = null,
+                maxWidthDp = 52f
+            )
+        }
+
+        Spacer(GlanceModifier.width(6.dp))
+
+        Box(
+            modifier = GlanceModifier
+                .size(26.dp)
                 .background(primaryColors.container)
                 .cornerRadius(AgyaWidgetShapes.pillRadius)
                 .clickable(onAddTask)
@@ -358,7 +308,7 @@ private fun TodoWidgetHeader(
                 provider = ImageProvider(R.drawable.ic_widget_add),
                 contentDescription = null,
                 colorFilter = ColorFilter.tint(primaryColors.onContainer),
-                modifier = GlanceModifier.size(if (isCompact2x2) 13.dp else 15.dp)
+                modifier = GlanceModifier.size(14.dp)
             )
         }
     }
@@ -367,7 +317,6 @@ private fun TodoWidgetHeader(
 @Composable
 private fun TodoWidgetItemRow(
     item: TodoItem,
-    isCompact2x2: Boolean,
     onOpenTodo: androidx.glance.action.Action
 ) {
     val toggleAction = actionRunCallback<ToggleTodoDoneActionCallback>(
@@ -384,15 +333,12 @@ private fun TodoWidgetItemRow(
             .fillMaxWidth()
             .background(GlanceTheme.colors.secondaryContainer)
             .cornerRadius(AgyaWidgetShapes.compactTileRadius)
-            .padding(
-                horizontal = if (isCompact2x2) 6.dp else 8.dp,
-                vertical = if (isCompact2x2) 2.dp else 1.dp
-            ),
+            .padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = GlanceModifier
-                .size(19.dp)
+                .size(18.dp)
                 .clickable(toggleAction)
                 .semantics { contentDescription = "Mark ${item.title} done" },
             contentAlignment = Alignment.Center
@@ -401,21 +347,17 @@ private fun TodoWidgetItemRow(
                 provider = ImageProvider(R.drawable.ic_widget_checkbox_unchecked),
                 contentDescription = null,
                 colorFilter = ColorFilter.tint(accentColor),
-                modifier = GlanceModifier.size(16.dp)
+                modifier = GlanceModifier.size(15.dp)
             )
         }
 
-        Spacer(GlanceModifier.width(if (isCompact2x2) 4.dp else 6.dp))
+        Spacer(GlanceModifier.width(6.dp))
 
-        Text(
+        WidgetProductSansText(
             text = item.title,
-            style = TextStyle(
-                fontFamily = FontFamily.SansSerif,
-                fontWeight = FontWeight.Medium,
-                fontSize = if (isCompact2x2) 12.sp else 13.sp,
-                color = GlanceTheme.colors.onSecondaryContainer
-            ),
-            maxLines = 1,
+            fontSizeSp = 12.5f,
+            color = GlanceTheme.colors.onSecondaryContainer,
+            maxWidthDp = 168f,
             modifier = GlanceModifier
                 .defaultWeight()
                 .clickable(onOpenTodo)
@@ -427,7 +369,7 @@ private fun TodoWidgetItemRow(
                 provider = ImageProvider(R.drawable.ic_widget_pin),
                 contentDescription = "Pinned",
                 colorFilter = ColorFilter.tint(GlanceTheme.colors.primary),
-                modifier = GlanceModifier.size(if (isCompact2x2) 11.dp else 12.dp)
+                modifier = GlanceModifier.size(12.dp)
             )
         }
     }
@@ -435,7 +377,6 @@ private fun TodoWidgetItemRow(
 
 @Composable
 private fun TodoWidgetEmptyState(
-    isCompact2x2: Boolean,
     filter: TodoWidgetFilter,
     onAddTask: androidx.glance.action.Action,
     modifier: GlanceModifier = GlanceModifier
@@ -446,7 +387,6 @@ private fun TodoWidgetEmptyState(
         TodoWidgetFilter.HIGH_PRIORITY -> "No high priority tasks"
     }
     val primaryColors = AgyaWidgetColors.primary()
-    val textSize = if (isCompact2x2) 12f else 13f
 
     Column(
         modifier = modifier,
@@ -455,10 +395,10 @@ private fun TodoWidgetEmptyState(
     ) {
         WidgetProductSansText(
             text = emptyMessage,
-            fontSizeSp = textSize,
+            fontSizeSp = 13f,
             color = GlanceTheme.colors.onSurfaceVariant,
             contentAlignment = Alignment.Center,
-            maxWidthDp = if (isCompact2x2) 92f else 175f
+            maxWidthDp = 175f
         )
         Spacer(GlanceModifier.height(8.dp))
         Box(
@@ -471,7 +411,7 @@ private fun TodoWidgetEmptyState(
         ) {
             WidgetProductSansText(
                 text = "Add task",
-                fontSizeSp = textSize,
+                fontSizeSp = 13f,
                 color = primaryColors.onContainer,
                 contentAlignment = Alignment.Center,
                 maxWidthDp = 80f
