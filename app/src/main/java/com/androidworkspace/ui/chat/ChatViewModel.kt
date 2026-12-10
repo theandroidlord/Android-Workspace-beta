@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.androidworkspace.chat.OpenCodeStreamAdapter
 import com.androidworkspace.chat.StreamJsonManager
 import com.androidworkspace.chat.SubagentTranscriptReader
 import com.androidworkspace.model.ArtifactItem
@@ -21,10 +22,13 @@ import com.androidworkspace.runtime.AuthManager
 import com.androidworkspace.runtime.DynamicModelRepository
 import com.androidworkspace.runtime.EnvironmentBootstrapper
 import com.androidworkspace.runtime.GlibcSymlinkManager
+import com.androidworkspace.runtime.OpenCodeInstallManager
+import com.androidworkspace.runtime.OpenCodeInstallState
 import com.androidworkspace.runtime.PtyAuthManager
 import com.androidworkspace.runtime.QuotaInfo
 import com.androidworkspace.service.AppSettings
 import com.androidworkspace.service.ConversationManager
+import com.androidworkspace.service.EngineType
 import com.androidworkspace.ui.todo.ExtractedTodoCandidate
 import com.androidworkspace.ui.todo.TodoAiParsers
 import com.androidworkspace.service.voice.LiveVoiceCoordinator
@@ -56,6 +60,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     private val streamManager = StreamJsonManager.getInstance(application)
     private val appSettings = AppSettings.getInstance(application)
+    private val openCodeInstallManager = OpenCodeInstallManager.getInstance(application)
     private val authManager = AuthManager(application)
     private val dynamicModelRepo = DynamicModelRepository.getInstance(application)
     // BUG-004: Route interactive OAuth login through PtyAuthManager rather than broken stream-json pipes
@@ -118,6 +123,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         initialValue = ptyAuthManager.isSubmitting.value || _streamAuthSubmitting.value
     )
     val selectedModel: StateFlow<String> = appSettings.selectedModel
+    val selectedEngine: StateFlow<EngineType> = appSettings.selectedEngine
+    val workspaceMaxEnabled: StateFlow<Boolean> = appSettings.workspaceMaxEnabled
+    val openCodeModel: StateFlow<String> = appSettings.openCodeModel
+    val openCodeInstallState: StateFlow<OpenCodeInstallState> = openCodeInstallManager.installState
     val activeWorkspace: StateFlow<String> = appSettings.activeWorkspace
     val showLoggerButton: StateFlow<Boolean> = appSettings.showLoggerButton
     val showTerminalButton: StateFlow<Boolean> = appSettings.showTerminalButton
@@ -210,10 +219,24 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val voiceAutoReadAloud: StateFlow<Boolean> = appSettings.voiceAutoReadAloud
 
     fun startLiveVoice() {
+        if (appSettings.selectedEngine.value == EngineType.OPENCODE) {
+            streamManager.addSystemNotice(
+                "Live Duplex Voice (/voice live) is only supported on the Agya engine. Use /voice dictate or /voice tts on with OpenCode.",
+                isError = false
+            )
+            return
+        }
         liveVoiceCoordinator.startLiveSession()
     }
 
     fun requestOpenLiveVoice() {
+        if (appSettings.selectedEngine.value == EngineType.OPENCODE) {
+            streamManager.addSystemNotice(
+                "Live Duplex Voice (/voice live) is only supported on the Agya engine. Use /voice dictate or /voice tts on with OpenCode.",
+                isError = false
+            )
+            return
+        }
         val current = liveVoiceState.value
         if (!current.isActive) {
             _voiceUiActions.tryEmit(VoiceUiAction.OPEN_LIVE)
@@ -292,6 +315,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             appSettings.setupCompleted.collect { completed ->
+                if (appSettings.selectedEngine.value == EngineType.OPENCODE) {
+                    _isOfflineMode.value = false
+                    return@collect
+                }
                 val hasCreds = checkSavedCredentials()
                 val hasActiveConv = !streamManager.conversationId.value.isNullOrBlank()
                 _isOfflineMode.value = !hasCreds && !hasActiveConv
@@ -299,6 +326,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     streamManager.ensureSessionStarted()
                     // Auto-refresh dynamic models when session starts
                     dynamicModelRepo.refreshModelsAndQuota()
+                }
+            }
+        }
+        viewModelScope.launch {
+            appSettings.selectedEngine.collect { engine ->
+                if (engine == EngineType.OPENCODE) {
+                    _isOfflineMode.value = false
+                } else {
+                    refreshAuthStatus()
                 }
             }
         }
@@ -348,13 +384,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     postTurnQuotaRefreshJob?.cancel()
                 } else if (wasGenerating && !generating) {
                     postTurnQuotaRefreshJob?.cancel()
-                    postTurnQuotaRefreshJob = viewModelScope.launch {
-                        delay(800L)
-                        if (!streamManager.isGenerating.value) {
-                            dynamicModelRepo.refreshQuotaOnly(
-                                forceRefresh = false,
-                                isAgentRunning = false
-                            )
+                    if (appSettings.selectedEngine.value == EngineType.AGY) {
+                        postTurnQuotaRefreshJob = viewModelScope.launch {
+                            delay(800L)
+                            if (!streamManager.isGenerating.value && appSettings.selectedEngine.value == EngineType.AGY) {
+                                dynamicModelRepo.refreshQuotaOnly(
+                                    forceRefresh = false,
+                                    isAgentRunning = false
+                                )
+                            }
                         }
                     }
                 }
@@ -384,10 +422,22 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshAuthStatus() {
         viewModelScope.launch {
+            if (appSettings.selectedEngine.value == EngineType.OPENCODE) {
+                _isOfflineMode.value = false
+                return@launch
+            }
             val hasCreds = checkSavedCredentials()
             val hasActiveConv = !streamManager.conversationId.value.isNullOrBlank()
             _isOfflineMode.value = !hasCreds && !hasActiveConv
         }
+    }
+
+    fun selectEngine(engine: EngineType) {
+        appSettings.setSelectedEngine(engine)
+    }
+
+    fun setOpenCodeModel(model: String) {
+        appSettings.setOpenCodeModel(model)
     }
 
     /**
@@ -719,6 +769,22 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         linkedTodoTitle: String? = null
     ) {
         viewModelScope.launch {
+            if (appSettings.selectedEngine.value == EngineType.OPENCODE) {
+                _isOfflineMode.value = false
+                val installed = withContext(Dispatchers.IO) { openCodeInstallManager.isInstalled() }
+                if (!installed) {
+                    streamManager.addMessage(ChatMessage.User(content = prompt))
+                    streamManager.addSystemNotice(
+                        "OpenCode is not installed. Open Settings → Workspace Max to install OpenCode.",
+                        isError = true
+                    )
+                    liveVoiceCoordinator.notifyExternalTurnError("OpenCode is not installed. Install it in Settings first.")
+                    return@launch
+                }
+                streamManager.sendUserPrompt(prompt, linkedTodoId = linkedTodoId, linkedTodoTitle = linkedTodoTitle)
+                return@launch
+            }
+
             // If in offline mode, do not spawn engine blindly
             val hasCreds = checkSavedCredentials()
             val hasActiveConv = !streamManager.conversationId.value.isNullOrBlank()
@@ -747,6 +813,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun dispatchSwarmControl(agentName: String, prompt: String) {
         if (agentName.isBlank()) return
+        if (appSettings.selectedEngine.value == EngineType.OPENCODE) {
+            streamManager.addSystemNotice(
+                "/swarm controls are only supported with the Agya engine.",
+                isError = true
+            )
+            return
+        }
         if (isGenerating.value) {
             streamManager.addSystemNotice(
                 "Engine is currently generating a response. Wait for the current turn to finish before managing \"$agentName\".",
@@ -793,6 +866,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         viewModelScope.launch {
+            if (appSettings.selectedEngine.value == EngineType.OPENCODE) {
+                _isOfflineMode.value = false
+                val installed = withContext(Dispatchers.IO) { openCodeInstallManager.isInstalled() }
+                if (!installed) {
+                    streamManager.addMessage(ChatMessage.User(content = placeholder))
+                    streamManager.addSystemNotice(
+                        "OpenCode is not installed. Open Settings → Workspace Max to install OpenCode.",
+                        isError = true
+                    )
+                    return@launch
+                }
+                streamManager.sendVoicePrompt(audioFile, placeholder, userPrompt)
+                return@launch
+            }
+
             val hasCreds = checkSavedCredentials()
             val hasActiveConv = !streamManager.conversationId.value.isNullOrBlank()
             if (!hasCreds && !hasActiveConv) {
@@ -859,6 +947,22 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
             is SlashCommand.Status -> {
                 viewModelScope.launch {
+                    if (appSettings.selectedEngine.value == EngineType.OPENCODE) {
+                        val installed = withContext(Dispatchers.IO) { openCodeInstallManager.isInstalled() }
+                        val ocVersion = withContext(Dispatchers.IO) { openCodeInstallManager.getInstalledVersion() } ?: "not installed"
+                        val ocModel = appSettings.openCodeModel.value.ifBlank { "default (OpenCode config)" }
+                        val ws = appSettings.activeWorkspace.value
+                        val sessionId = streamManager.conversationId.value ?: "none"
+                        streamManager.addSystemNotice(
+                            "Session Status:\n" +
+                            "• Engine: OpenCode ($ocVersion)\n" +
+                            "• Install Status: ${if (installed) "Installed" else "Not Installed"}\n" +
+                            "• Active Model: $ocModel\n" +
+                            "• Session ID: $sessionId\n" +
+                            "• Workspace: $ws"
+                        )
+                        return@launch
+                    }
                     val model = appSettings.selectedModel.value
                     val effort = appSettings.reasoningEffort.value
                     val perm = appSettings.permissionMode.value
@@ -879,6 +983,33 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
             is SlashCommand.Model -> {
                 val rawArg = parsed.modelId.trim()
+                if (appSettings.selectedEngine.value == EngineType.OPENCODE) {
+                    if (rawArg.isEmpty()) {
+                        val current = appSettings.openCodeModel.value.ifBlank { "default (OpenCode config)" }
+                        streamManager.addSystemNotice("Current OpenCode model: $current")
+                    } else {
+                        val parts = rawArg.split(Regex("""\s+"""), limit = 2)
+                        val modelSlug = parts[0]
+                        val oneShotPrompt = parts.getOrNull(1)?.trim().orEmpty()
+                        if (oneShotPrompt.isNotEmpty()) {
+                            viewModelScope.launch {
+                                val installed = withContext(Dispatchers.IO) { openCodeInstallManager.isInstalled() }
+                                if (!installed) {
+                                    streamManager.addSystemNotice(
+                                        "OpenCode is not installed. Open Settings → Workspace Max to install OpenCode.",
+                                        isError = true
+                                    )
+                                    return@launch
+                                }
+                                streamManager.runOneShotModelPrompt(modelSlug, oneShotPrompt)
+                            }
+                        } else {
+                            appSettings.setOpenCodeModel(modelSlug)
+                            streamManager.addSystemNotice("Active OpenCode model switched to: $modelSlug")
+                        }
+                    }
+                    return
+                }
                 if (rawArg.isEmpty()) {
                     streamManager.addSystemNotice("Current model: ${appSettings.selectedModel.value}")
                 } else {
@@ -929,6 +1060,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             is SlashCommand.Boost -> {
+                if (selectedEngine.value == EngineType.OPENCODE) {
+                    streamManager.addSystemNotice(
+                        "Boost mode (/boost) applies to the Agya engine. OpenCode reasoning settings are configured via your OpenCode provider/model config."
+                    )
+                    return
+                }
                 val arg = command.trim().split(Regex("\\s+"), limit = 2).getOrNull(1)?.trim().orEmpty()
                 val effortLevels = setOf("low", "medium", "high", "xhigh", "max")
                 if (arg.lowercase() in effortLevels) {
@@ -955,6 +1092,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             is SlashCommand.Usage -> {
+                if (appSettings.selectedEngine.value == EngineType.OPENCODE) {
+                    val usage = streamManager.recalculateSessionTokenUsage()
+                    streamManager.addSystemNotice(
+                        "OpenCode Session Usage:\n" +
+                        "• Input Tokens: ${usage.inputTokens}\n" +
+                        "• Output Tokens: ${usage.outputTokens}\n" +
+                        "• Reasoning Tokens: ${usage.thinkingTokens}\n" +
+                        "• Total Tokens: ${usage.totalTokens}\n" +
+                        "Provider quota is managed in your OpenCode provider console (configure providers via Terminal → opencode auth)."
+                    )
+                    return
+                }
                 _showUsageSheet.value = true
                 viewModelScope.launch {
                     val hasCreds = checkSavedCredentials()
@@ -978,17 +1127,30 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     btwJob?.cancel()
                     val targetConvId = streamManager.conversationId.value
+                    val isOpenCode = appSettings.selectedEngine.value == EngineType.OPENCODE
                     btwJob = viewModelScope.launch {
-                        refreshAuthStatus()
-                        val hasCreds = checkSavedCredentials()
-                        val hasActiveConv = !targetConvId.isNullOrBlank()
-                        if (!hasCreds && !hasActiveConv) {
-                            _isOfflineMode.value = true
-                            streamManager.addSystemNotice(
-                                "Offline Mode: Sign-in is required to ask /btw questions. Type /login to authenticate with Google.",
-                                isError = true
-                            )
-                            return@launch
+                        if (isOpenCode) {
+                            _isOfflineMode.value = false
+                            val installed = withContext(Dispatchers.IO) { openCodeInstallManager.isInstalled() }
+                            if (!installed) {
+                                streamManager.addSystemNotice(
+                                    "OpenCode is not installed. Open Settings → Workspace Max to install OpenCode.",
+                                    isError = true
+                                )
+                                return@launch
+                            }
+                        } else {
+                            refreshAuthStatus()
+                            val hasCreds = checkSavedCredentials()
+                            val hasActiveConv = !targetConvId.isNullOrBlank()
+                            if (!hasCreds && !hasActiveConv) {
+                                _isOfflineMode.value = true
+                                streamManager.addSystemNotice(
+                                    "Offline Mode: Sign-in is required to ask /btw questions. Type /login to authenticate with Google.",
+                                    isError = true
+                                )
+                                return@launch
+                            }
                         }
 
                         val btwId = UUID.randomUUID().toString()
@@ -1006,18 +1168,35 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
                         withContext(Dispatchers.IO) {
                             try {
-                                val result = processManager.runPrintPrompt(
-                                    prompt = question,
-                                    model = appSettings.selectedModel.value,
-                                    conversationId = targetConvId,
-                                    workingDir = workingDir,
-                                    timeoutMs = 60_000L
-                                )
-                                if (streamManager.conversationId.value != targetConvId) {
-                                    return@withContext
+                                val output: String
+                                val isErr: Boolean
+                                if (isOpenCode) {
+                                    val result = OpenCodeStreamAdapter(getApplication()).runOneShot(
+                                        prompt = question,
+                                        model = appSettings.openCodeModel.value,
+                                        workingDir = workingDir.absolutePath
+                                    )
+                                    if (streamManager.conversationId.value != targetConvId) {
+                                        return@withContext
+                                    }
+                                    isErr = result.isFailure
+                                    output = result.getOrElse { err ->
+                                        err.message?.takeIf { it.isNotBlank() } ?: "OpenCode request failed."
+                                    }
+                                } else {
+                                    val result = processManager.runPrintPrompt(
+                                        prompt = question,
+                                        model = appSettings.selectedModel.value,
+                                        conversationId = targetConvId,
+                                        workingDir = workingDir,
+                                        timeoutMs = 60_000L
+                                    )
+                                    if (streamManager.conversationId.value != targetConvId) {
+                                        return@withContext
+                                    }
+                                    output = result.stdout.trim().ifBlank { result.stderr.trim() }
+                                    isErr = result.exitCode != 0
                                 }
-                                val output = result.stdout.trim().ifBlank { result.stderr.trim() }
-                                val isErr = result.exitCode != 0
                                 streamManager.updateMessageById(btwId) { msg ->
                                     if (msg is ChatMessage.Btw) {
                                         msg.copy(
@@ -1060,6 +1239,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             is SlashCommand.Effort -> {
+                if (selectedEngine.value == EngineType.OPENCODE) {
+                    streamManager.addSystemNotice(
+                        "Reasoning effort (/effort) applies to the Agya engine. OpenCode model reasoning is configured in your OpenCode provider/model config."
+                    )
+                    return
+                }
                 val active = appSettings.selectedModel.value
                 val supported = DynamicModelRepository.supportedEffortTiers(active)
                 if (supported.isEmpty()) {
@@ -1116,9 +1301,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 com.androidworkspace.service.ChatLogger.getInstance(getApplication()).logVoice("SLASH_CMD", "/voice $mode")
                 when {
                     mode.isEmpty() || mode == "live" -> {
-                        _voiceUiActions.tryEmit(VoiceUiAction.OPEN_LIVE)
+                        if (appSettings.selectedEngine.value == EngineType.OPENCODE) {
+                            streamManager.addSystemNotice(
+                                "Live Duplex Voice (/voice live) is only supported on the Agya engine. Use /voice dictate or /voice tts on with OpenCode."
+                            )
+                        } else {
+                            _voiceUiActions.tryEmit(VoiceUiAction.OPEN_LIVE)
+                        }
                     }
                     mode == "duplex" || mode.startsWith("duplex ") -> {
+                        if (appSettings.selectedEngine.value == EngineType.OPENCODE) {
+                            streamManager.addSystemNotice(
+                                "Live Voice duplex is only supported on the Agya engine."
+                            )
+                            return
+                        }
                         val sub = mode.removePrefix("duplex").trim()
                         val next = when (sub) {
                             "on", "true", "1" -> true
@@ -1440,6 +1637,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
                 val wsDir = File(appSettings.activeWorkspace.value).takeIf { it.exists() && it.isDirectory }
                     ?: bootstrapper.homeDir
+
+                if (appSettings.selectedEngine.value == EngineType.OPENCODE) {
+                    if (!openCodeInstallManager.isInstalled()) {
+                        throw IllegalStateException("OpenCode is not installed. Install OpenCode in Settings → Workspace Max.")
+                    }
+                    val openCodeResult = OpenCodeStreamAdapter(getApplication()).runOneShot(
+                        prompt = prompt,
+                        model = appSettings.openCodeModel.value,
+                        workingDir = wsDir.absolutePath
+                    )
+                    val output = openCodeResult.getOrElse { err ->
+                        throw IllegalStateException(err.message ?: "OpenCode task extraction failed", err)
+                    }
+                    return@runCatching TodoAiParsers.parseExtractedTodos(output)
+                }
 
                 val result = processManager.runPrintPrompt(
                     prompt = prompt,

@@ -918,7 +918,8 @@ private fun MainTabContent(
                                 )
                             }
                         },
-                        onNavigateToTodo = { onSelectTab(AppTab.TODO) }
+                        onNavigateToTodo = { onSelectTab(AppTab.TODO) },
+                        onNavigateToSettings = { onSelectTab(AppTab.SETTINGS) }
                     )
                 }
                 AppTab.TERMINAL -> {
@@ -983,6 +984,10 @@ private fun MainTabContent(
                             onSelectTab(AppTab.CHAT)
                         },
                         onOpenAbout = onOpenAbout,
+                        onOpenAlpineCommand = { cmd ->
+                            terminalViewModel.launchAlpineCommand(cmd)
+                            onSelectTab(AppTab.TERMINAL)
+                        },
                         isDrawerOpen = isDrawerOpen,
                         onOpenDrawer = onOpenDrawer
                     )

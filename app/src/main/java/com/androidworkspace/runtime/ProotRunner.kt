@@ -3,7 +3,9 @@ package com.androidworkspace.runtime
 import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import com.androidworkspace.service.AppSettings
 import java.io.File
@@ -71,14 +73,14 @@ object ProotRunner {
         return childPath == normalizedParent || childPath.startsWith(normalizedParent + File.separatorChar)
     }
 
-    private fun redactArgsForLog(args: List<String>): String {
+    internal fun redactArgsForLog(args: List<String>): String {
         val redacted = ArrayList<String>(args.size)
         var redactNext = false
         for (arg in args) {
             if (redactNext) {
                 redacted.add("[REDACTED]")
                 redactNext = false
-            } else if (arg == "-p" || arg == "--prompt") {
+            } else if (arg == "-p" || arg == "--prompt" || arg == "--") {
                 redacted.add(arg)
                 redactNext = true
             } else if (arg.startsWith("-p=")) {
@@ -112,12 +114,19 @@ object ProotRunner {
         val resolvFile = File(bootstrapper.glibcEtcDir, "resolv.conf")
         val homeDir = bootstrapper.homeDir
 
+        val canonicalWork: File? = if (workingDir.isNotBlank() && workingDir != "/root") {
+            runCatching { File(workingDir).canonicalFile }.getOrNull()?.takeIf { it.exists() && it.isDirectory }
+        } else {
+            null
+        }
+        val effectiveWorkingDir = canonicalWork?.path ?: "/root"
+
         val args = mutableListOf(
             getProotBinary(context).absolutePath,
             "-0",
             "-L",
             "-r", alpineDir.absolutePath,
-            "-w", workingDir,
+            "-w", effectiveWorkingDir,
             "--link2symlink",
             "--sysvipc",
             "--kill-on-exit",
@@ -207,29 +216,24 @@ object ProotRunner {
             }
         }
 
-        if (workingDir.isNotBlank() && workingDir != "/root") {
-            val workFile = File(workingDir)
-            val canonicalWork = runCatching { workFile.canonicalFile }.getOrNull()
-            if (canonicalWork != null && canonicalWork.exists()) {
-                val workPath = workFile.absolutePath
-                val realWorkPath = canonicalWork.path
-                val explicitSubdirs = listOfNotNull(
-                    homeDir.takeIf { it.exists() },
-                    updatesDir.takeIf { it.exists() },
-                    binDir.takeIf { it.exists() },
-                    glibcRt.takeIf { it.exists() },
-                    glibcSymlinkDir.takeIf { it.exists() }
-                ).flatMap { dir ->
-                    listOfNotNull(dir.absolutePath, runCatching { dir.canonicalPath }.getOrNull())
-                }
-                val alreadyCovered = boundStoragePaths.any { isSubpathOrEqual(workPath, it) || isSubpathOrEqual(realWorkPath, it) } ||
-                    explicitSubdirs.any { isSubpathOrEqual(workPath, it) || isSubpathOrEqual(realWorkPath, it) }
-                if (!alreadyCovered) {
-                    args.add("-b")
-                    args.add(realWorkPath)
-                }
-                ensureGuestMountPoint(alpineDir, canonicalWork)
+        if (canonicalWork != null) {
+            val realWorkPath = canonicalWork.path
+            val explicitSubdirs = listOfNotNull(
+                homeDir.takeIf { it.exists() },
+                updatesDir.takeIf { it.exists() },
+                binDir.takeIf { it.exists() },
+                glibcRt.takeIf { it.exists() },
+                glibcSymlinkDir.takeIf { it.exists() }
+            ).flatMap { dir ->
+                listOfNotNull(dir.absolutePath, runCatching { dir.canonicalPath }.getOrNull())
             }
+            val alreadyCovered = boundStoragePaths.any { isSubpathOrEqual(realWorkPath, it) } ||
+                explicitSubdirs.any { isSubpathOrEqual(realWorkPath, it) }
+            if (!alreadyCovered) {
+                args.add("-b")
+                args.add(realWorkPath)
+            }
+            ensureGuestMountPoint(alpineDir, canonicalWork)
         }
 
         if (resolvFile.exists()) {
@@ -691,51 +695,63 @@ object ProotRunner {
         }
 
         val proc = pb.start()
+        val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+            if (cause != null) {
+                runCatching {
+                    proc.destroy()
+                    if (proc.isAlive) proc.destroyForcibly()
+                }
+            }
+        }
 
-        // Concurrently drain stdout and stderr to prevent pipe buffer deadlock
-        val stdoutDeferred = async(Dispatchers.IO) {
-            runCatching { proc.inputStream.bufferedReader().use { it.readText() } }.getOrDefault("")
-        }
-        val stderrDeferred = async(Dispatchers.IO) {
-            runCatching { proc.errorStream.bufferedReader().use { it.readText() } }.getOrDefault("")
-        }
+        try {
+            // Concurrently drain stdout and stderr to prevent pipe buffer deadlock
+            val stdoutDeferred = async(Dispatchers.IO) {
+                runCatching { proc.inputStream.bufferedReader().use { it.readText() } }.getOrDefault("")
+            }
+            val stderrDeferred = async(Dispatchers.IO) {
+                runCatching { proc.errorStream.bufferedReader().use { it.readText() } }.getOrDefault("")
+            }
 
-        val finished = try {
-            proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
-        } catch (t: Throwable) {
-            if (proc.isAlive) proc.destroyForcibly()
-            throw t
-        }
-        if (!finished) {
-            Log.w(TAG, "PRoot process timed out after ${timeoutMs}ms, destroying forcibly")
-            proc.destroyForcibly()
-            proc.waitFor(5000, TimeUnit.MILLISECONDS)
-            stdoutDeferred.cancel()
-            stderrDeferred.cancel()
-            val stdout = try { stdoutDeferred.await() } catch (_: Exception) { "" }
-            val stderr = try { stderrDeferred.await() } catch (_: Exception) { "PRoot process timed out after ${timeoutMs}ms" }
-            return@withContext CommandResult(
+            val finished = try {
+                proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+            } catch (t: Throwable) {
+                if (proc.isAlive) proc.destroyForcibly()
+                throw t
+            }
+            if (!finished) {
+                Log.w(TAG, "PRoot process timed out after ${timeoutMs}ms, destroying forcibly")
+                proc.destroyForcibly()
+                proc.waitFor(5000, TimeUnit.MILLISECONDS)
+                stdoutDeferred.cancel()
+                stderrDeferred.cancel()
+                val stdout = try { stdoutDeferred.await() } catch (_: Exception) { "" }
+                val stderr = try { stderrDeferred.await() } catch (_: Exception) { "PRoot process timed out after ${timeoutMs}ms" }
+                return@withContext CommandResult(
+                    command = fullArgs,
+                    stdout = stdout,
+                    stderr = if (stderr.isEmpty()) "PRoot process timed out after ${timeoutMs}ms" else stderr,
+                    exitCode = -1,
+                    durationMs = System.currentTimeMillis() - startTime
+                )
+            }
+
+            val stdout = runCatching { stdoutDeferred.await() }.getOrDefault("")
+            val stderr = runCatching { stderrDeferred.await() }.getOrDefault("")
+            val exitCode = proc.exitValue()
+            val duration = System.currentTimeMillis() - startTime
+
+            Log.i(TAG, "PRoot command finished in ${duration}ms with exit code $exitCode")
+
+            CommandResult(
                 command = fullArgs,
                 stdout = stdout,
-                stderr = if (stderr.isEmpty()) "PRoot process timed out after ${timeoutMs}ms" else stderr,
-                exitCode = -1,
-                durationMs = System.currentTimeMillis() - startTime
+                stderr = stderr,
+                exitCode = exitCode,
+                durationMs = duration
             )
+        } finally {
+            cancelHandle?.dispose()
         }
-
-        val stdout = runCatching { stdoutDeferred.await() }.getOrDefault("")
-        val stderr = runCatching { stderrDeferred.await() }.getOrDefault("")
-        val exitCode = proc.exitValue()
-        val duration = System.currentTimeMillis() - startTime
-
-        Log.i(TAG, "PRoot command finished in ${duration}ms with exit code $exitCode")
-
-        CommandResult(
-            command = fullArgs,
-            stdout = stdout,
-            stderr = stderr,
-            exitCode = exitCode,
-            durationMs = duration
-        )
     }
 }

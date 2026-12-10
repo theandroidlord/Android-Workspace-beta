@@ -3,6 +3,7 @@ package com.androidworkspace.ui.chat
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -35,10 +36,14 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -51,7 +56,9 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -59,33 +66,46 @@ import androidx.compose.material3.SheetState
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.androidworkspace.model.ModelOption
 import com.androidworkspace.runtime.DynamicModelRepository
+import com.androidworkspace.runtime.OpenCodeInstallState
 import com.androidworkspace.runtime.QuotaGroup
 import com.androidworkspace.runtime.QuotaInfo
 import com.androidworkspace.runtime.QuotaWindow
+import com.androidworkspace.service.EngineType
+import com.androidworkspace.ui.components.LoadingMorphIndicator
 import com.androidworkspace.ui.theme.AgyMotion
+import com.androidworkspace.ui.theme.LocalReducedMotion
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
@@ -109,8 +129,22 @@ fun ModelPickerSheet(
     reasoningEffort: String = "high",
     onSelectEffort: (String) -> Unit = {},
     executionMode: String = "auto",
-    onSelectExecutionMode: (String) -> Unit = {}
+    onSelectExecutionMode: (String) -> Unit = {},
+    selectedEngine: EngineType = EngineType.AGY,
+    onSelectEngine: (EngineType) -> Unit = {},
+    openCodeModel: String = "",
+    onUpdateOpenCodeModel: (String) -> Unit = {},
+    openCodeInstallState: OpenCodeInstallState = OpenCodeInstallState.NotInstalled,
+    onOpenSettings: (() -> Unit)? = null,
+    workspaceMaxEnabled: Boolean = false
 ) {
+    var showInstallGuidance by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(openCodeInstallState) {
+        if (openCodeInstallState is OpenCodeInstallState.Ready) {
+            showInstallGuidance = false
+        }
+    }
+
     val supportedEffortTiers = remember(selectedModel) {
         DynamicModelRepository.supportedEffortTiers(selectedModel)
     }
@@ -168,42 +202,56 @@ fun ModelPickerSheet(
                             )
                             Surface(
                                 shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primaryContainer
+                                color = if (selectedEngine == EngineType.OPENCODE) {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                }
                             ) {
                                 Text(
-                                    text = "PRO",
+                                    text = if (selectedEngine == EngineType.OPENCODE) "OPENCODE" else "PRO",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    color = if (selectedEngine == EngineType.OPENCODE) {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    },
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                 )
                             }
                         }
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "Reasoning engine & live quota balance",
+                            text = if (selectedEngine == EngineType.OPENCODE) {
+                                "OpenCode local CLI engine & model"
+                            } else {
+                                "Reasoning engine & live quota balance"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    FilledTonalIconButton(
-                        onClick = onRefresh,
-                        enabled = !isRefreshing,
-                        colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            contentColor = MaterialTheme.colorScheme.primary
-                        )
-                    ) {
-                        if (isRefreshing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp
+                    if (selectedEngine != EngineType.OPENCODE) {
+                        FilledTonalIconButton(
+                            onClick = onRefresh,
+                            enabled = !isRefreshing,
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                contentColor = MaterialTheme.colorScheme.primary
                             )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Default.Refresh,
-                                contentDescription = "Refresh models and quota"
-                            )
+                        ) {
+                            if (isRefreshing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = "Refresh models and quota"
+                                )
+                            }
                         }
                     }
                 }
@@ -238,282 +286,501 @@ fun ModelPickerSheet(
                 }
             }
 
-            // Error banner
-            if (lastError != null) {
-                item(key = "error") {
+            if (workspaceMaxEnabled || selectedEngine == EngineType.OPENCODE) {
+                item(key = "opencode_engine_section") {
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = lastError,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.padding(12.dp),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-
-            // Slideable Usage / Quota Section
-            if (quotaInfo.groups.isNotEmpty()) {
-                item(key = "usage_section") {
-                    SlideableUsageSection(quotaInfo = quotaInfo)
-                }
-            }
-
-            // Available Models section
-            item(key = "available_header") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 6.dp, bottom = 2.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "AVAILABLE MODELS",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.secondaryContainer
-                    ) {
-                        Text(
-                            text = "${availableModels.size}",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-            }
-
-            item(key = "available_models_card") {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(
-                        1.dp,
-                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    if (availableModels.isEmpty()) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                .animateContentSize(animationSpec = AgyMotion.cardMorphIntSize())
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            if (isRefreshing) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(24.dp),
-                                    strokeWidth = 2.5.dp
-                                )
-                                Text(
-                                    text = "Fetching available models...",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center
-                                )
-                            } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 Icon(
-                                    imageVector = Icons.Default.Block,
+                                    imageVector = Icons.Default.Terminal,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                                    modifier = Modifier.size(24.dp)
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = "No models available",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    textAlign = TextAlign.Center
+                                    text = "ACTIVE ENGINE",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
                                 )
-                                Text(
-                                    text = "Refresh to fetch available models and quota balance.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center
-                                )
-                                FilledTonalButton(
-                                    onClick = onRefresh,
-                                    modifier = Modifier
-                                        .padding(top = 4.dp)
-                                        .defaultMinSize(minHeight = 48.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Refresh,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "Refresh Models",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
+                            }
+
+                            val engineOptions = listOf(
+                                EngineType.AGY to "Agya",
+                                EngineType.OPENCODE to "OpenCode"
+                            )
+                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                engineOptions.forEachIndexed { index, (engine, label) ->
+                                    SegmentedButton(
+                                        selected = selectedEngine == engine,
+                                        onClick = {
+                                            if (engine == EngineType.OPENCODE &&
+                                                openCodeInstallState !is OpenCodeInstallState.Ready
+                                            ) {
+                                                showInstallGuidance = true
+                                            } else {
+                                                showInstallGuidance = false
+                                                onSelectEngine(engine)
+                                            }
+                                        },
+                                        shape = SegmentedButtonDefaults.itemShape(
+                                            index = index,
+                                            count = engineOptions.size
+                                        ),
+                                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                             }
-                        }
-                    } else {
-                        Column(modifier = Modifier.selectableGroup()) {
-                            availableModels.forEachIndexed { index, model ->
-                                ModelOptionRow(
-                                    model = model,
-                                    isSelected = selectedModel == model.id,
-                                    isAvailable = true,
-                                    onClick = { onSelectModel(model.id) }
-                                )
-                                if (index < availableModels.lastIndex) {
-                                    HorizontalDivider(
-                                        modifier = Modifier.padding(horizontal = 16.dp),
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
-                                    )
+
+                            if ((showInstallGuidance || selectedEngine == EngineType.OPENCODE) &&
+                                openCodeInstallState !is OpenCodeInstallState.Ready
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        if (openCodeInstallState is OpenCodeInstallState.Downloading ||
+                                            openCodeInstallState is OpenCodeInstallState.Extracting
+                                        ) {
+                                            LoadingMorphIndicator(
+                                                size = 20.dp,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                contentDescription = null
+                                            )
+                                        }
+                                        val guidanceText = when (val state = openCodeInstallState) {
+                                            is OpenCodeInstallState.Downloading ->
+                                                state.phaseLabel.ifBlank { "Installing OpenCode runtime..." }
+                                            is OpenCodeInstallState.Extracting ->
+                                                state.statusLabel.ifBlank { "Extracting OpenCode runtime..." }
+                                            is OpenCodeInstallState.Error ->
+                                                "OpenCode setup needs attention in Settings."
+                                            OpenCodeInstallState.NotInstalled ->
+                                                "OpenCode runtime is not installed yet."
+                                            is OpenCodeInstallState.Ready -> ""
+                                        }
+                                        Text(
+                                            text = guidanceText,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (onOpenSettings != null) {
+                                            TextButton(
+                                                onClick = {
+                                                    onDismissRequest()
+                                                    onOpenSettings()
+                                                },
+                                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                            ) {
+                                                Text("Open settings")
+                                            }
+                                        }
+                                    }
                                 }
+                            }
+
+                            if (selectedEngine == EngineType.OPENCODE) {
+                                val focusManager = LocalFocusManager.current
+                                var draftModel by rememberSaveable { mutableStateOf(openCodeModel) }
+                                var lastSyncedModel by rememberSaveable { mutableStateOf(openCodeModel) }
+                                var hadFocus by remember { mutableStateOf(false) }
+
+                                LaunchedEffect(openCodeModel) {
+                                    if (openCodeModel != lastSyncedModel) {
+                                        lastSyncedModel = openCodeModel
+                                        if (openCodeModel != draftModel.trim()) {
+                                            draftModel = openCodeModel
+                                        }
+                                    }
+                                }
+
+                                val currentDraft by rememberUpdatedState(draftModel)
+                                val currentSaved by rememberUpdatedState(openCodeModel)
+                                val currentOnUpdate by rememberUpdatedState(onUpdateOpenCodeModel)
+
+                                val commitDraftModel = {
+                                    val trimmed = currentDraft.trim()
+                                    if (trimmed != currentDraft) {
+                                        draftModel = trimmed
+                                    }
+                                    lastSyncedModel = trimmed
+                                    if (trimmed != currentSaved) {
+                                        currentOnUpdate(trimmed)
+                                    }
+                                }
+
+                                DisposableEffect(Unit) {
+                                    onDispose {
+                                        val trimmed = currentDraft.trim()
+                                        if (trimmed != currentSaved) {
+                                            currentOnUpdate(trimmed)
+                                        }
+                                    }
+                                }
+
+                                OutlinedTextField(
+                                    value = draftModel,
+                                    onValueChange = { updated ->
+                                        draftModel = updated
+                                    },
+                                    label = { Text("Provider / model") },
+                                    placeholder = { Text("e.g. anthropic/claude-sonnet-4") },
+                                    supportingText = {
+                                        Text("Leave blank to use OpenCode default model")
+                                    },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                    keyboardActions = KeyboardActions(
+                                        onDone = {
+                                            commitDraftModel()
+                                            focusManager.clearFocus()
+                                        }
+                                    ),
+                                    shape = RoundedCornerShape(14.dp),
+                                    trailingIcon = if (draftModel.isNotEmpty()) {
+                                        {
+                                            IconButton(
+                                                onClick = {
+                                                    draftModel = ""
+                                                    lastSyncedModel = ""
+                                                    onUpdateOpenCodeModel("")
+                                                },
+                                                modifier = Modifier
+                                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                                    .semantics {
+                                                        contentDescription = "Clear provider and model"
+                                                    }
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Close,
+                                                    contentDescription = null
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .onFocusChanged { focusState ->
+                                            if (hadFocus && !focusState.isFocused) {
+                                                commitDraftModel()
+                                            }
+                                            hadFocus = focusState.isFocused
+                                        }
+                                )
                             }
                         }
                     }
                 }
             }
 
-            // Reasoning Effort section
-            item(key = "effort_header") {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "REASONING EFFORT",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(vertical = 4.dp)
-                )
-            }
+            if (selectedEngine != EngineType.OPENCODE) {
+                // Error banner
+                if (lastError != null) {
+                    item(key = "error") {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = lastError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(12.dp),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
 
-            item(key = "effort_buttons") {
-                if (visibleEffortOptions.isEmpty()) {
-                    Text(
-                        text = "Reasoning effort is fixed for this model.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 4.dp)
-                    )
-                } else {
-                    FlowRow(
+                // Slideable Usage / Quota Section
+                if (quotaInfo.groups.isNotEmpty()) {
+                    item(key = "usage_section") {
+                        SlideableUsageSection(quotaInfo = quotaInfo)
+                    }
+                }
+
+                // Available Models section
+                item(key = "available_header") {
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .selectableGroup(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .padding(top = 6.dp, bottom = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        visibleEffortOptions.forEach { (effortId, effortLabel) ->
-                            val isSelected = reasoningEffort == effortId
-                            FilledTonalButton(
-                                onClick = { onSelectEffort(effortId) },
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                                colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            ) {
-                                Text(
-                                    text = effortLabel,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                                )
-                            }
+                        Text(
+                            text = "AVAILABLE MODELS",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.secondaryContainer
+                        ) {
+                            Text(
+                                text = "${availableModels.size}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
                         }
                     }
                 }
-            }
 
-            // Execution Mode section
-            item(key = "execution_mode_header") {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "EXECUTION MODE",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(vertical = 4.dp)
-                )
-            }
-
-            item(key = "execution_mode_buttons") {
-                val modes = listOf(
-                    "" to "Default",
-                    "accept-edits" to "Edits",
-                    "auto" to "Auto",
-                    "plan" to "Plan"
-                )
-                SingleChoiceSegmentedButtonRow(
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    modes.forEachIndexed { index, (modeId, modeLabel) ->
-                        SegmentedButton(
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                            shape = SegmentedButtonDefaults.itemShape(
-                                index = index,
-                                count = modes.size
-                            ),
-                            onClick = { onSelectExecutionMode(modeId) },
-                            selected = executionMode == modeId,
-                            label = {
-                                Text(
-                                    text = modeLabel,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        )
-                    }
-                }
-            }
-
-            // Unavailable Models section
-            if (unavailableModels.isNotEmpty()) {
-                item(key = "unavail_header") {
-                    Text(
-                        text = "UNAVAILABLE",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
-                    )
-                }
-
-                item(key = "unavail_models_card") {
+                item(key = "available_models_card") {
                     Surface(
                         shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.6f),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
                         border = BorderStroke(
                             1.dp,
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
                         ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column {
-                            unavailableModels.forEachIndexed { index, model ->
-                                ModelOptionRow(
-                                    model = model,
-                                    isSelected = selectedModel == model.id,
-                                    isAvailable = false,
-                                    onClick = { /* disabled */ }
-                                )
-                                if (index < unavailableModels.lastIndex) {
-                                    HorizontalDivider(
-                                        modifier = Modifier.padding(horizontal = 16.dp),
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)
+                        if (availableModels.isEmpty()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp, vertical = 24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (isRefreshing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(24.dp),
+                                        strokeWidth = 2.5.dp
                                     )
+                                    Text(
+                                        text = "Fetching available models...",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.Block,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                    Text(
+                                        text = "No models available",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Text(
+                                        text = "Refresh to fetch available models and quota balance.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    FilledTonalButton(
+                                        onClick = onRefresh,
+                                        modifier = Modifier
+                                            .padding(top = 4.dp)
+                                            .defaultMinSize(minHeight = 48.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Refresh,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "Refresh Models",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            Column(modifier = Modifier.selectableGroup()) {
+                                availableModels.forEachIndexed { index, model ->
+                                    ModelOptionRow(
+                                        model = model,
+                                        isSelected = selectedModel == model.id,
+                                        isAvailable = true,
+                                        onClick = { onSelectModel(model.id) }
+                                    )
+                                    if (index < availableModels.lastIndex) {
+                                        HorizontalDivider(
+                                            modifier = Modifier.padding(horizontal = 16.dp),
+                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Reasoning Effort section
+                item(key = "effort_header") {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "REASONING EFFORT",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(vertical = 4.dp)
+                    )
+                }
+
+                item(key = "effort_buttons") {
+                    if (visibleEffortOptions.isEmpty()) {
+                        Text(
+                            text = "Reasoning effort is fixed for this model.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        )
+                    } else {
+                        FlowRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .selectableGroup(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            visibleEffortOptions.forEach { (effortId, effortLabel) ->
+                                val isSelected = reasoningEffort == effortId
+                                FilledTonalButton(
+                                    onClick = { onSelectEffort(effortId) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                                    colors = ButtonDefaults.filledTonalButtonColors(
+                                        containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                ) {
+                                    Text(
+                                        text = effortLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Execution Mode section
+                item(key = "execution_mode_header") {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "EXECUTION MODE",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(vertical = 4.dp)
+                    )
+                }
+
+                item(key = "execution_mode_buttons") {
+                    val modes = listOf(
+                        "" to "Default",
+                        "accept-edits" to "Edits",
+                        "auto" to "Auto",
+                        "plan" to "Plan"
+                    )
+                    SingleChoiceSegmentedButtonRow(
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        modes.forEachIndexed { index, (modeId, modeLabel) ->
+                            SegmentedButton(
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                                shape = SegmentedButtonDefaults.itemShape(
+                                    index = index,
+                                    count = modes.size
+                                ),
+                                onClick = { onSelectExecutionMode(modeId) },
+                                selected = executionMode == modeId,
+                                label = {
+                                    Text(
+                                        text = modeLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+
+                // Unavailable Models section
+                if (unavailableModels.isNotEmpty()) {
+                    item(key = "unavail_header") {
+                        Text(
+                            text = "UNAVAILABLE",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
+                        )
+                    }
+
+                    item(key = "unavail_models_card") {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.6f),
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column {
+                                unavailableModels.forEachIndexed { index, model ->
+                                    ModelOptionRow(
+                                        model = model,
+                                        isSelected = selectedModel == model.id,
+                                        isAvailable = false,
+                                        onClick = { /* disabled */ }
+                                    )
+                                    if (index < unavailableModels.lastIndex) {
+                                        HorizontalDivider(
+                                            modifier = Modifier.padding(horizontal = 16.dp),
+                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -607,10 +874,15 @@ internal fun SlideableUsageSection(quotaInfo: QuotaInfo) {
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val reducedMotion = LocalReducedMotion.current
                 repeat(groups.size) { index ->
                     val isSelected = pagerState.currentPage == index
                     val dotWidth by animateDpAsState(
                         targetValue = if (isSelected) 18.dp else 6.dp,
+                        animationSpec = AgyMotion.specOrSnap(
+                            spring<Dp>(dampingRatio = 0.8f, stiffness = 380f),
+                            reducedMotion
+                        ),
                         label = "QuotaDotWidth"
                     )
                     Box(
@@ -717,12 +989,17 @@ private fun ModelOptionRow(
     isAvailable: Boolean,
     onClick: () -> Unit
 ) {
+    val reducedMotion = LocalReducedMotion.current
     val rowBg by animateColorAsState(
         targetValue = if (isSelected) {
             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
         } else {
             Color.Transparent
         },
+        animationSpec = AgyMotion.specOrSnap(
+            spring<Color>(dampingRatio = 1f, stiffness = 1600f),
+            reducedMotion
+        ),
         label = "ModelRowBg"
     )
 

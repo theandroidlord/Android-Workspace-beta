@@ -244,7 +244,9 @@ import com.androidworkspace.model.TimelineItem
 import com.androidworkspace.model.TokenUsage
 import com.androidworkspace.model.clusterAdjacentTools
 import com.androidworkspace.runtime.DynamicModelRepository
+import com.androidworkspace.runtime.OpenCodeInstallState
 import com.androidworkspace.service.AppSettings
+import com.androidworkspace.service.EngineType
 import com.androidworkspace.service.FileOpener
 import com.androidworkspace.service.VoiceInputManager
 import com.androidworkspace.service.VoiceRecorder
@@ -369,7 +371,8 @@ fun ChatScreen(
     onMarkTodoDone: ((String) -> Unit)? = null,
     onAddToTodo: ((title: String, notes: String) -> Unit)? = null,
     onImportExtractedTodos: ((List<ExtractedTodoCandidate>) -> Unit)? = null,
-    onNavigateToTodo: (() -> Unit)? = null
+    onNavigateToTodo: (() -> Unit)? = null,
+    onNavigateToSettings: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val appSettings = remember { AppSettings.getInstance(context) }
@@ -385,6 +388,10 @@ fun ChatScreen(
     val isOfflineMode by viewModel.isOfflineMode.collectAsState()
     val conversationId by viewModel.conversationId.collectAsState()
     val selectedModel by viewModel.selectedModel.collectAsState()
+    val workspaceMaxEnabled by viewModel.workspaceMaxEnabled.collectAsState()
+    val selectedEngine by viewModel.selectedEngine.collectAsState()
+    val openCodeModel by viewModel.openCodeModel.collectAsState()
+    val openCodeInstallState by viewModel.openCodeInstallState.collectAsState()
     val reasoningEffort by appSettings.reasoningEffort.collectAsState()
     val showLoggerButton by viewModel.showLoggerButton.collectAsState()
     val showTerminalButton by viewModel.showTerminalButton.collectAsState()
@@ -1031,7 +1038,8 @@ fun ChatScreen(
                     event.key == Key.Tab &&
                     event.isShiftPressed &&
                     !event.isCtrlPressed &&
-                    !event.isAltPressed
+                    !event.isAltPressed &&
+                    selectedEngine != EngineType.OPENCODE
                 ) {
                     viewModel.cycleExecutionMode()
                     true
@@ -1051,6 +1059,21 @@ fun ChatScreen(
             title = {
                 val activeModelLabel = (dynamicAvailableModels + dynamicUnavailableModels)
                     .firstOrNull { it.id == selectedModel }?.displayName ?: selectedModel
+                val isOpenCodeEngine = selectedEngine == EngineType.OPENCODE
+                val pillPrimaryText = if (isOpenCodeEngine) {
+                    openCodeModel.ifBlank { "OpenCode" }
+                } else {
+                    activeModelLabel
+                }
+                val pillDescription = if (isOpenCodeEngine) {
+                    if (openCodeModel.isNotBlank()) {
+                        "AI Engine: OpenCode, Model: $openCodeModel"
+                    } else {
+                        "AI Engine: OpenCode"
+                    }
+                } else {
+                    "AI Model: $activeModelLabel"
+                }
                 Surface(
                     onClick = { showModelSheet = true },
                     shape = RoundedCornerShape(20.dp),
@@ -1060,7 +1083,7 @@ fun ChatScreen(
                         .widthIn(max = 196.dp)
                         .semantics(mergeDescendants = true) {
                             role = Role.Button
-                            contentDescription = "AI Model: $activeModelLabel"
+                            contentDescription = pillDescription
                         }
                 ) {
                     Row(
@@ -1071,18 +1094,26 @@ fun ChatScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f, fill = false)) {
                             Text(
-                                text = activeModelLabel,
+                                text = pillPrimaryText,
                                 style = MaterialTheme.typography.labelLarge,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
-                            val hasPendingSwitch = isGenerating && activeModel != null && (
+                            val hasPendingSwitch = !isOpenCodeEngine && isGenerating && activeModel != null && (
                                 selectedModel != activeModel ||
                                 (DynamicModelRepository.supportsEffortFlag(selectedModel) && activeEffort != null && reasoningEffort != activeEffort) ||
                                 (activeExecutionMode != null && executionMode != activeExecutionMode)
                             )
-                            if (hasPendingSwitch) {
+                            if (isOpenCodeEngine && openCodeModel.isNotBlank()) {
+                                Text(
+                                    text = "OpenCode",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            } else if (hasPendingSwitch) {
                                 Text(
                                     text = "Pending switch next turn",
                                     style = MaterialTheme.typography.labelSmall,
@@ -1466,7 +1497,11 @@ fun ChatScreen(
                     if (isGenerating && (messages.isEmpty() || messages.lastOrNull() is com.androidworkspace.model.ChatMessage.User || ((messages.lastOrNull() as? com.androidworkspace.model.ChatMessage.Agent)?.content?.isBlank() == true))) {
                         item(key = "deep_thinking_indicator") {
                             ThinkingIndicatorBubble(
-                                modelName = selectedModel,
+                                modelName = if (selectedEngine == EngineType.OPENCODE) {
+                                    openCodeModel.ifBlank { "OpenCode" }
+                                } else {
+                                    selectedModel
+                                },
                                 statusText = statusText,
                                 durationSeconds = thinkingSeconds
                             )
@@ -1600,7 +1635,7 @@ fun ChatScreen(
             }
 
             AnimatedVisibility(
-                visible = isOfflineMode && conversationId.isNullOrBlank(),
+                visible = selectedEngine != EngineType.OPENCODE && isOfflineMode && conversationId.isNullOrBlank(),
                 enter = fadeIn() + expandVertically(),
                 exit = fadeOut() + shrinkVertically()
             ) {
@@ -1640,6 +1675,78 @@ fun ChatScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold
                             )
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = selectedEngine == EngineType.OPENCODE && openCodeInstallState !is OpenCodeInstallState.Ready,
+                enter = fadeIn(AgyMotion.subtleFadeSpec()) + expandVertically(AgyMotion.cardMorphIntSize()),
+                exit = fadeOut(AgyMotion.subtleFadeSpec()) + shrinkVertically(AgyMotion.cardMorphIntSize())
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 6.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .animateContentSize(animationSpec = AgyMotion.cardMorphIntSize())
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        if (openCodeInstallState is OpenCodeInstallState.Downloading ||
+                            openCodeInstallState is OpenCodeInstallState.Extracting
+                        ) {
+                            LoadingMorphIndicator(
+                                size = 20.dp,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                contentDescription = null
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Terminal,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        val openCodeBannerText = when (val state = openCodeInstallState) {
+                            is OpenCodeInstallState.Downloading ->
+                                state.phaseLabel.ifBlank { "Installing OpenCode runtime..." }
+                            is OpenCodeInstallState.Extracting ->
+                                state.statusLabel.ifBlank { "Extracting OpenCode runtime..." }
+                            is OpenCodeInstallState.Error ->
+                                "OpenCode setup needs attention in Settings."
+                            OpenCodeInstallState.NotInstalled ->
+                                "OpenCode runtime is not installed yet."
+                            is OpenCodeInstallState.Ready -> ""
+                        }
+                        Text(
+                            text = openCodeBannerText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (onNavigateToSettings != null) {
+                            TextButton(
+                                onClick = onNavigateToSettings,
+                                colors = ButtonDefaults.textButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                ),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                            ) {
+                                Text(
+                                    text = "Open settings",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
                 }
@@ -2727,7 +2834,11 @@ fun ChatScreen(
                                 ) {
                                     if (inputText.text.isEmpty()) {
                                         Text(
-                                            text = "Ask Agy...",
+                                            text = if (selectedEngine == EngineType.OPENCODE) {
+                                                "Ask OpenCode..."
+                                            } else {
+                                                "Ask Agy..."
+                                            },
                                             style = MaterialTheme.typography.bodyLarge.copy(
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -2811,30 +2922,32 @@ fun ChatScreen(
                                 )
                             }
 
-                            // Execution Mode FilterChip
-                            val modeLabel = when (executionMode) {
-                                "accept-edits" -> "Edits"
-                                "auto" -> "Auto"
-                                "plan" -> "Plan"
-                                else -> "Default"
+                            if (selectedEngine != EngineType.OPENCODE) {
+                                // Execution Mode FilterChip
+                                val modeLabel = when (executionMode) {
+                                    "accept-edits" -> "Edits"
+                                    "auto" -> "Auto"
+                                    "plan" -> "Plan"
+                                    else -> "Default"
+                                }
+                                FilterChip(
+                                    selected = executionMode.isNotEmpty(),
+                                    onClick = { viewModel.cycleExecutionMode() },
+                                    label = {
+                                        Text(
+                                            text = modeLabel,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            maxLines = 1
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .padding(horizontal = 4.dp)
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .semantics {
+                                            contentDescription = "Execution mode: $modeLabel. Tap or press Shift+Tab to cycle."
+                                        }
+                                )
                             }
-                            FilterChip(
-                                selected = executionMode.isNotEmpty(),
-                                onClick = { viewModel.cycleExecutionMode() },
-                                label = {
-                                    Text(
-                                        text = modeLabel,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        maxLines = 1
-                                    )
-                                },
-                                modifier = Modifier
-                                    .padding(horizontal = 4.dp)
-                                    .defaultMinSize(minHeight = 48.dp)
-                                    .semantics {
-                                        contentDescription = "Execution mode: $modeLabel. Tap or press Shift+Tab to cycle."
-                                    }
-                            )
 
                             val recentPrompts = remember(messages) {
                                 messages.asReversed()
@@ -3104,6 +3217,13 @@ fun ChatScreen(
             },
             executionMode = executionMode,
             onSelectExecutionMode = { viewModel.setExecutionMode(it) },
+            selectedEngine = selectedEngine,
+            onSelectEngine = { viewModel.selectEngine(it) },
+            openCodeModel = openCodeModel,
+            onUpdateOpenCodeModel = { viewModel.setOpenCodeModel(it) },
+            openCodeInstallState = openCodeInstallState,
+            onOpenSettings = onNavigateToSettings,
+            workspaceMaxEnabled = workspaceMaxEnabled,
             onRefresh = { viewModel.refreshModels() },
             onDismissRequest = { showModelSheet = false }
         )

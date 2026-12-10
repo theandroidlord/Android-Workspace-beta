@@ -2,20 +2,20 @@ name: Build Android WorkSpace APK
 
 on:
   push:
-    branches: [ main, offagy ]
+    branches: [ main, dev, offagy ]
     tags: [ 'v*' ]
   pull_request:
     branches: [ main ]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-debug:
     name: Build Debug APK & Run Unit Tests
     runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || github.event_name == 'workflow_dispatch'
 
     steps:
       - name: Checkout Code
@@ -69,6 +69,8 @@ jobs:
   build-release:
     name: Build Arm64 Release APK & Publish Release
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/offagy' || startsWith(github.ref, 'refs/tags/v'))
 
     steps:

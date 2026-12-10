@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.CheckCircle
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Tune
 import com.androidworkspace.runtime.AlpineInstallState
+import com.androidworkspace.ui.terminal.AlpineQuickCommand
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -124,7 +126,8 @@ fun SettingsScreen(
     isDrawerOpen: Boolean = false,
     onOpenDrawer: (() -> Unit)? = null,
     onOpenAuth: () -> Unit = {},
-    onOpenAbout: () -> Unit = {}
+    onOpenAbout: () -> Unit = {},
+    onOpenAlpineCommand: (AlpineQuickCommand) -> Unit = {}
 ) {
     val context = LocalContext.current
     val permissionMode by settingsViewModel.permissionMode.collectAsState()
@@ -156,6 +159,10 @@ fun SettingsScreen(
     val isAlpineInstalled by settingsViewModel.isAlpineInstalled.collectAsState()
     val isBatteryOptimizationIgnored by settingsViewModel.isBatteryOptimizationIgnored.collectAsState()
     val isMaintenanceInProgress by settingsViewModel.isMaintenanceInProgress.collectAsState()
+    val workspaceMaxEnabled by settingsViewModel.workspaceMaxEnabled.collectAsState()
+    val selectedEngine by settingsViewModel.selectedEngine.collectAsState()
+    val openCodeModel by settingsViewModel.openCodeModel.collectAsState()
+    val openCodeInstallState by settingsViewModel.openCodeInstallState.collectAsState()
 
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
@@ -163,6 +170,7 @@ fun SettingsScreen(
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
                 settingsViewModel.refreshBatteryOptimizationStatus()
                 settingsViewModel.refreshAuthStatus()
+                settingsViewModel.refreshOpenCodeStatus()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -176,6 +184,7 @@ fun SettingsScreen(
         settingsViewModel.refreshBatteryOptimizationStatus()
         settingsViewModel.refreshStorageInfo()
         settingsViewModel.refreshAuthStatus()
+        settingsViewModel.refreshOpenCodeStatus()
     }
 
     var showLicensesSheet by rememberSaveable { mutableStateOf(false) }
@@ -305,6 +314,39 @@ fun SettingsScreen(
                     }
                 }
             }
+
+            // Section: Android Workspace Max
+            SettingsSectionHeader(
+                icon = Icons.Default.AutoAwesome,
+                title = "Android Workspace Max"
+            )
+
+            WorkspaceMaxSection(
+                workspaceMaxEnabled = workspaceMaxEnabled,
+                selectedEngine = selectedEngine,
+                openCodeModel = openCodeModel,
+                openCodeInstallState = openCodeInstallState,
+                onToggleWorkspaceMax = { settingsViewModel.setWorkspaceMaxEnabled(it) },
+                onSelectEngine = { settingsViewModel.selectEngine(it) },
+                onOpenCodeModelChange = { settingsViewModel.setOpenCodeModel(it) },
+                onInstallOpenCode = {
+                    settingsViewModel.installOpenCode { success ->
+                        scope.launch {
+                            snackbarHostState.showSnackbar(
+                                if (success) "OpenCode runtime installed" else "OpenCode installation failed"
+                            )
+                        }
+                    }
+                },
+                onUninstallOpenCode = {
+                    settingsViewModel.uninstallOpenCode {
+                        scope.launch {
+                            snackbarHostState.showSnackbar("OpenCode runtime removed")
+                        }
+                    }
+                },
+                onOpenAlpineCommand = onOpenAlpineCommand
+            )
 
             // Appearance & Theme
             SettingsSectionHeader(

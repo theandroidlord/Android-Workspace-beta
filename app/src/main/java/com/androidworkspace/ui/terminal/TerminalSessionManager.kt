@@ -32,6 +32,11 @@ enum class TerminalSessionType {
     ALPINE_SHELL
 }
 
+enum class AlpineQuickCommand(val shellCommand: String, val displayName: String) {
+    OPENCODE("opencode", "OpenCode"),
+    OPENCODE_AUTH("opencode auth", "OpenCode Auth")
+}
+
 object TerminalSessionManager {
     private const val TAG = "TerminalSessionManager"
 
@@ -167,7 +172,8 @@ object TerminalSessionManager {
         requestedType: TerminalSessionType?,
         extraArgs: List<String>,
         forceRestart: Boolean,
-        workingDir: String? = null
+        workingDir: String? = null,
+        startupShellCommand: String? = null
     ) {
         setupMutex.withLock {
             val requestedWorkingDir = synchronized(pendingLock) {
@@ -225,7 +231,11 @@ object TerminalSessionManager {
                             val prootBin = ProotRunner.getProotBinary(appContext).absolutePath
                             val ashFile = File(alpineManager.alpineDir, "bin/ash")
                             val shellExecutable = if (ashFile.exists() || java.nio.file.Files.isSymbolicLink(ashFile.toPath())) "/bin/ash" else "/bin/sh"
-                            val prootCommand = mutableListOf(shellExecutable, "-l").apply { addAll(extraArgs) }
+                            val prootCommand = if (!startupShellCommand.isNullOrBlank()) {
+                                mutableListOf(shellExecutable, "-l", "-c", "$startupShellCommand; exec $shellExecutable -l")
+                            } else {
+                                mutableListOf(shellExecutable, "-l").apply { addAll(extraArgs) }
+                            }
                             val rawArgs = ProotRunner.buildProotArgs(
                                 context = appContext,
                                 alpineDir = alpineManager.alpineDir,
@@ -457,6 +467,40 @@ object TerminalSessionManager {
                 return@launch
             }
             createNewSessionAsync(appContext, TerminalSessionType.ALPINE_SHELL, emptyList(), forceRestart = false)
+        }
+    }
+
+    fun launchAlpineCommand(
+        context: Context,
+        command: AlpineQuickCommand,
+        workingDir: String? = null
+    ) {
+        val appContext = context.applicationContext
+        val requestedDir = workingDir?.takeIf { it.isNotBlank() }
+        scope.launch {
+            val isAlpineInstalled = withContext(Dispatchers.IO) {
+                AlpineManager.getInstance(appContext).isInstalled()
+            }
+            if (!isAlpineInstalled) {
+                emitFeedback("Alpine Linux is not installed. Install Alpine in Settings to run ${command.displayName}.")
+                return@launch
+            }
+
+            val existing = sessions[TerminalSessionType.ALPINE_SHELL]
+            if (existing != null && existing.isRunning) {
+                selectExistingSession(TerminalSessionType.ALPINE_SHELL, existing)
+                existing.write("${command.shellCommand}\n")
+                return@launch
+            }
+
+            createNewSessionAsync(
+                appContext = appContext,
+                requestedType = TerminalSessionType.ALPINE_SHELL,
+                extraArgs = emptyList(),
+                forceRestart = true,
+                workingDir = requestedDir,
+                startupShellCommand = command.shellCommand
+            )
         }
     }
 

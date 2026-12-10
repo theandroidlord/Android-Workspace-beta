@@ -12,6 +12,21 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 /**
+ * Active AI coding engine backend.
+ */
+enum class EngineType(val id: String) {
+    AGY("agy"),
+    OPENCODE("opencode");
+
+    companion object {
+        fun fromId(id: String?): EngineType {
+            val normalized = id?.trim()?.lowercase()
+            return entries.firstOrNull { it.id == normalized } ?: AGY
+        }
+    }
+}
+
+/**
  * Manages user preferences, execution settings, model choice, and workspace location.
  */
 class AppSettings(private val context: Context) {
@@ -118,6 +133,32 @@ class AppSettings(private val context: Context) {
 
     private val _codePreviewWordWrap = MutableStateFlow(prefs.getBoolean(KEY_CODE_PREVIEW_WORD_WRAP, true))
     val codePreviewWordWrap: StateFlow<Boolean> = _codePreviewWordWrap.asStateFlow()
+
+    private val _workspaceMaxEnabled = MutableStateFlow(prefs.getBoolean(KEY_WORKSPACE_MAX_ENABLED, false))
+    val workspaceMaxEnabled: StateFlow<Boolean> = _workspaceMaxEnabled.asStateFlow()
+
+    private val _selectedEngine = MutableStateFlow(
+        if (_workspaceMaxEnabled.value) {
+            EngineType.fromId(prefs.getString(KEY_SELECTED_ENGINE, EngineType.AGY.id))
+        } else {
+            EngineType.AGY
+        }
+    )
+    val selectedEngine: StateFlow<EngineType> = _selectedEngine.asStateFlow()
+
+    private val _openCodeModel = MutableStateFlow(
+        prefs.getString(KEY_OPENCODE_MODEL, "")?.trim().orEmpty()
+    )
+    val openCodeModel: StateFlow<String> = _openCodeModel.asStateFlow()
+
+    init {
+        if (!_workspaceMaxEnabled.value) {
+            _selectedEngine.value = EngineType.AGY
+            if (prefs.getString(KEY_SELECTED_ENGINE, null) == EngineType.OPENCODE.id) {
+                prefs.edit().putString(KEY_SELECTED_ENGINE, EngineType.AGY.id).apply()
+            }
+        }
+    }
 
     fun setModel(model: String) {
         val old = _selectedModel.value
@@ -289,6 +330,39 @@ class AppSettings(private val context: Context) {
         _codePreviewWordWrap.value = enabled
     }
 
+    fun setWorkspaceMaxEnabled(enabled: Boolean) {
+        if (!enabled) {
+            prefs.edit()
+                .putBoolean(KEY_WORKSPACE_MAX_ENABLED, false)
+                .putString(KEY_SELECTED_ENGINE, EngineType.AGY.id)
+                .apply()
+            _selectedEngine.value = EngineType.AGY
+            _workspaceMaxEnabled.value = false
+        } else {
+            prefs.edit().putBoolean(KEY_WORKSPACE_MAX_ENABLED, true).apply()
+            _workspaceMaxEnabled.value = true
+        }
+        ChatLogger.getInstance(context).logSettings("SET_WORKSPACE_MAX", "enabled=$enabled")
+    }
+
+    fun setSelectedEngine(engine: EngineType) {
+        if (engine == EngineType.OPENCODE && !_workspaceMaxEnabled.value) {
+            return
+        }
+        val old = _selectedEngine.value
+        prefs.edit().putString(KEY_SELECTED_ENGINE, engine.id).apply()
+        _selectedEngine.value = engine
+        ChatLogger.getInstance(context).logSettings("SET_SELECTED_ENGINE", "${old.id} -> ${engine.id}")
+    }
+
+    fun setOpenCodeModel(model: String) {
+        val trimmed = model.trim()
+        val old = _openCodeModel.value
+        prefs.edit().putString(KEY_OPENCODE_MODEL, trimmed).apply()
+        _openCodeModel.value = trimmed
+        ChatLogger.getInstance(context).logSettings("SET_OPENCODE_MODEL", "$old -> $trimmed")
+    }
+
     companion object {
         private const val PREFS_NAME = "agya_settings"
         private const val KEY_MODEL = "pref_model"
@@ -317,6 +391,9 @@ class AppSettings(private val context: Context) {
         private const val KEY_WORKSPACE_TREE_VIEW = "pref_workspace_tree_view"
         private const val KEY_WORKSPACE_SHOW_HIDDEN = "pref_workspace_show_hidden"
         private const val KEY_CODE_PREVIEW_WORD_WRAP = "pref_code_preview_word_wrap"
+        private const val KEY_WORKSPACE_MAX_ENABLED = "pref_workspace_max_enabled"
+        private const val KEY_SELECTED_ENGINE = "selected_engine"
+        private const val KEY_OPENCODE_MODEL = "opencode_model"
 
         const val DEFAULT_MODEL = "gemini-4-hydrogen-high"
         const val DEFAULT_EFFORT = "high"

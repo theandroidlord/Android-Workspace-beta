@@ -16,9 +16,12 @@ import com.androidworkspace.runtime.AlpineManager
 import com.androidworkspace.runtime.AuthManager
 import com.androidworkspace.runtime.EnvironmentBootstrapper
 import com.androidworkspace.runtime.GlibcSymlinkManager
+import com.androidworkspace.runtime.OpenCodeInstallManager
+import com.androidworkspace.runtime.OpenCodeInstallState
 import com.androidworkspace.service.AppSettings
 import com.androidworkspace.service.ChatLogger
 import com.androidworkspace.service.ConversationManager
+import com.androidworkspace.service.EngineType
 import com.androidworkspace.service.EngineUpdateManager
 import com.androidworkspace.service.UpdateInfo
 import com.androidworkspace.ui.terminal.TerminalSessionManager
@@ -324,6 +327,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     private val conversationManager = ConversationManager(application)
     private val updateManager = EngineUpdateManager.getInstance(application)
     private val alpineManager = AlpineManager.getInstance(application)
+    private val openCodeInstallManager = OpenCodeInstallManager.getInstance(application)
     private val processManager by lazy {
         AgyProcessManager(GlibcSymlinkManager(getApplication()), EnvironmentBootstrapper(getApplication()))
     }
@@ -352,6 +356,10 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     val useAlpineEnvironment: StateFlow<Boolean> = appSettings.useAlpineEnvironment
     val alpineInstallState: StateFlow<AlpineInstallState> = alpineManager.installState
+    val workspaceMaxEnabled: StateFlow<Boolean> = appSettings.workspaceMaxEnabled
+    val selectedEngine: StateFlow<EngineType> = appSettings.selectedEngine
+    val openCodeModel: StateFlow<String> = appSettings.openCodeModel
+    val openCodeInstallState: StateFlow<OpenCodeInstallState> = openCodeInstallManager.installState
 
     private val _isAlpineInstalled = MutableStateFlow(false)
     val isAlpineInstalled: StateFlow<Boolean> = _isAlpineInstalled.asStateFlow()
@@ -558,6 +566,47 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun setWorkspaceMaxEnabled(enabled: Boolean) {
+        appSettings.setWorkspaceMaxEnabled(enabled)
+    }
+
+    fun selectEngine(engine: EngineType) {
+        appSettings.setSelectedEngine(engine)
+    }
+
+    fun setOpenCodeModel(model: String) {
+        appSettings.setOpenCodeModel(model)
+    }
+
+    fun installOpenCode(onComplete: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val res = openCodeInstallManager.install()
+            if (res.isSuccess) {
+                val installed = withContext(Dispatchers.IO) { alpineManager.isInstalled() }
+                _isAlpineInstalled.value = installed
+                if (installed && !appSettings.alpineInstalled.value) {
+                    appSettings.setAlpineInstalled(true)
+                }
+            }
+            refreshStorageInfo()
+            onComplete(res.isSuccess)
+        }
+    }
+
+    fun uninstallOpenCode(onComplete: () -> Unit = {}) {
+        viewModelScope.launch {
+            openCodeInstallManager.uninstall()
+            refreshStorageInfo()
+            onComplete()
+        }
+    }
+
+    fun refreshOpenCodeStatus() {
+        viewModelScope.launch {
+            openCodeInstallManager.refreshStatus()
+        }
+    }
+
     fun refreshInstallStatus() {
         viewModelScope.launch(Dispatchers.IO) {
             val installed = alpineManager.isInstalled()
@@ -565,6 +614,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             if (appSettings.alpineInstalled.value != installed) {
                 appSettings.setAlpineInstalled(installed)
             }
+            openCodeInstallManager.refreshStatus()
         }
     }
 
@@ -595,7 +645,11 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             alpineManager.uninstall()
             appSettings.setAlpineInstalled(false)
             appSettings.setUseAlpineEnvironment(false)
+            if (appSettings.selectedEngine.value == EngineType.OPENCODE) {
+                appSettings.setSelectedEngine(EngineType.AGY)
+            }
             _isAlpineInstalled.value = false
+            openCodeInstallManager.refreshStatus()
             withContext(Dispatchers.IO) {
                 runCatching {
                     EnvironmentBootstrapper(getApplication()).setupFilesystem()
@@ -757,8 +811,11 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                     appSettings.setTargetConversation(null)
                     appSettings.setAlpineInstalled(false)
                     appSettings.setUseAlpineEnvironment(true)
+                    appSettings.setWorkspaceMaxEnabled(false)
+                    appSettings.setOpenCodeModel("")
                     appSettings.setCachedEngineVersion(EngineUpdateManager.CURRENT_ENGINE_VERSION)
                     _isAlpineInstalled.value = false
+                    openCodeInstallManager.refreshStatus()
 
                     ChatLogger.getInstance(app).clear()
                     updateManager.clearUpdateState()

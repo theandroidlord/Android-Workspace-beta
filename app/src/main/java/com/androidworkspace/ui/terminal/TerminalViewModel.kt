@@ -166,6 +166,14 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
         TerminalSessionManager.switchSession(getApplication(), type)
     }
 
+    fun launchAlpineCommand(command: AlpineQuickCommand, workingDir: String? = null) {
+        TerminalSessionManager.launchAlpineCommand(
+            context = getApplication(),
+            command = command,
+            workingDir = workingDir
+        )
+    }
+
     fun killSession() {
         TerminalSessionManager.killCurrentSession()
     }
