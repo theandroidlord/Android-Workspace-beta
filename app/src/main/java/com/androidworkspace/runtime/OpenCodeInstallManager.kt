@@ -168,6 +168,10 @@ class OpenCodeInstallManager private constructor(private val context: Context) {
          * and writes via an atomic temp file -> final move.
          */
         internal fun extractBinaryFromTarGz(archive: File, destination: File): Boolean {
+            if (destination.path.split('/', '\\').any { it == ".." }) {
+                Log.e(TAG, "Tar-Slip detected: unsafe destination path ${destination.path}")
+                return false
+            }
             val targetDir = destination.parentFile ?: return false
             if (!targetDir.exists()) {
                 targetDir.mkdirs()
