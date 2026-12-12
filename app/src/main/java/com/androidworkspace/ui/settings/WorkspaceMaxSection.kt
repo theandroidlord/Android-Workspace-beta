@@ -37,6 +37,8 @@ import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -80,10 +82,15 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.androidworkspace.runtime.CodexInstallState
+import com.androidworkspace.runtime.CopilotInstallState
 import com.androidworkspace.runtime.OpenCodeInstallState
 import com.androidworkspace.service.EngineType
 import com.androidworkspace.ui.components.LoadingMorphIndicator
@@ -125,6 +132,24 @@ fun WorkspaceMaxSection(
     onInstallOpenCode: () -> Unit,
     onUninstallOpenCode: () -> Unit,
     onOpenAlpineCommand: (AlpineQuickCommand) -> Unit,
+    onOpenOpenCodeLogin: () -> Unit = { onOpenAlpineCommand(AlpineQuickCommand.OPENCODE_AUTH) },
+    openCodeAuthCount: Int = 0,
+    codexModel: String = "",
+    codexInstallState: CodexInstallState = CodexInstallState.NotInstalled,
+    codexAuthPreview: String? = null,
+    onCodexModelChange: (String) -> Unit = {},
+    onInstallCodex: () -> Unit = {},
+    onUninstallCodex: () -> Unit = {},
+    onSaveCodexApiKey: (String, (Result<Unit>) -> Unit) -> Unit = { _, cb -> cb(Result.success(Unit)) },
+    onClearCodexAuth: ((Result<Unit>) -> Unit) -> Unit = { cb -> cb(Result.success(Unit)) },
+    copilotModel: String = "",
+    copilotInstallState: CopilotInstallState = CopilotInstallState.NotInstalled,
+    copilotAuthPreview: String? = null,
+    onCopilotModelChange: (String) -> Unit = {},
+    onInstallCopilot: () -> Unit = {},
+    onUninstallCopilot: () -> Unit = {},
+    onSaveCopilotToken: (String, (Result<Unit>) -> Unit) -> Unit = { _, cb -> cb(Result.success(Unit)) },
+    onClearCopilotAuth: ((Result<Unit>) -> Unit) -> Unit = { cb -> cb(Result.success(Unit)) },
     modifier: Modifier = Modifier
 ) {
     val reducedMotion = LocalReducedMotion.current
@@ -259,11 +284,17 @@ fun WorkspaceMaxSection(
                     ActiveEngineSelectorCard(
                         selectedEngine = selectedEngine,
                         openCodeInstallState = openCodeInstallState,
+                        codexInstallState = codexInstallState,
+                        copilotInstallState = copilotInstallState,
                         showInstallGuidance = showInstallGuidance,
                         onSelectEngine = { engine ->
-                            if (engine == EngineType.OPENCODE &&
-                                openCodeInstallState !is OpenCodeInstallState.Ready
-                            ) {
+                            val isReady = when (engine) {
+                                EngineType.AGY -> true
+                                EngineType.OPENCODE -> openCodeInstallState is OpenCodeInstallState.Ready
+                                EngineType.CODEX -> codexInstallState is CodexInstallState.Ready
+                                EngineType.COPILOT -> copilotInstallState is CopilotInstallState.Ready
+                            }
+                            if (!isReady) {
                                 showInstallGuidance = true
                             } else {
                                 showInstallGuidance = false
@@ -284,23 +315,74 @@ fun WorkspaceMaxSection(
                         onOpenCodeModelChange = onOpenCodeModelChange,
                         onInstallOpenCode = onInstallOpenCode,
                         onRequestUninstall = { showRemoveConfirmDialog = true },
-                        onOpenAlpineCommand = onOpenAlpineCommand
+                        onOpenAlpineCommand = onOpenAlpineCommand,
+                        onOpenOpenCodeLogin = onOpenOpenCodeLogin,
+                        openCodeAuthCount = openCodeAuthCount
                     )
 
-                    // 3. Codex — Upcoming
-                    UpcomingEngineRow(
+                    // 3. Codex CLI runtime card
+                    SimpleCliRuntimeCard(
                         icon = Icons.Default.Terminal,
                         title = "Codex",
-                        subtitle = "OpenAI coding agent integration",
-                        shape = MiddleGroupShape
+                        subtitle = "OpenAI coding agent (codex exec --json)",
+                        shape = MiddleGroupShape,
+                        isDark = isDark,
+                        isReady = codexInstallState is CodexInstallState.Ready,
+                        isInstalling = codexInstallState is CodexInstallState.Downloading || codexInstallState is CodexInstallState.Extracting,
+                        installProgress = when (codexInstallState) {
+                            is CodexInstallState.Downloading -> codexInstallState.progress
+                            is CodexInstallState.Extracting -> codexInstallState.progress
+                            else -> 0f
+                        },
+                        installStatusLabel = when (codexInstallState) {
+                            is CodexInstallState.Ready -> codexInstallState.version
+                            is CodexInstallState.Downloading -> codexInstallState.phaseLabel
+                            is CodexInstallState.Extracting -> codexInstallState.statusLabel
+                            is CodexInstallState.Error -> codexInstallState.message
+                            is CodexInstallState.NotInstalled -> "Not installed"
+                        },
+                        errorMessage = (codexInstallState as? CodexInstallState.Error)?.message,
+                        model = codexModel,
+                        modelPlaceholder = "e.g. o3 or gpt-5",
+                        authPreview = codexAuthPreview,
+                        authDialogTitle = "Codex API Key",
+                        authDialogHint = "Enter your OpenAI / Codex API key from platform.openai.com.",
+                        authKeyPlaceholder = "sk-...",
+                        onModelChange = onCodexModelChange,
+                        onInstall = onInstallCodex,
+                        onUninstall = onUninstallCodex,
+                        onSaveSecret = onSaveCodexApiKey,
+                        onClearSecret = onClearCodexAuth
                     )
 
-                    // 4. Co-pilot — Upcoming
-                    UpcomingEngineRow(
+                    // 4. GitHub Copilot CLI runtime card
+                    SimpleCliRuntimeCard(
                         icon = Icons.Default.Code,
                         title = "Co-pilot",
-                        subtitle = "GitHub coding assistant integration",
-                        shape = LastGroupShape
+                        subtitle = "GitHub Copilot CLI (@github/copilot)",
+                        shape = LastGroupShape,
+                        isDark = isDark,
+                        isReady = copilotInstallState is CopilotInstallState.Ready,
+                        isInstalling = copilotInstallState is CopilotInstallState.Installing,
+                        installProgress = (copilotInstallState as? CopilotInstallState.Installing)?.progress ?: 0f,
+                        installStatusLabel = when (copilotInstallState) {
+                            is CopilotInstallState.Ready -> copilotInstallState.version
+                            is CopilotInstallState.Installing -> copilotInstallState.phaseLabel
+                            is CopilotInstallState.Error -> copilotInstallState.message
+                            is CopilotInstallState.NotInstalled -> "Not installed"
+                        },
+                        errorMessage = (copilotInstallState as? CopilotInstallState.Error)?.message,
+                        model = copilotModel,
+                        modelPlaceholder = "e.g. gpt-5 or claude-sonnet-4",
+                        authPreview = copilotAuthPreview,
+                        authDialogTitle = "GitHub Copilot Token",
+                        authDialogHint = "Enter a GitHub Personal Access Token (Copilot Requests permission).",
+                        authKeyPlaceholder = "ghp_... or github_pat_...",
+                        onModelChange = onCopilotModelChange,
+                        onInstall = onInstallCopilot,
+                        onUninstall = onUninstallCopilot,
+                        onSaveSecret = onSaveCopilotToken,
+                        onClearSecret = onClearCopilotAuth
                     )
                 }
             }
@@ -346,11 +428,15 @@ fun WorkspaceMaxSection(
 private fun ActiveEngineSelectorCard(
     selectedEngine: EngineType,
     openCodeInstallState: OpenCodeInstallState,
+    codexInstallState: CodexInstallState,
+    copilotInstallState: CopilotInstallState,
     showInstallGuidance: Boolean,
     onSelectEngine: (EngineType) -> Unit,
     onInstallOpenCode: () -> Unit
 ) {
     val isOpenCodeReady = openCodeInstallState is OpenCodeInstallState.Ready
+    val isCodexReady = codexInstallState is CodexInstallState.Ready
+    val isCopilotReady = copilotInstallState is CopilotInstallState.Ready
     Surface(
         shape = FirstGroupShape,
         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -372,7 +458,9 @@ private fun ActiveEngineSelectorCard(
 
             val engineOptions = listOf(
                 EngineType.AGY to "Agya",
-                EngineType.OPENCODE to "OpenCode"
+                EngineType.OPENCODE to "OpenCode",
+                EngineType.CODEX to "Codex",
+                EngineType.COPILOT to "Copilot"
             )
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                 engineOptions.forEachIndexed { index, (engine, label) ->
@@ -387,7 +475,7 @@ private fun ActiveEngineSelectorCard(
                     ) {
                         Text(
                             text = label,
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelSmall,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -396,7 +484,10 @@ private fun ActiveEngineSelectorCard(
             }
 
             AnimatedVisibility(
-                visible = (showInstallGuidance || selectedEngine == EngineType.OPENCODE) && !isOpenCodeReady,
+                visible = (showInstallGuidance && (!isOpenCodeReady || !isCodexReady || !isCopilotReady)) ||
+                    (selectedEngine == EngineType.OPENCODE && !isOpenCodeReady) ||
+                    (selectedEngine == EngineType.CODEX && !isCodexReady) ||
+                    (selectedEngine == EngineType.COPILOT && !isCopilotReady),
                 enter = expandVertically(AgyMotion.cardMorphIntSize()) + fadeIn(AgyMotion.subtleFadeSpec()),
                 exit = shrinkVertically(AgyMotion.cardMorphIntSize()) + fadeOut(AgyMotion.subtleFadeSpec())
             ) {
@@ -416,12 +507,17 @@ private fun ActiveEngineSelectorCard(
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(18.dp)
                         )
-                        val guidanceText = when (openCodeInstallState) {
-                            is OpenCodeInstallState.Downloading,
-                            is OpenCodeInstallState.Extracting ->
+                        val guidanceText = when {
+                            !isOpenCodeReady && (openCodeInstallState is OpenCodeInstallState.Downloading ||
+                                openCodeInstallState is OpenCodeInstallState.Extracting) ->
                                 "OpenCode is currently installing. You can select it once setup finishes."
+                            !isCodexReady && (codexInstallState is CodexInstallState.Downloading ||
+                                codexInstallState is CodexInstallState.Extracting) ->
+                                "Codex is currently installing. You can select it once setup finishes."
+                            !isCopilotReady && copilotInstallState is CopilotInstallState.Installing ->
+                                "GitHub Copilot CLI is currently installing. You can select it once setup finishes."
                             else ->
-                                "Install the OpenCode CLI runtime below before switching to OpenCode."
+                                "Install the selected CLI runtime below before switching to it."
                         }
                         Text(
                             text = guidanceText,
@@ -429,8 +525,9 @@ private fun ActiveEngineSelectorCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f)
                         )
-                        if (openCodeInstallState is OpenCodeInstallState.NotInstalled ||
-                            openCodeInstallState is OpenCodeInstallState.Error
+                        if (!isOpenCodeReady && (openCodeInstallState is OpenCodeInstallState.NotInstalled ||
+                            openCodeInstallState is OpenCodeInstallState.Error) &&
+                            selectedEngine == EngineType.OPENCODE
                         ) {
                             TextButton(
                                 onClick = onInstallOpenCode,
@@ -454,7 +551,9 @@ private fun OpenCodeRuntimeCard(
     onOpenCodeModelChange: (String) -> Unit,
     onInstallOpenCode: () -> Unit,
     onRequestUninstall: () -> Unit,
-    onOpenAlpineCommand: (AlpineQuickCommand) -> Unit
+    onOpenAlpineCommand: (AlpineQuickCommand) -> Unit,
+    onOpenOpenCodeLogin: () -> Unit,
+    openCodeAuthCount: Int
 ) {
     Surface(
         shape = MiddleGroupShape,
@@ -809,7 +908,7 @@ private fun OpenCodeRuntimeCard(
                         FilledTonalButton(
                             onClick = {
                                 commitDraftModel()
-                                onOpenAlpineCommand(AlpineQuickCommand.OPENCODE_AUTH)
+                                onOpenOpenCodeLogin()
                             },
                             shape = CircleShape,
                             modifier = Modifier
@@ -823,7 +922,11 @@ private fun OpenCodeRuntimeCard(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Configure auth",
+                                text = if (openCodeAuthCount > 0) {
+                                    "Sign In ($openCodeAuthCount)"
+                                } else {
+                                    "Sign In / Auth"
+                                },
                                 style = MaterialTheme.typography.labelMedium,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
@@ -908,56 +1011,314 @@ private fun OpenCodeRuntimeCard(
 }
 
 @Composable
-private fun UpcomingEngineRow(
+private fun SimpleCliRuntimeCard(
     icon: ImageVector,
     title: String,
     subtitle: String,
-    shape: RoundedCornerShape
+    shape: RoundedCornerShape,
+    isDark: Boolean,
+    isReady: Boolean,
+    isInstalling: Boolean,
+    installProgress: Float,
+    installStatusLabel: String,
+    errorMessage: String?,
+    model: String,
+    modelPlaceholder: String,
+    authPreview: String?,
+    authDialogTitle: String,
+    authDialogHint: String,
+    authKeyPlaceholder: String,
+    onModelChange: (String) -> Unit,
+    onInstall: () -> Unit,
+    onUninstall: () -> Unit,
+    onSaveSecret: (String, (Result<Unit>) -> Unit) -> Unit,
+    onClearSecret: ((Result<Unit>) -> Unit) -> Unit
 ) {
+    val focusManager = LocalFocusManager.current
+    var draftModel by remember(model) { mutableStateOf(model) }
+    var showAuthDialog by rememberSaveable { mutableStateOf(false) }
+
     Surface(
         shape = shape,
         color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = 56.dp)
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                .animateContentSize(animationSpec = AgyMotion.cardMorphIntSize())
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp)
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (isReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = when {
+                        isReady -> semanticSuccessContainerColor(isDark)
+                        errorMessage != null -> MaterialTheme.colorScheme.errorContainer
+                        else -> MaterialTheme.colorScheme.surfaceContainerHighest
+                    }
+                ) {
+                    Text(
+                        text = when {
+                            isReady -> "Ready"
+                            isInstalling -> "Installing"
+                            errorMessage != null -> "Error"
+                            else -> "Not installed"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = when {
+                            isReady -> onSemanticSuccessContainerColor(isDark)
+                            errorMessage != null -> MaterialTheme.colorScheme.onErrorContainer
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            if (isInstalling) {
+                LinearProgressIndicator(
+                    progress = { installProgress.coerceIn(0f, 1f) },
+                    strokeCap = StrokeCap.Round,
+                    modifier = Modifier.fillMaxWidth()
                 )
                 Text(
-                    text = subtitle,
+                    text = installStatusLabel,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-            }
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHighest
-            ) {
-                Text(
-                    text = "Upcoming",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+            } else if (!isReady) {
+                if (!errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                Button(
+                    onClick = onInstall,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CloudDownload,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(if (errorMessage != null) "Retry install" else "Install $title")
+                }
+            } else {
+                OutlinedTextField(
+                    value = draftModel,
+                    onValueChange = { draftModel = it },
+                    label = { Text("Default model (optional)") },
+                    placeholder = { Text(modelPlaceholder) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            onModelChange(draftModel.trim())
+                            focusManager.clearFocus()
+                        }
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { state ->
+                            if (!state.isFocused && draftModel.trim() != model) {
+                                onModelChange(draftModel.trim())
+                            }
+                        }
                 )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = { showAuthDialog = true },
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Key,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (authPreview != null) "Signed In ($authPreview)" else "Sign In / Key",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onUninstall,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error
+                        ),
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.DeleteOutline,
+                            contentDescription = "Remove $title",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
             }
         }
     }
+
+    if (showAuthDialog) {
+        CliTokenAuthDialog(
+            title = authDialogTitle,
+            hint = authDialogHint,
+            placeholder = authKeyPlaceholder,
+            existingPreview = authPreview,
+            onDismiss = { showAuthDialog = false },
+            onSave = { secret, onDone ->
+                onSaveSecret(secret) { res ->
+                    if (res.isSuccess) showAuthDialog = false
+                    onDone(res)
+                }
+            },
+            onClear = { onDone ->
+                onClearSecret { res ->
+                    if (res.isSuccess) showAuthDialog = false
+                    onDone(res)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun CliTokenAuthDialog(
+    title: String,
+    hint: String,
+    placeholder: String,
+    existingPreview: String?,
+    onDismiss: () -> Unit,
+    onSave: (String, (Result<Unit>) -> Unit) -> Unit,
+    onClear: ((Result<Unit>) -> Unit) -> Unit
+) {
+    var secretInput by remember { mutableStateOf("") }
+    var isVisible by remember { mutableStateOf(false) }
+    var errorText by remember { mutableStateOf<String?>(null) }
+    var isBusy by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = { if (!isBusy) onDismiss() },
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = hint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (!existingPreview.isNullOrBlank()) {
+                    Text(
+                        text = "Current: $existingPreview",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                OutlinedTextField(
+                    value = secretInput,
+                    onValueChange = {
+                        secretInput = it
+                        errorText = null
+                    },
+                    enabled = !isBusy,
+                    label = { Text("API Key / Token") },
+                    placeholder = { Text(placeholder) },
+                    singleLine = true,
+                    isError = errorText != null,
+                    supportingText = errorText?.let { msg -> { Text(msg) } },
+                    visualTransformation = if (isVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        imeAction = ImeAction.Done
+                    ),
+                    trailingIcon = {
+                        IconButton(onClick = { isVisible = !isVisible }) {
+                            Icon(
+                                imageVector = if (isVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = if (isVisible) "Hide" else "Show"
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !isBusy && secretInput.isNotBlank(),
+                onClick = {
+                    isBusy = true
+                    onSave(secretInput) { res ->
+                        isBusy = false
+                        res.onFailure { errorText = it.message ?: "Failed to save" }
+                    }
+                }
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (!existingPreview.isNullOrBlank()) {
+                    TextButton(
+                        enabled = !isBusy,
+                        onClick = {
+                            isBusy = true
+                            onClear { res ->
+                                isBusy = false
+                                res.onFailure { errorText = it.message ?: "Failed to clear" }
+                            }
+                        }
+                    ) {
+                        Text("Sign Out", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                TextButton(enabled = !isBusy, onClick = onDismiss) {
+                    Text("Cancel")
+                }
+            }
+        }
+    )
 }

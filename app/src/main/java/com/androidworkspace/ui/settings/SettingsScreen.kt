@@ -127,7 +127,9 @@ fun SettingsScreen(
     onOpenDrawer: (() -> Unit)? = null,
     onOpenAuth: () -> Unit = {},
     onOpenAbout: () -> Unit = {},
-    onOpenAlpineCommand: (AlpineQuickCommand) -> Unit = {}
+    onOpenAlpineCommand: (AlpineQuickCommand) -> Unit = {},
+    openOpenCodeLogin: Boolean = false,
+    onOpenCodeLoginHandled: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val permissionMode by settingsViewModel.permissionMode.collectAsState()
@@ -163,6 +165,13 @@ fun SettingsScreen(
     val selectedEngine by settingsViewModel.selectedEngine.collectAsState()
     val openCodeModel by settingsViewModel.openCodeModel.collectAsState()
     val openCodeInstallState by settingsViewModel.openCodeInstallState.collectAsState()
+    val openCodeAuthEntries by settingsViewModel.openCodeAuthEntries.collectAsState()
+    val codexModel by settingsViewModel.codexModel.collectAsState()
+    val codexInstallState by settingsViewModel.codexInstallState.collectAsState()
+    val codexAuthPreview by settingsViewModel.codexAuthPreview.collectAsState()
+    val copilotModel by settingsViewModel.copilotModel.collectAsState()
+    val copilotInstallState by settingsViewModel.copilotInstallState.collectAsState()
+    val copilotAuthPreview by settingsViewModel.copilotAuthPreview.collectAsState()
 
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
@@ -195,12 +204,47 @@ fun SettingsScreen(
     var showClearCacheConfirmDialog by rememberSaveable { mutableStateOf(false) }
     var showAlpineResetDialog by rememberSaveable { mutableStateOf(false) }
     var showDiagnosticsScreen by rememberSaveable { mutableStateOf(false) }
+    var showOpenCodeLoginScreen by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(openOpenCodeLogin) {
+        if (openOpenCodeLogin) {
+            showOpenCodeLoginScreen = true
+            onOpenCodeLoginHandled()
+        }
+    }
 
     if (showDiagnosticsScreen) {
         BackHandler(enabled = !isDrawerOpen) { showDiagnosticsScreen = false }
         DiagnosticsScreen(
             modifier = modifier,
             onBack = { showDiagnosticsScreen = false }
+        )
+        return
+    }
+
+    if (showOpenCodeLoginScreen) {
+        BackHandler(enabled = !isDrawerOpen) { showOpenCodeLoginScreen = false }
+        OpenCodeLoginScreen(
+            openCodeInstallState = openCodeInstallState,
+            authEntries = openCodeAuthEntries,
+            openCodeModel = openCodeModel,
+            onBack = { showOpenCodeLoginScreen = false },
+            onRefresh = { settingsViewModel.refreshOpenCodeStatus() },
+            onInstallOpenCode = { settingsViewModel.installOpenCode() },
+            onSaveApiKey = { providerId, apiKey, onResult ->
+                settingsViewModel.saveOpenCodeApiKey(providerId, apiKey, onResult)
+            },
+            onRemoveProvider = { providerId, onResult ->
+                settingsViewModel.removeOpenCodeProvider(providerId, onResult)
+            },
+            onClearAllProviders = { onResult ->
+                settingsViewModel.clearAllOpenCodeProviders(onResult)
+            },
+            onOpenTerminalAuth = {
+                showOpenCodeLoginScreen = false
+                onOpenAlpineCommand(AlpineQuickCommand.OPENCODE_AUTH)
+            },
+            modifier = modifier
         )
         return
     }
@@ -268,14 +312,23 @@ fun SettingsScreen(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    val isOpenCodeActive = selectedEngine == EngineType.OPENCODE
+                    val isCodexActive = selectedEngine == EngineType.CODEX
+                    val isCopilotActive = selectedEngine == EngineType.COPILOT
+                    val isSignedInForActiveEngine = when (selectedEngine) {
+                        EngineType.OPENCODE -> openCodeAuthEntries.isNotEmpty()
+                        EngineType.CODEX -> !codexAuthPreview.isNullOrBlank()
+                        EngineType.COPILOT -> !copilotAuthPreview.isNullOrBlank()
+                        EngineType.AGY -> hasGoogleCredentials
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Icon(
-                            imageVector = if (hasGoogleCredentials) Icons.Default.CheckCircle else Icons.Default.Lock,
+                            imageVector = if (isSignedInForActiveEngine) Icons.Default.CheckCircle else Icons.Default.Lock,
                             contentDescription = null,
-                            tint = if (hasGoogleCredentials) {
+                            tint = if (isSignedInForActiveEngine) {
                                 MaterialTheme.colorScheme.primary
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
@@ -283,16 +336,29 @@ fun SettingsScreen(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (hasGoogleCredentials) "Signed in" else "Not signed in",
+                                text = if (isSignedInForActiveEngine) "Signed in" else "Not signed in",
                                 style = MaterialTheme.typography.bodyLarge,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = if (hasGoogleCredentials) {
-                                    "Google credentials are saved on this device"
-                                } else {
-                                    "Sign in with your Google account to authenticate the CLI"
+                                text = when {
+                                    isOpenCodeActive && openCodeAuthEntries.isNotEmpty() ->
+                                        "${openCodeAuthEntries.size} OpenCode provider${if (openCodeAuthEntries.size == 1) "" else "s"} connected"
+                                    isOpenCodeActive ->
+                                        "Connect an AI provider to authenticate OpenCode"
+                                    isCodexActive && !codexAuthPreview.isNullOrBlank() ->
+                                        "Codex API key configured ($codexAuthPreview)"
+                                    isCodexActive ->
+                                        "Configure your Codex API key in Workspace Max below"
+                                    isCopilotActive && !copilotAuthPreview.isNullOrBlank() ->
+                                        "Copilot token configured ($copilotAuthPreview)"
+                                    isCopilotActive ->
+                                        "Configure your GitHub Copilot token in Workspace Max below"
+                                    hasGoogleCredentials ->
+                                        "Google credentials are saved on this device"
+                                    else ->
+                                        "Sign in with your Google account to authenticate the CLI"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -300,17 +366,29 @@ fun SettingsScreen(
                         }
                     }
 
-                    FilledTonalButton(
-                        onClick = onOpenAuth,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = 48.dp)
-                    ) {
-                        Text(
-                            text = "Sign In / Re-authenticate",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    if (selectedEngine == EngineType.AGY || isOpenCodeActive) {
+                        FilledTonalButton(
+                            onClick = {
+                                if (isOpenCodeActive) {
+                                    showOpenCodeLoginScreen = true
+                                } else {
+                                    onOpenAuth()
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            Text(
+                                text = if (isOpenCodeActive) {
+                                    "Manage OpenCode Sign In"
+                                } else {
+                                    "Sign In / Re-authenticate"
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -345,7 +423,49 @@ fun SettingsScreen(
                         }
                     }
                 },
-                onOpenAlpineCommand = onOpenAlpineCommand
+                onOpenAlpineCommand = onOpenAlpineCommand,
+                onOpenOpenCodeLogin = { showOpenCodeLoginScreen = true },
+                openCodeAuthCount = openCodeAuthEntries.size,
+                codexModel = codexModel,
+                codexInstallState = codexInstallState,
+                codexAuthPreview = codexAuthPreview,
+                onCodexModelChange = { settingsViewModel.setCodexModel(it) },
+                onInstallCodex = {
+                    settingsViewModel.installCodex { success ->
+                        scope.launch {
+                            snackbarHostState.showSnackbar(
+                                if (success) "Codex CLI installed" else "Codex installation failed"
+                            )
+                        }
+                    }
+                },
+                onUninstallCodex = {
+                    settingsViewModel.uninstallCodex {
+                        scope.launch { snackbarHostState.showSnackbar("Codex CLI removed") }
+                    }
+                },
+                onSaveCodexApiKey = { key, onResult -> settingsViewModel.saveCodexApiKey(key, onResult) },
+                onClearCodexAuth = { onResult -> settingsViewModel.clearCodexAuth(onResult) },
+                copilotModel = copilotModel,
+                copilotInstallState = copilotInstallState,
+                copilotAuthPreview = copilotAuthPreview,
+                onCopilotModelChange = { settingsViewModel.setCopilotModel(it) },
+                onInstallCopilot = {
+                    settingsViewModel.installCopilot { success ->
+                        scope.launch {
+                            snackbarHostState.showSnackbar(
+                                if (success) "GitHub Copilot CLI installed" else "Copilot installation failed"
+                            )
+                        }
+                    }
+                },
+                onUninstallCopilot = {
+                    settingsViewModel.uninstallCopilot {
+                        scope.launch { snackbarHostState.showSnackbar("GitHub Copilot CLI removed") }
+                    }
+                },
+                onSaveCopilotToken = { tok, onResult -> settingsViewModel.saveCopilotToken(tok, onResult) },
+                onClearCopilotAuth = { onResult -> settingsViewModel.clearCopilotAuth(onResult) }
             )
 
             // Appearance & Theme

@@ -102,6 +102,7 @@ import com.androidworkspace.ui.chat.ChatScreen
 import com.androidworkspace.ui.chat.ChatViewModel
 import com.androidworkspace.ui.chat.LiveVoiceOverlay
 import com.androidworkspace.ui.chat.MinimizedVoiceFloatingPill
+import com.androidworkspace.ui.components.EngineSwitchingOverlay
 import com.androidworkspace.ui.settings.AboutDialog
 import com.androidworkspace.ui.settings.SettingsScreen
 import com.androidworkspace.ui.settings.SettingsViewModel
@@ -872,6 +873,13 @@ private fun MainTabContent(
     modifier: Modifier = Modifier
 ) {
     Box(modifier = modifier.fillMaxSize()) {
+        val openCodeLoginRequested by chatViewModel.openCodeLoginRequested.collectAsState()
+        val engineSwitchState by chatViewModel.engineSwitchState.collectAsState()
+        LaunchedEffect(openCodeLoginRequested) {
+            if (openCodeLoginRequested) {
+                onSelectTab(AppTab.SETTINGS)
+            }
+        }
         val reducedMotion = LocalReducedMotion.current
         AnimatedContent(
             targetState = currentTab,
@@ -989,10 +997,13 @@ private fun MainTabContent(
                             onSelectTab(AppTab.TERMINAL)
                         },
                         isDrawerOpen = isDrawerOpen,
-                        onOpenDrawer = onOpenDrawer
+                        onOpenDrawer = onOpenDrawer,
+                        openOpenCodeLogin = openCodeLoginRequested,
+                        onOpenCodeLoginHandled = { chatViewModel.consumeOpenCodeLoginRequest() }
                     )
                 }
             }
         }
+        EngineSwitchingOverlay(switchState = engineSwitchState)
     }
 }

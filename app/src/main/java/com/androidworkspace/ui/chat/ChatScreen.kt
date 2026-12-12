@@ -391,7 +391,11 @@ fun ChatScreen(
     val workspaceMaxEnabled by viewModel.workspaceMaxEnabled.collectAsState()
     val selectedEngine by viewModel.selectedEngine.collectAsState()
     val openCodeModel by viewModel.openCodeModel.collectAsState()
+    val codexModel by viewModel.codexModel.collectAsState()
+    val copilotModel by viewModel.copilotModel.collectAsState()
     val openCodeInstallState by viewModel.openCodeInstallState.collectAsState()
+    val codexInstallState by viewModel.codexInstallState.collectAsState()
+    val copilotInstallState by viewModel.copilotInstallState.collectAsState()
     val reasoningEffort by appSettings.reasoningEffort.collectAsState()
     val showLoggerButton by viewModel.showLoggerButton.collectAsState()
     val showTerminalButton by viewModel.showTerminalButton.collectAsState()
@@ -1039,7 +1043,7 @@ fun ChatScreen(
                     event.isShiftPressed &&
                     !event.isCtrlPressed &&
                     !event.isAltPressed &&
-                    selectedEngine != EngineType.OPENCODE
+                    !selectedEngine.isExternalCli
                 ) {
                     viewModel.cycleExecutionMode()
                     true
@@ -1059,17 +1063,23 @@ fun ChatScreen(
             title = {
                 val activeModelLabel = (dynamicAvailableModels + dynamicUnavailableModels)
                     .firstOrNull { it.id == selectedModel }?.displayName ?: selectedModel
-                val isOpenCodeEngine = selectedEngine == EngineType.OPENCODE
-                val pillPrimaryText = if (isOpenCodeEngine) {
-                    openCodeModel.ifBlank { "OpenCode" }
+                val activeCliModel = when (selectedEngine) {
+                    EngineType.OPENCODE -> openCodeModel
+                    EngineType.CODEX -> codexModel
+                    EngineType.COPILOT -> copilotModel
+                    EngineType.AGY -> ""
+                }
+                val isExternalEngine = selectedEngine.isExternalCli
+                val pillPrimaryText = if (isExternalEngine) {
+                    activeCliModel.ifBlank { selectedEngine.displayName }
                 } else {
                     activeModelLabel
                 }
-                val pillDescription = if (isOpenCodeEngine) {
-                    if (openCodeModel.isNotBlank()) {
-                        "AI Engine: OpenCode, Model: $openCodeModel"
+                val pillDescription = if (isExternalEngine) {
+                    if (activeCliModel.isNotBlank()) {
+                        "AI Engine: ${selectedEngine.displayName}, Model: $activeCliModel"
                     } else {
-                        "AI Engine: OpenCode"
+                        "AI Engine: ${selectedEngine.displayName}"
                     }
                 } else {
                     "AI Model: $activeModelLabel"
@@ -1497,8 +1507,13 @@ fun ChatScreen(
                     if (isGenerating && (messages.isEmpty() || messages.lastOrNull() is com.androidworkspace.model.ChatMessage.User || ((messages.lastOrNull() as? com.androidworkspace.model.ChatMessage.Agent)?.content?.isBlank() == true))) {
                         item(key = "deep_thinking_indicator") {
                             ThinkingIndicatorBubble(
-                                modelName = if (selectedEngine == EngineType.OPENCODE) {
-                                    openCodeModel.ifBlank { "OpenCode" }
+                                modelName = if (selectedEngine.isExternalCli) {
+                                    when (selectedEngine) {
+                                        EngineType.OPENCODE -> openCodeModel.ifBlank { "OpenCode" }
+                                        EngineType.CODEX -> codexModel.ifBlank { "Codex" }
+                                        EngineType.COPILOT -> copilotModel.ifBlank { "Copilot" }
+                                        EngineType.AGY -> selectedModel
+                                    }
                                 } else {
                                     selectedModel
                                 },
@@ -1635,7 +1650,7 @@ fun ChatScreen(
             }
 
             AnimatedVisibility(
-                visible = selectedEngine != EngineType.OPENCODE && isOfflineMode && conversationId.isNullOrBlank(),
+                visible = !selectedEngine.isExternalCli && isOfflineMode && conversationId.isNullOrBlank(),
                 enter = fadeIn() + expandVertically(),
                 exit = fadeOut() + shrinkVertically()
             ) {
@@ -1680,8 +1695,14 @@ fun ChatScreen(
                 }
             }
 
+            val isSelectedCliReady = when (selectedEngine) {
+                EngineType.AGY -> true
+                EngineType.OPENCODE -> openCodeInstallState is OpenCodeInstallState.Ready
+                EngineType.CODEX -> codexInstallState is com.androidworkspace.runtime.CodexInstallState.Ready
+                EngineType.COPILOT -> copilotInstallState is com.androidworkspace.runtime.CopilotInstallState.Ready
+            }
             AnimatedVisibility(
-                visible = selectedEngine == EngineType.OPENCODE && openCodeInstallState !is OpenCodeInstallState.Ready,
+                visible = selectedEngine.isExternalCli && !isSelectedCliReady,
                 enter = fadeIn(AgyMotion.subtleFadeSpec()) + expandVertically(AgyMotion.cardMorphIntSize()),
                 exit = fadeOut(AgyMotion.subtleFadeSpec()) + shrinkVertically(AgyMotion.cardMorphIntSize())
             ) {
@@ -2834,8 +2855,8 @@ fun ChatScreen(
                                 ) {
                                     if (inputText.text.isEmpty()) {
                                         Text(
-                                            text = if (selectedEngine == EngineType.OPENCODE) {
-                                                "Ask OpenCode..."
+                                            text = if (selectedEngine.isExternalCli) {
+                                                "Ask ${selectedEngine.displayName}..."
                                             } else {
                                                 "Ask Agy..."
                                             },
@@ -2922,7 +2943,7 @@ fun ChatScreen(
                                 )
                             }
 
-                            if (selectedEngine != EngineType.OPENCODE) {
+                            if (!selectedEngine.isExternalCli) {
                                 // Execution Mode FilterChip
                                 val modeLabel = when (executionMode) {
                                     "accept-edits" -> "Edits"
@@ -3222,6 +3243,12 @@ fun ChatScreen(
             openCodeModel = openCodeModel,
             onUpdateOpenCodeModel = { viewModel.setOpenCodeModel(it) },
             openCodeInstallState = openCodeInstallState,
+            codexModel = codexModel,
+            onUpdateCodexModel = { viewModel.setCodexModel(it) },
+            codexInstallState = codexInstallState,
+            copilotModel = copilotModel,
+            onUpdateCopilotModel = { viewModel.setCopilotModel(it) },
+            copilotInstallState = copilotInstallState,
             onOpenSettings = onNavigateToSettings,
             workspaceMaxEnabled = workspaceMaxEnabled,
             onRefresh = { viewModel.refreshModels() },

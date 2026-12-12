@@ -14,9 +14,18 @@ import java.io.File
 /**
  * Active AI coding engine backend.
  */
-enum class EngineType(val id: String) {
-    AGY("agy"),
-    OPENCODE("opencode");
+enum class EngineType(
+    val id: String,
+    val displayName: String,
+    val badgeLabel: String
+) {
+    AGY("agy", "Agya", "PRO"),
+    OPENCODE("opencode", "OpenCode", "OPENCODE"),
+    CODEX("codex", "Codex", "CODEX"),
+    COPILOT("copilot", "Copilot", "COPILOT");
+
+    val isExternalCli: Boolean
+        get() = this != AGY
 
     companion object {
         fun fromId(id: String?): EngineType {
@@ -151,10 +160,21 @@ class AppSettings(private val context: Context) {
     )
     val openCodeModel: StateFlow<String> = _openCodeModel.asStateFlow()
 
+    private val _codexModel = MutableStateFlow(
+        prefs.getString(KEY_CODEX_MODEL, "")?.trim().orEmpty()
+    )
+    val codexModel: StateFlow<String> = _codexModel.asStateFlow()
+
+    private val _copilotModel = MutableStateFlow(
+        prefs.getString(KEY_COPILOT_MODEL, "")?.trim().orEmpty()
+    )
+    val copilotModel: StateFlow<String> = _copilotModel.asStateFlow()
+
     init {
         if (!_workspaceMaxEnabled.value) {
             _selectedEngine.value = EngineType.AGY
-            if (prefs.getString(KEY_SELECTED_ENGINE, null) == EngineType.OPENCODE.id) {
+            val storedEngine = EngineType.fromId(prefs.getString(KEY_SELECTED_ENGINE, null))
+            if (storedEngine.isExternalCli) {
                 prefs.edit().putString(KEY_SELECTED_ENGINE, EngineType.AGY.id).apply()
             }
         }
@@ -346,7 +366,7 @@ class AppSettings(private val context: Context) {
     }
 
     fun setSelectedEngine(engine: EngineType) {
-        if (engine == EngineType.OPENCODE && !_workspaceMaxEnabled.value) {
+        if (engine.isExternalCli && !_workspaceMaxEnabled.value) {
             return
         }
         val old = _selectedEngine.value
@@ -361,6 +381,29 @@ class AppSettings(private val context: Context) {
         prefs.edit().putString(KEY_OPENCODE_MODEL, trimmed).apply()
         _openCodeModel.value = trimmed
         ChatLogger.getInstance(context).logSettings("SET_OPENCODE_MODEL", "$old -> $trimmed")
+    }
+
+    fun setCodexModel(model: String) {
+        val trimmed = model.trim()
+        val old = _codexModel.value
+        prefs.edit().putString(KEY_CODEX_MODEL, trimmed).apply()
+        _codexModel.value = trimmed
+        ChatLogger.getInstance(context).logSettings("SET_CODEX_MODEL", "$old -> $trimmed")
+    }
+
+    fun setCopilotModel(model: String) {
+        val trimmed = model.trim()
+        val old = _copilotModel.value
+        prefs.edit().putString(KEY_COPILOT_MODEL, trimmed).apply()
+        _copilotModel.value = trimmed
+        ChatLogger.getInstance(context).logSettings("SET_COPILOT_MODEL", "$old -> $trimmed")
+    }
+
+    fun modelForEngine(engine: EngineType): String = when (engine) {
+        EngineType.AGY -> _selectedModel.value
+        EngineType.OPENCODE -> _openCodeModel.value
+        EngineType.CODEX -> _codexModel.value
+        EngineType.COPILOT -> _copilotModel.value
     }
 
     companion object {
@@ -394,6 +437,8 @@ class AppSettings(private val context: Context) {
         private const val KEY_WORKSPACE_MAX_ENABLED = "pref_workspace_max_enabled"
         private const val KEY_SELECTED_ENGINE = "selected_engine"
         private const val KEY_OPENCODE_MODEL = "opencode_model"
+        private const val KEY_CODEX_MODEL = "codex_model"
+        private const val KEY_COPILOT_MODEL = "copilot_model"
 
         const val DEFAULT_MODEL = "gemini-4-hydrogen-high"
         const val DEFAULT_EFFORT = "high"

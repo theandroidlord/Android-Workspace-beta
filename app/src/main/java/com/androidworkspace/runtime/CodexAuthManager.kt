@@ -1,0 +1,128 @@
+package com.androidworkspace.runtime
+
+import android.content.Context
+import org.json.JSONObject
+import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+
+/**
+ * Manages OpenAI Codex CLI credentials stored in `$HOME/.codex/auth.json`
+ * inside the Alpine rootfs.
+ */
+class CodexAuthManager(private val context: Context) {
+
+    fun getAuthFile(): File {
+        val alpineDir = AlpineManager.getInstance(context).alpineDir
+        return File(alpineDir, RELATIVE_AUTH_PATH)
+    }
+
+    fun hasCredentials(): Boolean = hasCredentials(getAuthFile())
+
+    fun getMaskedPreview(): String? = getMaskedPreview(getAuthFile())
+
+    fun saveApiKey(apiKey: String): Result<Unit> = saveApiKey(getAuthFile(), apiKey)
+
+    fun readApiKey(): String? = readApiKey(getAuthFile())
+
+    fun clearAuth(): Result<Unit> = clearAuth(getAuthFile())
+
+    companion object {
+        const val RELATIVE_AUTH_PATH = "root/.codex/auth.json"
+        private const val MIN_API_KEY_LENGTH = 8
+        private const val MAX_API_KEY_LENGTH = 512
+        private val lock = Any()
+
+        fun normalizeAndValidateApiKey(raw: String): String? {
+            val trimmed = raw.trim()
+            if (trimmed.length < MIN_API_KEY_LENGTH || trimmed.length > MAX_API_KEY_LENGTH) return null
+            if (trimmed.any { it == '\n' || it == '\r' || it == '\u0000' || it.isISOControl() }) {
+                return null
+            }
+            return trimmed
+        }
+
+        fun hasCredentials(authFile: File): Boolean = synchronized(lock) {
+            if (!authFile.exists() || !authFile.isFile) return false
+            val text = runCatching { authFile.readText(Charsets.UTF_8).trim() }.getOrNull().orEmpty()
+            if (text.isEmpty()) return false
+            val json = runCatching { JSONObject(text) }.getOrNull() ?: return false
+            json.optString("OPENAI_API_KEY", "").isNotBlank() ||
+                json.optJSONObject("tokens")?.optString("access_token", "")?.isNotBlank() == true
+        }
+
+        fun readApiKey(authFile: File): String? = synchronized(lock) {
+            if (!authFile.exists() || !authFile.isFile) return null
+            val text = runCatching { authFile.readText(Charsets.UTF_8).trim() }.getOrNull().orEmpty()
+            if (text.isEmpty()) return null
+            val json = runCatching { JSONObject(text) }.getOrNull() ?: return null
+            json.optString("OPENAI_API_KEY", "").ifBlank { null }
+        }
+
+        fun getMaskedPreview(authFile: File): String? = synchronized(lock) {
+            if (!authFile.exists() || !authFile.isFile) return null
+            val text = runCatching { authFile.readText(Charsets.UTF_8).trim() }.getOrNull().orEmpty()
+            if (text.isEmpty()) return null
+            val json = runCatching { JSONObject(text) }.getOrNull() ?: return null
+            val apiKey = json.optString("OPENAI_API_KEY", "")
+            if (apiKey.isNotBlank()) return OpenCodeAuthManager.maskSecret(apiKey)
+            val oauthToken = json.optJSONObject("tokens")?.optString("access_token", "").orEmpty()
+            if (oauthToken.isNotBlank()) return "ChatGPT OAuth"
+            return null
+        }
+
+        fun saveApiKey(authFile: File, apiKey: String): Result<Unit> {
+            val validKey = normalizeAndValidateApiKey(apiKey)
+                ?: return Result.failure(
+                    IllegalArgumentException("Invalid API key. Key must be $MIN_API_KEY_LENGTH–$MAX_API_KEY_LENGTH characters with no line breaks.")
+                )
+            return synchronized(lock) {
+                runCatching {
+                    val root = if (authFile.exists() && authFile.isFile) {
+                        val text = authFile.readText(Charsets.UTF_8).trim()
+                        if (text.isEmpty()) JSONObject() else JSONObject(text)
+                    } else {
+                        JSONObject()
+                    }
+                    root.put("OPENAI_API_KEY", validKey)
+                    writeAtomically(authFile, root)
+                }
+            }
+        }
+
+        fun clearAuth(authFile: File): Result<Unit> = synchronized(lock) {
+            runCatching {
+                if (authFile.exists() && !authFile.delete()) {
+                    error("Failed to remove Codex credentials")
+                }
+            }
+        }
+
+        private fun writeAtomically(authFile: File, root: JSONObject) {
+            val parent = authFile.parentFile ?: error("Auth file has no parent")
+            if (!parent.exists() && !parent.mkdirs()) {
+                error("Failed to create Codex auth directory")
+            }
+            parent.setReadable(false, false); parent.setReadable(true, true)
+            parent.setWritable(false, false); parent.setWritable(true, true)
+            parent.setExecutable(false, false); parent.setExecutable(true, true)
+
+            val tmp = File(parent, "${authFile.name}.tmp.${System.nanoTime()}")
+            try {
+                tmp.writeText(root.toString(2) + "\n", Charsets.UTF_8)
+                tmp.setReadable(false, false); tmp.setReadable(true, true)
+                tmp.setWritable(false, false); tmp.setWritable(true, true)
+                try {
+                    Files.move(tmp.toPath(), authFile.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+                } catch (_: AtomicMoveNotSupportedException) {
+                    Files.move(tmp.toPath(), authFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                }
+                authFile.setReadable(false, false); authFile.setReadable(true, true)
+                authFile.setWritable(false, false); authFile.setWritable(true, true)
+            } finally {
+                if (tmp.exists()) tmp.delete()
+            }
+        }
+    }
+}

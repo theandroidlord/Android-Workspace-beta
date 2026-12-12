@@ -14,6 +14,8 @@ import com.androidworkspace.model.parseChecklistSteps
 import com.androidworkspace.ui.chat.ActionResolver
 import com.androidworkspace.runtime.AuthEvent
 import com.androidworkspace.runtime.AuthManager
+import com.androidworkspace.runtime.CodexInstallManager
+import com.androidworkspace.runtime.CopilotInstallManager
 import com.androidworkspace.runtime.DynamicModelRepository
 import com.androidworkspace.runtime.EnvironmentBootstrapper
 import com.androidworkspace.runtime.GlibcSymlinkManager
@@ -251,9 +253,22 @@ class StreamJsonManager private constructor(
     @Volatile private var deferredEngineSwitchPending: Boolean = false
     @Volatile private var activeEngineType: EngineType = AppSettings.getInstance(context).selectedEngine.value
     @Volatile private var activeOpenCodeSessionId: String? = null
+    @Volatile private var activeCodexThreadId: String? = null
+    @Volatile private var activeCopilotSessionId: String? = null
     private val openCodeAdapter by lazy { OpenCodeStreamAdapter(context) }
+    private val codexAdapter by lazy { CodexStreamAdapter(context) }
+    private val copilotAdapter by lazy { CopilotStreamAdapter(context) }
     private var openCodeTurnJob: Job? = null
     private val openCodeCallIdSteps = ConcurrentHashMap<String, Int>()
+
+    data class EngineSwitchState(
+        val isSwitching: Boolean = false,
+        val targetEngine: EngineType? = null,
+        val statusLabel: String = ""
+    )
+
+    private val _engineSwitchState = MutableStateFlow(EngineSwitchState())
+    val engineSwitchState: StateFlow<EngineSwitchState> = _engineSwitchState.asStateFlow()
 
     private val queuedPromptsLock = Any()
     private val _queuedPrompts = MutableStateFlow<List<QueuedPrompt>>(emptyList())
@@ -532,11 +547,11 @@ class StreamJsonManager private constructor(
                         withContext(Dispatchers.IO) {
                             sessionMutex.withLock {
                                 val wasAlive = process != null && isProcessAlive(process)
-                                val isOpenCode = appSettings.selectedEngine.value == EngineType.OPENCODE
+                                val currentEngine = appSettings.selectedEngine.value
                                 stopSessionLocked()
                                 clearTranscriptStateLocked()
-                                if (isOpenCode) {
-                                    activeOpenCodeSessionId = null
+                                if (currentEngine.isExternalCli) {
+                                    clearExternalSessionIdsLocked()
                                 } else {
                                     appSettings.setTargetConversation(null)
                                     if (wasAlive && authManager.hasSavedCredentials(bootstrapper.homeDir)) {
@@ -577,18 +592,37 @@ class StreamJsonManager private constructor(
                     } else {
                         logger.logSettings("ENGINE_SWITCH", "${previous.id} -> ${newEngine.id}")
                         Log.i(TAG, "Engine switched (${previous.id} -> ${newEngine.id}). Stopping previous session.")
-                        withContext(Dispatchers.IO) {
-                            sessionMutex.withLock {
-                                stopSessionLocked()
-                                activeEngineType = newEngine
-                                if (newEngine != EngineType.OPENCODE) {
-                                    activeOpenCodeSessionId = null
+                        _engineSwitchState.value = EngineSwitchState(
+                            isSwitching = true,
+                            targetEngine = newEngine,
+                            statusLabel = "Switching to ${newEngine.displayName}..."
+                        )
+                        val switchStartedAt = System.currentTimeMillis()
+                        try {
+                            withContext(Dispatchers.IO) {
+                                sessionMutex.withLock {
+                                    stopSessionLocked()
+                                    activeEngineType = newEngine
+                                    clearExternalSessionIdsLocked(keepEngine = newEngine)
+                                    _conversationId.value = if (newEngine.isExternalCli) {
+                                        externalSessionIdFor(newEngine)
+                                    } else {
+                                        appSettings.targetConversationId.value
+                                    }
+                                    _activeModel.value = if (newEngine.isExternalCli) {
+                                        appSettings.modelForEngine(newEngine).ifBlank { "${newEngine.id}-default" }
+                                    } else {
+                                        appSettings.selectedModel.value
+                                    }
                                 }
-                                _conversationId.value = if (newEngine == EngineType.OPENCODE) {
-                                    activeOpenCodeSessionId
-                                } else {
-                                    appSettings.targetConversationId.value
-                                }
+                            }
+                            val elapsed = System.currentTimeMillis() - switchStartedAt
+                            if (elapsed < 450L) {
+                                kotlinx.coroutines.delay(450L - elapsed)
+                            }
+                        } finally {
+                            if (!deferredEngineSwitchPending) {
+                                _engineSwitchState.value = EngineSwitchState()
                             }
                         }
                     }
@@ -597,7 +631,7 @@ class StreamJsonManager private constructor(
         }
         scope.launch {
             appSettings.workspaceMaxEnabled.collect { enabled ->
-                if (!enabled && activeEngineType == EngineType.OPENCODE) {
+                if (!enabled && activeEngineType.isExternalCli) {
                     if (_isGenerating.value) {
                         deferredEngineSwitchPending = true
                     } else {
@@ -605,7 +639,7 @@ class StreamJsonManager private constructor(
                             sessionMutex.withLock {
                                 stopSessionLocked()
                                 activeEngineType = EngineType.AGY
-                                activeOpenCodeSessionId = null
+                                clearExternalSessionIdsLocked()
                                 _conversationId.value = appSettings.targetConversationId.value
                             }
                         }
@@ -636,24 +670,45 @@ class StreamJsonManager private constructor(
         }
     }
 
+    private fun externalSessionIdFor(engine: EngineType): String? = when (engine) {
+        EngineType.OPENCODE -> activeOpenCodeSessionId
+        EngineType.CODEX -> activeCodexThreadId
+        EngineType.COPILOT -> activeCopilotSessionId
+        EngineType.AGY -> null
+    }
+
+    private fun clearExternalSessionIdsLocked(keepEngine: EngineType? = null) {
+        if (keepEngine != EngineType.OPENCODE) activeOpenCodeSessionId = null
+        if (keepEngine != EngineType.CODEX) activeCodexThreadId = null
+        if (keepEngine != EngineType.COPILOT) activeCopilotSessionId = null
+    }
+
+    private fun isExternalCliInstalled(engine: EngineType): Boolean = when (engine) {
+        EngineType.OPENCODE -> OpenCodeInstallManager.getInstance(context).isInstalled()
+        EngineType.CODEX -> CodexInstallManager.getInstance(context).isInstalled()
+        EngineType.COPILOT -> CopilotInstallManager.getInstance(context).isInstalled()
+        EngineType.AGY -> true
+    }
+
     private fun modelHasEffort(model: String): Boolean =
         !com.androidworkspace.runtime.DynamicModelRepository.supportsEffortFlag(model)
 
     private suspend fun ensureSessionStartedLocked(): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val appSettings = AppSettings.getInstance(context)
-            if (appSettings.selectedEngine.value == EngineType.OPENCODE) {
+            val selectedEngine = appSettings.selectedEngine.value
+            if (selectedEngine.isExternalCli) {
                 if (process != null && isProcessAlive(process)) {
                     stopSessionLocked()
                 }
-                if (!OpenCodeInstallManager.getInstance(context).isInstalled()) {
-                    throw IllegalStateException("OpenCode is not installed. Install OpenCode in Settings → Workspace Max.")
+                if (!isExternalCliInstalled(selectedEngine)) {
+                    throw IllegalStateException("${selectedEngine.displayName} is not installed. Install it in Settings → Workspace Max.")
                 }
-                activeEngineType = EngineType.OPENCODE
-                _activeModel.value = appSettings.openCodeModel.value.ifBlank { "opencode-default" }
+                activeEngineType = selectedEngine
+                _activeModel.value = appSettings.modelForEngine(selectedEngine).ifBlank { "${selectedEngine.id}-default" }
                 _activeEffort.value = null
                 _activeExecutionMode.value = "auto"
-                _conversationId.value = activeOpenCodeSessionId
+                _conversationId.value = externalSessionIdFor(selectedEngine)
                 _statusText.value = "Ready"
                 return@runCatching
             }
@@ -972,8 +1027,10 @@ class StreamJsonManager private constructor(
             return Result.failure(IllegalStateException(busyMsg))
         }
 
-        if (AppSettings.getInstance(context).selectedEngine.value == EngineType.OPENCODE) {
-            return sendOpenCodeTurnLocked(
+        val currentEngine = AppSettings.getInstance(context).selectedEngine.value
+        if (currentEngine.isExternalCli) {
+            return sendExternalCliTurnLocked(
+                engine = currentEngine,
                 prompt = prompt,
                 addUserMessage = true,
                 userMessageId = null,
@@ -1086,7 +1143,7 @@ class StreamJsonManager private constructor(
             scope.launch(Dispatchers.IO) {
                 sendPromptMutex.withLock {
                     val startResult = sessionMutex.withLock {
-                        if (AppSettings.getInstance(context).selectedEngine.value == EngineType.OPENCODE) {
+                        if (AppSettings.getInstance(context).selectedEngine.value.isExternalCli) {
                             stopSessionLocked()
                             ensureSessionStartedLocked()
                         } else {
@@ -1163,15 +1220,28 @@ class StreamJsonManager private constructor(
                 Triple(appSettings.selectedEngine.value, dir, _conversationId.value)
             }
 
-            if (engineType == EngineType.OPENCODE) {
-                val output = openCodeAdapter.runOneShot(
-                    prompt = prompt,
-                    model = modelSlug,
-                    workingDir = workingDir.absolutePath
-                ).getOrElse { err ->
-                    val errText = err.message?.takeIf { it.isNotBlank() } ?: "OpenCode one-shot prompt failed"
-                    addSystemNotice("⚠️ $errText", isError = true)
-                    throw IllegalStateException(errText, err)
+            if (engineType.isExternalCli) {
+                val output = when (engineType) {
+                    EngineType.OPENCODE -> openCodeAdapter.runOneShot(
+                        prompt = prompt,
+                        model = modelSlug,
+                        workingDir = workingDir.absolutePath
+                    ).getOrElse { err ->
+                        val errText = err.message?.takeIf { it.isNotBlank() } ?: "OpenCode one-shot prompt failed"
+                        addSystemNotice("⚠️ $errText", isError = true)
+                        throw IllegalStateException(errText, err)
+                    }
+                    EngineType.CODEX -> codexAdapter.runOneShot(
+                        prompt = prompt,
+                        model = modelSlug,
+                        workingDir = workingDir.absolutePath
+                    )
+                    EngineType.COPILOT -> copilotAdapter.runOneShot(
+                        prompt = prompt,
+                        model = modelSlug,
+                        workingDir = workingDir.absolutePath
+                    )
+                    EngineType.AGY -> ""
                 }
                 addMessage(
                     ChatMessage.Agent(
@@ -1214,7 +1284,7 @@ class StreamJsonManager private constructor(
      * stream-json process while a turn is active, or falls back to [sendUserPrompt] otherwise.
      */
     suspend fun sendInteractiveResponse(response: String): Result<Unit> = withContext(Dispatchers.IO) {
-        if (AppSettings.getInstance(context).selectedEngine.value == EngineType.OPENCODE) {
+        if (AppSettings.getInstance(context).selectedEngine.value.isExternalCli) {
             return@withContext sendUserPrompt(response)
         }
         if (_isGenerating.value && process != null && isProcessAlive(process) && stdinWriter != null) {
@@ -1267,9 +1337,11 @@ class StreamJsonManager private constructor(
                 }
 
                 pendingAudioFiles[userMsgId] = audioFile
-                if (AppSettings.getInstance(context).selectedEngine.value == EngineType.OPENCODE) {
-                    logger.logProcess("SEND_VOICE_NOTE", "Submitted OpenCode voice text prompt with preserved local recording: ${audioFile.name} (${audioFile.length()} bytes)")
-                    sendOpenCodeTurnLocked(
+                val currentEngine = AppSettings.getInstance(context).selectedEngine.value
+                if (currentEngine.isExternalCli) {
+                    logger.logProcess("SEND_VOICE_NOTE", "Submitted ${currentEngine.displayName} voice text prompt with preserved local recording: ${audioFile.name} (${audioFile.length()} bytes)")
+                    sendExternalCliTurnLocked(
+                        engine = currentEngine,
                         prompt = prompt,
                         addUserMessage = false,
                         userMessageId = userMsgId,
@@ -1590,21 +1662,23 @@ class StreamJsonManager private constructor(
                                     stopSessionLocked()
                                     val newEngine = appSettings.selectedEngine.value
                                     activeEngineType = newEngine
-                                    if (newEngine != EngineType.OPENCODE) {
-                                        activeOpenCodeSessionId = null
-                                    }
+                                    clearExternalSessionIdsLocked(keepEngine = newEngine)
                                     if (wasWorkspaceSwitch) {
                                         clearTranscriptStateLocked()
-                                        if (newEngine == EngineType.OPENCODE) {
-                                            activeOpenCodeSessionId = null
+                                        if (newEngine.isExternalCli) {
+                                            clearExternalSessionIdsLocked()
                                         } else {
                                             appSettings.setTargetConversation(null)
                                         }
                                     }
-                                    if (newEngine == EngineType.OPENCODE) {
-                                        _conversationId.value = activeOpenCodeSessionId
+                                    if (newEngine.isExternalCli) {
+                                        _conversationId.value = externalSessionIdFor(newEngine)
+                                        _activeModel.value = appSettings.modelForEngine(newEngine).ifBlank { "${newEngine.id}-default" }
                                     } else if (!wasWorkspaceSwitch || authManager.hasSavedCredentials(bootstrapper.homeDir)) {
                                         ensureSessionStartedLocked()
+                                    }
+                                    if (wasEngineSwitch) {
+                                        _engineSwitchState.value = EngineSwitchState()
                                     }
                                     setGeneratingState(false, completionStatusText)
                                 }
@@ -2751,7 +2825,7 @@ class StreamJsonManager private constructor(
             stopSessionLocked()
             cleanupPendingAudio(deletePreserved = true)
             clearMessages()
-            activeOpenCodeSessionId = null
+            clearExternalSessionIdsLocked()
             _conversationId.value = null
             _engineError.value = null
             _authEvent.value = null
@@ -2773,16 +2847,21 @@ class StreamJsonManager private constructor(
     suspend fun switchConversation(conversationId: String?) = withContext(Dispatchers.IO) {
         sessionMutex.withLock {
             val appSettings = AppSettings.getInstance(context)
-            if (appSettings.selectedEngine.value == EngineType.OPENCODE) {
+            val currentEngine = appSettings.selectedEngine.value
+            if (currentEngine.isExternalCli) {
                 activeLinkedTodo = null
                 clearQueuedPrompts()
                 stopSessionLocked()
                 cleanupPendingAudio(deletePreserved = true)
                 clearMessages()
-                activeOpenCodeSessionId = conversationId?.trim()?.takeIf {
-                    it.isNotBlank() && it.startsWith("ses_")
+                val trimmedId = conversationId?.trim()?.takeIf { it.isNotBlank() }
+                when (currentEngine) {
+                    EngineType.OPENCODE -> activeOpenCodeSessionId = trimmedId?.takeIf { it.startsWith("ses_") }
+                    EngineType.CODEX -> activeCodexThreadId = trimmedId
+                    EngineType.COPILOT -> activeCopilotSessionId = trimmedId
+                    EngineType.AGY -> Unit
                 }
-                _conversationId.value = activeOpenCodeSessionId
+                _conversationId.value = externalSessionIdFor(currentEngine)
                 _sessionTokenUsage.value = TokenUsage()
                 _latestTurnTokenUsage.value = TokenUsage()
                 return@withContext
@@ -2958,7 +3037,11 @@ class StreamJsonManager private constructor(
         openCodeTurnJob?.cancel()
         openCodeTurnJob = null
         openCodeAdapter.stop()
+        codexAdapter.stop()
+        copilotAdapter.stop()
         openCodeCallIdSteps.clear()
+        deferredEngineSwitchPending = false
+        _engineSwitchState.value = EngineSwitchState()
         stdoutReaderJob?.cancel()
         stderrReaderJob?.cancel()
         stdoutReaderJob = null
@@ -3020,10 +3103,10 @@ class StreamJsonManager private constructor(
             activeLinkedTodo = null
             clearQueuedPrompts()
             val appSettings = AppSettings.getInstance(context)
-            if (appSettings.selectedEngine.value == EngineType.OPENCODE) {
+            if (appSettings.selectedEngine.value.isExternalCli) {
                 stopSessionLocked()
                 clearTranscriptStateLocked()
-                activeOpenCodeSessionId = null
+                clearExternalSessionIdsLocked()
                 _conversationId.value = null
                 return@withContext
             }
@@ -3064,7 +3147,8 @@ class StreamJsonManager private constructor(
         }
     }
 
-    private suspend fun sendOpenCodeTurnLocked(
+    private suspend fun sendExternalCliTurnLocked(
+        engine: EngineType,
         prompt: String,
         addUserMessage: Boolean,
         userMessageId: String?,
@@ -3078,13 +3162,13 @@ class StreamJsonManager private constructor(
                 addSystemNotice(busyMsg, isError = true)
                 return Result.failure(IllegalStateException(busyMsg))
             }
-            if (!OpenCodeInstallManager.getInstance(context).isInstalled()) {
-                val msg = "OpenCode is not installed. Install OpenCode in Settings → Workspace Max."
+            if (!isExternalCliInstalled(engine)) {
+                val msg = "${engine.displayName} is not installed. Install ${engine.displayName} in Settings → Workspace Max."
                 if (addUserMessage) {
                     addMessage(ChatMessage.User(id = userMessageId ?: UUID.randomUUID().toString(), content = prompt))
                 }
                 addSystemNotice(msg, isError = true)
-                setGeneratingState(false, "OpenCode not installed")
+                setGeneratingState(false, "${engine.displayName} not installed")
                 return Result.failure(IllegalStateException(msg))
             }
 
@@ -3099,20 +3183,21 @@ class StreamJsonManager private constructor(
             openCodeCallIdSteps.clear()
 
             val appSettings = AppSettings.getInstance(context)
-            val model = appSettings.openCodeModel.value
+            val model = appSettings.modelForEngine(engine)
             val workspacePath = appSettings.activeWorkspace.value
             val workingDir = File(workspacePath).let { dir ->
                 if (!dir.exists()) runCatching { dir.mkdirs() }
                 if (dir.exists() && dir.isDirectory) dir else bootstrapper.homeDir
             }
 
-            activeEngineType = EngineType.OPENCODE
+            activeEngineType = engine
             _engineError.value = null
-            _activeModel.value = model.ifBlank { "opencode-default" }
+            _activeModel.value = model.ifBlank { "${engine.id}-default" }
             _activeEffort.value = null
             _activeExecutionMode.value = "auto"
             activeWorkspace = workspacePath
-            _conversationId.value = activeOpenCodeSessionId
+            val sessionIdAtStart = externalSessionIdFor(engine)
+            _conversationId.value = sessionIdAtStart
 
             setGeneratingState(true, "Thinking...")
             activeLinkedTodo = if (!linkedTodoId.isNullOrBlank() && !linkedTodoTitle.isNullOrBlank()) {
@@ -3125,8 +3210,7 @@ class StreamJsonManager private constructor(
             _liveVoiceEvents.tryEmit(LiveVoiceStreamEvent.TurnStarted(turnId))
             turnStartNs.set(System.nanoTime())
             val generation = sessionGeneration.get()
-            val sessionIdAtStart = activeOpenCodeSessionId
-            logger.logProcess("OPENCODE_TURN", "Prompt len=${prompt.length}, session=$sessionIdAtStart, model=${model.ifBlank { "<default>" }}")
+            logger.logProcess("EXT_CLI_TURN", "engine=${engine.id}, promptLen=${prompt.length}, session=$sessionIdAtStart, model=${model.ifBlank { "<default>" }}")
             Triple(model, workingDir, Triple(turnId, generation, sessionIdAtStart))
         }
 
@@ -3137,51 +3221,152 @@ class StreamJsonManager private constructor(
 
         openCodeTurnJob = scope.launch(Dispatchers.IO) {
             try {
-                val turnResult = openCodeAdapter.executeTurn(
-                    prompt = prompt,
-                    sessionId = sessionIdAtStart,
-                    model = model,
-                    workingDir = workingDir.absolutePath,
-                    onSessionId = { sid ->
-                        if (sessionGeneration.get() == generation &&
-                            activeEngineType == EngineType.OPENCODE &&
-                            sid.startsWith("ses_")
-                        ) {
-                            activeOpenCodeSessionId = sid
-                            _conversationId.value = sid
-                        }
-                    },
-                    onTextDelta = { delta ->
-                        if (sessionGeneration.get() == generation) {
-                            handleOpenCodeTextDelta(delta, turnId)
-                        }
-                    },
-                    onReasoningDelta = { delta ->
-                        if (sessionGeneration.get() == generation) {
-                            handleOpenCodeReasoningDelta(delta)
-                        }
-                    },
-                    onToolUse = { event ->
-                        if (sessionGeneration.get() == generation) {
-                            handleOpenCodeToolUse(event, turnId, resolvedModelTier)
-                        }
-                    },
-                    onStepFinish = { _ ->
-                        if (sessionGeneration.get() == generation) {
-                            finalizeOpenCodeAgentBubble(modelTier = resolvedModelTier)
-                        }
-                    },
-                    onError = { msg ->
-                        if (sessionGeneration.get() == generation) {
-                            finalizeOpenCodeAgentBubble(modelTier = resolvedModelTier)
-                            _engineError.value = msg
-                            addMessage(ChatMessage.SystemNotice(message = "⚠️ $msg", isError = true))
-                            _liveVoiceEvents.tryEmit(
-                                LiveVoiceStreamEvent.ErrorNotice(turnId = turnId, message = msg)
-                            )
-                        }
+                var turnUsage: TokenUsage? = null
+                var turnFinalResponse = ""
+                var turnIsError = false
+
+                val onText: (String) -> Unit = { delta ->
+                    if (sessionGeneration.get() == generation) {
+                        handleOpenCodeTextDelta(delta, turnId)
                     }
-                )
+                }
+                val onReasoning: (String) -> Unit = { delta ->
+                    if (sessionGeneration.get() == generation) {
+                        handleOpenCodeReasoningDelta(delta)
+                    }
+                }
+                val onErr: (String) -> Unit = { msg ->
+                    if (sessionGeneration.get() == generation) {
+                        finalizeOpenCodeAgentBubble(modelTier = resolvedModelTier)
+                        _engineError.value = msg
+                        addMessage(ChatMessage.SystemNotice(message = "⚠️ $msg", isError = true))
+                        _liveVoiceEvents.tryEmit(
+                            LiveVoiceStreamEvent.ErrorNotice(turnId = turnId, message = msg)
+                        )
+                    }
+                }
+
+                when (engine) {
+                    EngineType.OPENCODE -> {
+                        val res = openCodeAdapter.executeTurn(
+                            prompt = prompt,
+                            sessionId = sessionIdAtStart,
+                            model = model,
+                            workingDir = workingDir.absolutePath,
+                            onSessionId = { sid ->
+                                if (sessionGeneration.get() == generation &&
+                                    activeEngineType == EngineType.OPENCODE &&
+                                    sid.startsWith("ses_")
+                                ) {
+                                    activeOpenCodeSessionId = sid
+                                    _conversationId.value = sid
+                                }
+                            },
+                            onTextDelta = onText,
+                            onReasoningDelta = onReasoning,
+                            onToolUse = { event ->
+                                if (sessionGeneration.get() == generation) {
+                                    handleOpenCodeToolUse(event, turnId, resolvedModelTier)
+                                }
+                            },
+                            onStepFinish = { _ ->
+                                if (sessionGeneration.get() == generation) {
+                                    finalizeOpenCodeAgentBubble(modelTier = resolvedModelTier)
+                                }
+                            },
+                            onError = onErr
+                        )
+                        turnUsage = res.usage
+                        turnFinalResponse = res.finalResponse
+                        turnIsError = res.isError
+                    }
+                    EngineType.CODEX -> {
+                        val res = codexAdapter.executeTurn(
+                            prompt = prompt,
+                            threadId = sessionIdAtStart,
+                            model = model,
+                            workingDir = workingDir.absolutePath,
+                            onThreadId = { tid ->
+                                if (sessionGeneration.get() == generation && activeEngineType == EngineType.CODEX) {
+                                    activeCodexThreadId = tid
+                                    _conversationId.value = tid
+                                }
+                            },
+                            onTextDelta = onText,
+                            onReasoningDelta = onReasoning,
+                            onToolUse = { event ->
+                                if (sessionGeneration.get() == generation) {
+                                    handleOpenCodeToolUse(
+                                        OpenCodeStreamEvent.ToolUse(
+                                            sessionId = event.threadId,
+                                            callId = event.callId,
+                                            toolName = event.toolName,
+                                            status = event.status,
+                                            inputJson = event.inputJson,
+                                            output = event.output,
+                                            error = event.error,
+                                            exitCode = event.exitCode
+                                        ),
+                                        turnId,
+                                        resolvedModelTier
+                                    )
+                                }
+                            },
+                            onTurnCompleted = { _ ->
+                                if (sessionGeneration.get() == generation) {
+                                    finalizeOpenCodeAgentBubble(modelTier = resolvedModelTier)
+                                }
+                            },
+                            onError = onErr
+                        )
+                        turnUsage = res.usage
+                        turnFinalResponse = res.finalResponse
+                        turnIsError = res.isError
+                    }
+                    EngineType.COPILOT -> {
+                        val res = copilotAdapter.executeTurn(
+                            prompt = prompt,
+                            sessionId = sessionIdAtStart,
+                            model = model,
+                            workingDir = workingDir.absolutePath,
+                            onSessionId = { sid ->
+                                if (sessionGeneration.get() == generation && activeEngineType == EngineType.COPILOT) {
+                                    activeCopilotSessionId = sid
+                                    _conversationId.value = sid
+                                }
+                            },
+                            onTextDelta = onText,
+                            onReasoningDelta = onReasoning,
+                            onToolUse = { event ->
+                                if (sessionGeneration.get() == generation) {
+                                    handleOpenCodeToolUse(
+                                        OpenCodeStreamEvent.ToolUse(
+                                            sessionId = event.sessionId,
+                                            callId = event.callId,
+                                            toolName = event.toolName,
+                                            status = event.status,
+                                            inputJson = event.inputJson,
+                                            output = event.output,
+                                            error = event.error
+                                        ),
+                                        turnId,
+                                        resolvedModelTier
+                                    )
+                                }
+                            },
+                            onSessionIdle = { _ ->
+                                if (sessionGeneration.get() == generation) {
+                                    finalizeOpenCodeAgentBubble(modelTier = resolvedModelTier)
+                                }
+                            },
+                            onError = onErr
+                        )
+                        turnUsage = res.usage
+                        turnFinalResponse = res.finalResponse
+                        turnIsError = res.isError
+                    }
+                    EngineType.AGY -> Unit
+                }
 
                 val durationSec = resolveTurnDurationSeconds(0.0, turnStartNs.getAndSet(0L))
                 var completedTodoToEmit: Pair<String, String>? = null
@@ -3201,18 +3386,18 @@ class StreamJsonManager private constructor(
                             content = lastAgent.content,
                             isStreaming = false,
                             durationSeconds = durationSec,
-                            usage = turnResult.usage,
+                            usage = turnUsage,
                             modelTier = resolvedModelTier,
                             thinking = lastAgent.thinking,
                             isThinking = false
                         )
-                    } else if (turnResult.finalResponse.isNotBlank()) {
+                    } else if (turnFinalResponse.isNotBlank()) {
                         updateOrAppendAgentMessage(
                             id = UUID.randomUUID().toString(),
-                            content = turnResult.finalResponse,
+                            content = turnFinalResponse,
                             isStreaming = false,
                             durationSeconds = durationSec,
-                            usage = turnResult.usage,
+                            usage = turnUsage,
                             modelTier = resolvedModelTier,
                             thinking = null,
                             isThinking = false
@@ -3225,7 +3410,7 @@ class StreamJsonManager private constructor(
 
                     val todoCandidate = activeLinkedTodo
                     activeLinkedTodo = null
-                    if (!turnResult.isError && todoCandidate != null) {
+                    if (!turnIsError && todoCandidate != null) {
                         completedTodoToEmit = todoCandidate
                     }
 
@@ -3241,32 +3426,34 @@ class StreamJsonManager private constructor(
                         stopSessionLocked()
                         val newEngine = appSettings.selectedEngine.value
                         activeEngineType = newEngine
-                        if (newEngine != EngineType.OPENCODE) {
-                            activeOpenCodeSessionId = null
-                        }
+                        clearExternalSessionIdsLocked(keepEngine = newEngine)
                         if (needsWorkspaceSwitch) {
                             clearTranscriptStateLocked()
-                            if (newEngine == EngineType.OPENCODE) {
-                                activeOpenCodeSessionId = null
+                            if (newEngine.isExternalCli) {
+                                clearExternalSessionIdsLocked()
                             } else {
                                 appSettings.setTargetConversation(null)
                             }
                         }
-                        if (newEngine == EngineType.OPENCODE) {
-                            _conversationId.value = activeOpenCodeSessionId
+                        if (newEngine.isExternalCli) {
+                            _conversationId.value = externalSessionIdFor(newEngine)
+                            _activeModel.value = appSettings.modelForEngine(newEngine).ifBlank { "${newEngine.id}-default" }
                         } else if (!needsWorkspaceSwitch || authManager.hasSavedCredentials(bootstrapper.homeDir)) {
                             ensureSessionStartedLocked()
                         }
+                        if (needsEngineSwitch) {
+                            _engineSwitchState.value = EngineSwitchState()
+                        }
                     }
 
-                    setGeneratingState(false, if (turnResult.isError) "Error" else "Ready")
+                    setGeneratingState(false, if (turnIsError) "Error" else "Ready")
                 }
 
                 _liveVoiceEvents.tryEmit(
                     LiveVoiceStreamEvent.TurnCompleted(
                         turnId = turnId,
-                        finalResponse = turnResult.finalResponse,
-                        isError = turnResult.isError
+                        finalResponse = turnFinalResponse,
+                        isError = turnIsError
                     )
                 )
                 completedTodoToEmit?.let { _completedTodoTurnEvents.tryEmit(it) }
@@ -3280,8 +3467,10 @@ class StreamJsonManager private constructor(
                         finalizeOpenCodeAgentBubble(modelTier = resolvedModelTier)
                         activeLinkedTodo = null
                         turnStartNs.set(0L)
-                        val errMsg = e.message?.takeIf { it.isNotBlank() } ?: "OpenCode execution failed"
+                        val errMsg = e.message?.takeIf { it.isNotBlank() } ?: "${engine.displayName} execution failed"
                         _engineError.value = errMsg
+                        deferredEngineSwitchPending = false
+                        _engineSwitchState.value = EngineSwitchState()
                         addMessage(ChatMessage.SystemNotice(message = "⚠️ $errMsg", isError = true))
                         setGeneratingState(false, "Error")
                         _liveVoiceEvents.tryEmit(
@@ -3292,6 +3481,10 @@ class StreamJsonManager private constructor(
                             )
                         )
                     }
+                }
+            } finally {
+                if (!deferredEngineSwitchPending && _engineSwitchState.value.isSwitching) {
+                    _engineSwitchState.value = EngineSwitchState()
                 }
             }
         }
@@ -3455,8 +3648,9 @@ class StreamJsonManager private constructor(
             lastEmittedTurnUsageKey = key
             val modelName = _activeModel.value?.takeIf { it.isNotBlank() }
                 ?: AppSettings.getInstance(context).let {
-                    if (it.selectedEngine.value == EngineType.OPENCODE) {
-                        it.openCodeModel.value.ifBlank { "opencode-default" }
+                    val eng = it.selectedEngine.value
+                    if (eng.isExternalCli) {
+                        it.modelForEngine(eng).ifBlank { "${eng.id}-default" }
                     } else {
                         it.selectedModel.value
                     }

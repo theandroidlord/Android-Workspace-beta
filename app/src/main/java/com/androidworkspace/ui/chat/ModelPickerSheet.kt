@@ -97,6 +97,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.androidworkspace.model.ModelOption
+import com.androidworkspace.runtime.CodexInstallState
+import com.androidworkspace.runtime.CopilotInstallState
 import com.androidworkspace.runtime.DynamicModelRepository
 import com.androidworkspace.runtime.OpenCodeInstallState
 import com.androidworkspace.runtime.QuotaGroup
@@ -135,6 +137,12 @@ fun ModelPickerSheet(
     openCodeModel: String = "",
     onUpdateOpenCodeModel: (String) -> Unit = {},
     openCodeInstallState: OpenCodeInstallState = OpenCodeInstallState.NotInstalled,
+    codexModel: String = "",
+    onUpdateCodexModel: (String) -> Unit = {},
+    codexInstallState: CodexInstallState = CodexInstallState.NotInstalled,
+    copilotModel: String = "",
+    onUpdateCopilotModel: (String) -> Unit = {},
+    copilotInstallState: CopilotInstallState = CopilotInstallState.NotInstalled,
     onOpenSettings: (() -> Unit)? = null,
     workspaceMaxEnabled: Boolean = false
 ) {
@@ -202,17 +210,17 @@ fun ModelPickerSheet(
                             )
                             Surface(
                                 shape = CircleShape,
-                                color = if (selectedEngine == EngineType.OPENCODE) {
+                                color = if (selectedEngine.isExternalCli) {
                                     MaterialTheme.colorScheme.secondaryContainer
                                 } else {
                                     MaterialTheme.colorScheme.primaryContainer
                                 }
                             ) {
                                 Text(
-                                    text = if (selectedEngine == EngineType.OPENCODE) "OPENCODE" else "PRO",
+                                    text = selectedEngine.badgeLabel,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (selectedEngine == EngineType.OPENCODE) {
+                                    color = if (selectedEngine.isExternalCli) {
                                         MaterialTheme.colorScheme.onSecondaryContainer
                                     } else {
                                         MaterialTheme.colorScheme.onPrimaryContainer
@@ -223,8 +231,8 @@ fun ModelPickerSheet(
                         }
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = if (selectedEngine == EngineType.OPENCODE) {
-                                "OpenCode local CLI engine & model"
+                            text = if (selectedEngine.isExternalCli) {
+                                "${selectedEngine.displayName} local CLI engine & model"
                             } else {
                                 "Reasoning engine & live quota balance"
                             },
@@ -232,7 +240,7 @@ fun ModelPickerSheet(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    if (selectedEngine != EngineType.OPENCODE) {
+                    if (!selectedEngine.isExternalCli) {
                         FilledTonalIconButton(
                             onClick = onRefresh,
                             enabled = !isRefreshing,
@@ -286,7 +294,7 @@ fun ModelPickerSheet(
                 }
             }
 
-            if (workspaceMaxEnabled || selectedEngine == EngineType.OPENCODE) {
+            if (workspaceMaxEnabled || selectedEngine.isExternalCli) {
                 item(key = "opencode_engine_section") {
                     Surface(
                         shape = RoundedCornerShape(20.dp),
@@ -321,16 +329,22 @@ fun ModelPickerSheet(
 
                             val engineOptions = listOf(
                                 EngineType.AGY to "Agya",
-                                EngineType.OPENCODE to "OpenCode"
+                                EngineType.OPENCODE to "OpenCode",
+                                EngineType.CODEX to "Codex",
+                                EngineType.COPILOT to "Copilot"
                             )
                             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                                 engineOptions.forEachIndexed { index, (engine, label) ->
+                                    val isEngineReady = when (engine) {
+                                        EngineType.AGY -> true
+                                        EngineType.OPENCODE -> openCodeInstallState is OpenCodeInstallState.Ready
+                                        EngineType.CODEX -> codexInstallState is CodexInstallState.Ready
+                                        EngineType.COPILOT -> copilotInstallState is CopilotInstallState.Ready
+                                    }
                                     SegmentedButton(
                                         selected = selectedEngine == engine,
                                         onClick = {
-                                            if (engine == EngineType.OPENCODE &&
-                                                openCodeInstallState !is OpenCodeInstallState.Ready
-                                            ) {
+                                            if (!isEngineReady) {
                                                 showInstallGuidance = true
                                             } else {
                                                 showInstallGuidance = false
@@ -345,7 +359,7 @@ fun ModelPickerSheet(
                                     ) {
                                         Text(
                                             text = label,
-                                            style = MaterialTheme.typography.labelLarge,
+                                            style = MaterialTheme.typography.labelSmall,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -353,9 +367,10 @@ fun ModelPickerSheet(
                                 }
                             }
 
-                            if ((showInstallGuidance || selectedEngine == EngineType.OPENCODE) &&
-                                openCodeInstallState !is OpenCodeInstallState.Ready
-                            ) {
+                            val isSelectedNotReady = (selectedEngine == EngineType.OPENCODE && openCodeInstallState !is OpenCodeInstallState.Ready) ||
+                                (selectedEngine == EngineType.CODEX && codexInstallState !is CodexInstallState.Ready) ||
+                                (selectedEngine == EngineType.COPILOT && copilotInstallState !is CopilotInstallState.Ready)
+                            if (showInstallGuidance || isSelectedNotReady) {
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
                                     color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -367,7 +382,10 @@ fun ModelPickerSheet(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         if (openCodeInstallState is OpenCodeInstallState.Downloading ||
-                                            openCodeInstallState is OpenCodeInstallState.Extracting
+                                            openCodeInstallState is OpenCodeInstallState.Extracting ||
+                                            codexInstallState is CodexInstallState.Downloading ||
+                                            codexInstallState is CodexInstallState.Extracting ||
+                                            copilotInstallState is CopilotInstallState.Installing
                                         ) {
                                             LoadingMorphIndicator(
                                                 size = 20.dp,
@@ -375,16 +393,18 @@ fun ModelPickerSheet(
                                                 contentDescription = null
                                             )
                                         }
-                                        val guidanceText = when (val state = openCodeInstallState) {
-                                            is OpenCodeInstallState.Downloading ->
-                                                state.phaseLabel.ifBlank { "Installing OpenCode runtime..." }
-                                            is OpenCodeInstallState.Extracting ->
-                                                state.statusLabel.ifBlank { "Extracting OpenCode runtime..." }
-                                            is OpenCodeInstallState.Error ->
+                                        val guidanceText = when {
+                                            selectedEngine == EngineType.CODEX && codexInstallState !is CodexInstallState.Ready ->
+                                                "Codex runtime is not installed yet."
+                                            selectedEngine == EngineType.COPILOT && copilotInstallState !is CopilotInstallState.Ready ->
+                                                "GitHub Copilot CLI is not installed yet."
+                                            openCodeInstallState is OpenCodeInstallState.Downloading ->
+                                                openCodeInstallState.phaseLabel.ifBlank { "Installing OpenCode runtime..." }
+                                            openCodeInstallState is OpenCodeInstallState.Extracting ->
+                                                openCodeInstallState.statusLabel.ifBlank { "Extracting OpenCode runtime..." }
+                                            openCodeInstallState is OpenCodeInstallState.Error ->
                                                 "OpenCode setup needs attention in Settings."
-                                            OpenCodeInstallState.NotInstalled ->
-                                                "OpenCode runtime is not installed yet."
-                                            is OpenCodeInstallState.Ready -> ""
+                                            else -> "Install the selected CLI runtime in Settings → Workspace Max."
                                         }
                                         Text(
                                             text = guidanceText,
@@ -407,24 +427,36 @@ fun ModelPickerSheet(
                                 }
                             }
 
-                            if (selectedEngine == EngineType.OPENCODE) {
+                            if (selectedEngine.isExternalCli) {
+                                val currentCliModel = when (selectedEngine) {
+                                    EngineType.OPENCODE -> openCodeModel
+                                    EngineType.CODEX -> codexModel
+                                    EngineType.COPILOT -> copilotModel
+                                    EngineType.AGY -> ""
+                                }
+                                val onUpdateCliModel: (String) -> Unit = when (selectedEngine) {
+                                    EngineType.OPENCODE -> onUpdateOpenCodeModel
+                                    EngineType.CODEX -> onUpdateCodexModel
+                                    EngineType.COPILOT -> onUpdateCopilotModel
+                                    EngineType.AGY -> ({})
+                                }
                                 val focusManager = LocalFocusManager.current
-                                var draftModel by rememberSaveable { mutableStateOf(openCodeModel) }
-                                var lastSyncedModel by rememberSaveable { mutableStateOf(openCodeModel) }
+                                var draftModel by rememberSaveable(selectedEngine) { mutableStateOf(currentCliModel) }
+                                var lastSyncedModel by rememberSaveable(selectedEngine) { mutableStateOf(currentCliModel) }
                                 var hadFocus by remember { mutableStateOf(false) }
 
-                                LaunchedEffect(openCodeModel) {
-                                    if (openCodeModel != lastSyncedModel) {
-                                        lastSyncedModel = openCodeModel
-                                        if (openCodeModel != draftModel.trim()) {
-                                            draftModel = openCodeModel
+                                LaunchedEffect(currentCliModel, selectedEngine) {
+                                    if (currentCliModel != lastSyncedModel) {
+                                        lastSyncedModel = currentCliModel
+                                        if (currentCliModel != draftModel.trim()) {
+                                            draftModel = currentCliModel
                                         }
                                     }
                                 }
 
                                 val currentDraft by rememberUpdatedState(draftModel)
-                                val currentSaved by rememberUpdatedState(openCodeModel)
-                                val currentOnUpdate by rememberUpdatedState(onUpdateOpenCodeModel)
+                                val currentSaved by rememberUpdatedState(currentCliModel)
+                                val currentOnUpdate by rememberUpdatedState(onUpdateCliModel)
 
                                 val commitDraftModel = {
                                     val trimmed = currentDraft.trim()
@@ -437,7 +469,7 @@ fun ModelPickerSheet(
                                     }
                                 }
 
-                                DisposableEffect(Unit) {
+                                DisposableEffect(selectedEngine) {
                                     onDispose {
                                         val trimmed = currentDraft.trim()
                                         if (trimmed != currentSaved) {
@@ -451,10 +483,19 @@ fun ModelPickerSheet(
                                     onValueChange = { updated ->
                                         draftModel = updated
                                     },
-                                    label = { Text("Provider / model") },
-                                    placeholder = { Text("e.g. anthropic/claude-sonnet-4") },
+                                    label = { Text(if (selectedEngine == EngineType.OPENCODE) "Provider / model" else "Model") },
+                                    placeholder = {
+                                        Text(
+                                            when (selectedEngine) {
+                                                EngineType.OPENCODE -> "e.g. anthropic/claude-sonnet-4"
+                                                EngineType.CODEX -> "e.g. o3 or gpt-5"
+                                                EngineType.COPILOT -> "e.g. gpt-5 or claude-sonnet-4"
+                                                EngineType.AGY -> ""
+                                            }
+                                        )
+                                    },
                                     supportingText = {
-                                        Text("Leave blank to use OpenCode default model")
+                                        Text("Leave blank to use ${selectedEngine.displayName} default model")
                                     },
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
@@ -471,7 +512,7 @@ fun ModelPickerSheet(
                                                 onClick = {
                                                     draftModel = ""
                                                     lastSyncedModel = ""
-                                                    onUpdateOpenCodeModel("")
+                                                    currentOnUpdate("")
                                                 },
                                                 modifier = Modifier
                                                     .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
@@ -503,7 +544,7 @@ fun ModelPickerSheet(
                 }
             }
 
-            if (selectedEngine != EngineType.OPENCODE) {
+            if (!selectedEngine.isExternalCli) {
                 // Error banner
                 if (lastError != null) {
                     item(key = "error") {
