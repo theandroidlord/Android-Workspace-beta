@@ -38,7 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.androidworkspace.ui.components.TwoLineMenuIcon
+import com.androidworkspace.ui.chat.TwoLineMenuIcon
 import com.androidworkspace.ui.terminal.AlpineQuickCommand
 import kotlinx.coroutines.launch
 
