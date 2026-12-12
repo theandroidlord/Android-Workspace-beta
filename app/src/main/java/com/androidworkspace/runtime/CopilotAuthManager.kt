@@ -90,9 +90,11 @@ class CopilotAuthManager(private val context: Context) {
                         }
                         tokenFile.setReadable(false, false); tokenFile.setReadable(true, true)
                         tokenFile.setWritable(false, false); tokenFile.setWritable(true, true)
+                        Unit
                     } finally {
                         if (tmp.exists()) tmp.delete()
                     }
+                    Unit
                 }
             }
         }

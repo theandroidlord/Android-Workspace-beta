@@ -297,9 +297,9 @@ class CopilotStreamAdapter(private val context: Context) {
                 }
 
                 BufferedReader(InputStreamReader(proc.inputStream)).use { reader ->
-                    var line: String?
-                    while (isActive && reader.readLine().also { line = it } != null) {
-                        val event = parseEventLine(line!!) ?: continue
+                    while (isActive) {
+                        val line = reader.readLine() ?: break
+                        val event = parseEventLine(line) ?: continue
                         event.sessionId?.let { sid ->
                             if (capturedSessionId != sid) {
                                 capturedSessionId = sid

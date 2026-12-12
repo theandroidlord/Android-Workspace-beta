@@ -12,11 +12,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.json.JSONObject
-import java.io.BufferedInputStream
 import java.io.File
-import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
@@ -25,7 +22,6 @@ import java.net.URL
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.Locale
-import java.util.zip.GZIPInputStream
 
 sealed class CodexInstallState {
     object NotInstalled : CodexInstallState()
@@ -94,46 +90,15 @@ class CodexInstallManager private constructor(private val context: Context) {
             archiveFile: File,
             destinationFile: File
         ): Boolean {
-            if (!archiveFile.exists() || !archiveFile.isFile) return false
-            val canonicalDestParent = destinationFile.parentFile?.canonicalPath ?: return false
-            val canonicalDest = destinationFile.canonicalPath
-            if (!canonicalDest.startsWith("$canonicalDestParent${File.separator}")) return false
-
-            FileInputStream(archiveFile).use { fis ->
-                BufferedInputStream(fis).use { bis ->
-                    GZIPInputStream(bis).use { gzis ->
-                        TarArchiveInputStream(gzis).use { tis ->
-                            var entry = tis.nextEntry
-                            while (entry != null) {
-                                val normalizedName = entry.name.trim().replace('\\', '/')
-                                val baseName = normalizedName.substringAfterLast('/')
-                                val isBinary = !entry.isDirectory &&
-                                    !entry.isSymbolicLink &&
-                                    (baseName == "codex" || baseName == "codex-aarch64-unknown-linux-musl") &&
-                                    !normalizedName.contains("..") &&
-                                    entry.size >= 20L
-                                if (isBinary) {
-                                    destinationFile.parentFile?.mkdirs()
-                                    FileOutputStream(destinationFile).use { out ->
-                                        val buf = ByteArray(16 * 1024)
-                                        var remaining = entry.size
-                                        while (remaining > 0) {
-                                            val toRead = minOf(buf.size.toLong(), remaining).toInt()
-                                            val read = tis.read(buf, 0, toRead)
-                                            if (read <= 0) break
-                                            out.write(buf, 0, read)
-                                            remaining -= read
-                                        }
-                                    }
-                                    return OpenCodeInstallManager.validateElfBinary(destinationFile)
-                                }
-                                entry = tis.nextEntry
-                            }
-                        }
-                    }
-                }
+            if (!OpenCodeInstallManager.extractBinaryFromTarGz(
+                    archive = archiveFile,
+                    destination = destinationFile,
+                    allowedBinaryNames = setOf("codex", "codex-aarch64-unknown-linux-musl")
+                )
+            ) {
+                return false
             }
-            return false
+            return OpenCodeInstallManager.validateElfBinary(destinationFile)
         }
     }
 

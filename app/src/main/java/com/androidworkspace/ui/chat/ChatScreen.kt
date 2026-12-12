@@ -1110,14 +1110,14 @@ fun ChatScreen(
                                 overflow = TextOverflow.Ellipsis,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
-                            val hasPendingSwitch = !isOpenCodeEngine && isGenerating && activeModel != null && (
+                            val hasPendingSwitch = !isExternalEngine && isGenerating && activeModel != null && (
                                 selectedModel != activeModel ||
                                 (DynamicModelRepository.supportsEffortFlag(selectedModel) && activeEffort != null && reasoningEffort != activeEffort) ||
                                 (activeExecutionMode != null && executionMode != activeExecutionMode)
                             )
-                            if (isOpenCodeEngine && openCodeModel.isNotBlank()) {
+                            if (isExternalEngine && activeCliModel.isNotBlank()) {
                                 Text(
-                                    text = "OpenCode",
+                                    text = selectedEngine.displayName,
                                     style = MaterialTheme.typography.labelSmall,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,

@@ -177,12 +177,10 @@ class CodexStreamAdapter(private val context: Context) {
                     val usageObj = json.optJSONObject("usage")
                     val usage = usageObj?.let {
                         val input = it.optInt("input_tokens", 0)
-                        val cached = it.optInt("cached_input_tokens", 0)
                         val output = it.optInt("output_tokens", 0)
                         TokenUsage(
                             inputTokens = input,
                             outputTokens = output,
-                            cachedTokens = cached,
                             totalTokens = input + output
                         )
                     }
@@ -315,9 +313,9 @@ class CodexStreamAdapter(private val context: Context) {
                 }
 
                 BufferedReader(InputStreamReader(proc.inputStream)).use { reader ->
-                    var line: String?
-                    while (isActive && reader.readLine().also { line = it } != null) {
-                        val event = parseEventLine(line!!) ?: continue
+                    while (isActive) {
+                        val line = reader.readLine() ?: break
+                        val event = parseEventLine(line) ?: continue
                         when (event) {
                             is CodexStreamEvent.ThreadStarted -> {
                                 capturedThreadId = event.threadId

@@ -167,7 +167,11 @@ class OpenCodeInstallManager private constructor(private val context: Context) {
          * supports ustar prefix paths, guards against Tar-Slip traversal, verifies entry truncation,
          * and writes via an atomic temp file -> final move.
          */
-        internal fun extractBinaryFromTarGz(archive: File, destination: File): Boolean {
+        internal fun extractBinaryFromTarGz(
+            archive: File,
+            destination: File,
+            allowedBinaryNames: Set<String> = setOf("opencode")
+        ): Boolean {
             if (destination.path.split('/', '\\').any { it == ".." }) {
                 Log.e(TAG, "Tar-Slip detected: unsafe destination path ${destination.path}")
                 return false
@@ -240,7 +244,7 @@ class OpenCodeInstallManager private constructor(private val context: Context) {
                             }
 
                             val baseName = name.trimEnd('/').substringAfterLast('/')
-                            if (isRegularFile && baseName == "opencode" && size >= 20L) {
+                            if (isRegularFile && baseName in allowedBinaryNames && size >= 20L) {
                                 if (Files.isSymbolicLink(tempDest.toPath()) || tempDest.exists()) {
                                     Files.deleteIfExists(tempDest.toPath())
                                 }

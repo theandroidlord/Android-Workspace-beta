@@ -924,15 +924,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 streamManager.sendVoicePrompt(audioFile, placeholder, userPrompt)
                 return@launch
             }
-                    streamManager.addSystemNotice(
-                        "OpenCode is not installed. Open Settings → Workspace Max to install OpenCode.",
-                        isError = true
-                    )
-                    return@launch
-                }
-                streamManager.sendVoicePrompt(audioFile, placeholder, userPrompt)
-                return@launch
-            }
 
             val hasCreds = checkSavedCredentials()
             val hasActiveConv = !streamManager.conversationId.value.isNullOrBlank()

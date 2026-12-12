@@ -49,8 +49,8 @@ class CodexStreamAdapterTest {
         ) as CodexStreamEvent.TurnCompleted
         assertNotNull(completedEvt.usage)
         assertEquals(100, completedEvt.usage!!.inputTokens)
-        assertEquals(40, completedEvt.usage!!.cachedTokens)
         assertEquals(25, completedEvt.usage!!.outputTokens)
+        assertEquals(125, completedEvt.usage!!.totalTokens)
 
         val failedEvt = CodexStreamAdapter.parseEventLine(
             """{"type":"turn.failed","error":{"message":"rate limit"}}"""
