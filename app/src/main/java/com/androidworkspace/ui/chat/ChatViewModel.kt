@@ -27,6 +27,8 @@ import com.androidworkspace.runtime.EnvironmentBootstrapper
 import com.androidworkspace.runtime.GlibcSymlinkManager
 import com.androidworkspace.runtime.OpenCodeInstallManager
 import com.androidworkspace.runtime.OpenCodeInstallState
+import com.androidworkspace.runtime.OpenCodeModelInfo
+import com.androidworkspace.runtime.OpenCodeModelRepository
 import com.androidworkspace.runtime.PtyAuthManager
 import com.androidworkspace.runtime.QuotaInfo
 import com.androidworkspace.service.AppSettings
@@ -64,6 +66,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val streamManager = StreamJsonManager.getInstance(application)
     private val appSettings = AppSettings.getInstance(application)
     private val openCodeInstallManager = OpenCodeInstallManager.getInstance(application)
+    private val openCodeModelRepo = OpenCodeModelRepository.getInstance(application)
     private val codexInstallManager = CodexInstallManager.getInstance(application)
     private val authManager = AuthManager(application)
     private val dynamicModelRepo = DynamicModelRepository.getInstance(application)
@@ -149,6 +152,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val openCodeModel: StateFlow<String> = appSettings.openCodeModel
     val codexModel: StateFlow<String> = appSettings.codexModel
     val openCodeInstallState: StateFlow<OpenCodeInstallState> = openCodeInstallManager.installState
+    val openCodeFreeModels: StateFlow<List<OpenCodeModelInfo>> = openCodeModelRepo.freeModels
+    val openCodeAllModels: StateFlow<List<OpenCodeModelInfo>> = openCodeModelRepo.models
+    val isRefreshingOpenCodeModels: StateFlow<Boolean> = openCodeModelRepo.isRefreshing
+    val openCodeModelError: StateFlow<String?> = openCodeModelRepo.lastError
     val codexInstallState: StateFlow<CodexInstallState> = codexInstallManager.installState
     val engineSwitchState: StateFlow<StreamJsonManager.EngineSwitchState> = streamManager.engineSwitchState
     val activeWorkspace: StateFlow<String> = appSettings.activeWorkspace
@@ -462,6 +469,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setOpenCodeModel(model: String) {
         appSettings.setOpenCodeModel(model)
+    }
+
+    fun refreshOpenCodeModels(forceRefresh: Boolean = false) {
+        viewModelScope.launch {
+            openCodeModelRepo.refreshModels(forceRefresh = forceRefresh)
+        }
     }
 
     fun setCodexModel(model: String) {

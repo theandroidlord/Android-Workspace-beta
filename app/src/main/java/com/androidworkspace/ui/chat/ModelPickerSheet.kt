@@ -49,6 +49,7 @@ import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
@@ -90,6 +91,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -100,6 +102,7 @@ import com.androidworkspace.model.ModelOption
 import com.androidworkspace.runtime.CodexInstallState
 import com.androidworkspace.runtime.DynamicModelRepository
 import com.androidworkspace.runtime.OpenCodeInstallState
+import com.androidworkspace.runtime.OpenCodeModelInfo
 import com.androidworkspace.runtime.QuotaGroup
 import com.androidworkspace.runtime.QuotaInfo
 import com.androidworkspace.runtime.QuotaWindow
@@ -136,6 +139,11 @@ fun ModelPickerSheet(
     openCodeModel: String = "",
     onUpdateOpenCodeModel: (String) -> Unit = {},
     openCodeInstallState: OpenCodeInstallState = OpenCodeInstallState.NotInstalled,
+    openCodeFreeModels: List<OpenCodeModelInfo> = emptyList(),
+    openCodeAllModels: List<OpenCodeModelInfo> = emptyList(),
+    isRefreshingOpenCodeModels: Boolean = false,
+    openCodeModelError: String? = null,
+    onRefreshOpenCodeModels: (Boolean) -> Unit = {},
     codexModel: String = "",
     onUpdateCodexModel: (String) -> Unit = {},
     codexInstallState: CodexInstallState = CodexInstallState.NotInstalled,
@@ -143,6 +151,12 @@ fun ModelPickerSheet(
     workspaceMaxEnabled: Boolean = false
 ) {
     var showInstallGuidance by rememberSaveable { mutableStateOf(false) }
+    var showAllOpenCodeModels by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(selectedEngine) {
+        if (selectedEngine == EngineType.OPENCODE && openCodeAllModels.isEmpty()) {
+            onRefreshOpenCodeModels(false)
+        }
+    }
     LaunchedEffect(openCodeInstallState) {
         if (openCodeInstallState is OpenCodeInstallState.Ready) {
             showInstallGuidance = false
@@ -236,7 +250,7 @@ fun ModelPickerSheet(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    if (!selectedEngine.isExternalCli) {
+            if (!selectedEngine.isExternalCli) {
                         FilledTonalIconButton(
                             onClick = onRefresh,
                             enabled = !isRefreshing,
@@ -525,6 +539,183 @@ fun ModelPickerSheet(
                                             hadFocus = focusState.isFocused
                                         }
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (selectedEngine == EngineType.OPENCODE) {
+                item(key = "opencode_live_models_header") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (showAllOpenCodeModels) {
+                                    "All OpenCode Models (${openCodeAllModels.size})"
+                                } else {
+                                    "Free OpenCode Models (${openCodeFreeModels.size})"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Live catalog from models.dev ($0 = free)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            FilterChip(
+                                selected = !showAllOpenCodeModels,
+                                onClick = { showAllOpenCodeModels = !showAllOpenCodeModels },
+                                label = { Text(if (showAllOpenCodeModels) "All" else "Free $0") }
+                            )
+                            IconButton(
+                                enabled = !isRefreshingOpenCodeModels,
+                                onClick = { onRefreshOpenCodeModels(true) }
+                            ) {
+                                if (isRefreshingOpenCodeModels) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.Refresh,
+                                        contentDescription = "Refresh OpenCode models"
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (openCodeModelError != null && openCodeAllModels.isEmpty()) {
+                    item(key = "opencode_models_error") {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = openCodeModelError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+                }
+
+                val displayedOpenCodeModels = if (showAllOpenCodeModels) openCodeAllModels else openCodeFreeModels
+                if (displayedOpenCodeModels.isEmpty() && !isRefreshingOpenCodeModels) {
+                    item(key = "opencode_models_empty") {
+                        Text(
+                            text = "No models loaded yet. Tap refresh to fetch live OpenCode models.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        )
+                    }
+                } else {
+                    items(displayedOpenCodeModels, key = { "oc_${it.id}" }) { model ->
+                        val isSelected = openCodeModel.equals(model.id, ignoreCase = true)
+                        Surface(
+                            onClick = {
+                                onUpdateOpenCodeModel(model.id)
+                                onDismissRequest()
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = model.displayName,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (isSelected) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (model.isFree) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = MaterialTheme.colorScheme.secondaryContainer
+                                            ) {
+                                                Text(
+                                                    text = "FREE",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
+                                        if (model.status == "beta") {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = MaterialTheme.colorScheme.tertiaryContainer
+                                            ) {
+                                                Text(
+                                                    text = "BETA",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = model.id,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = "Selected",
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
                             }
                         }
                     }

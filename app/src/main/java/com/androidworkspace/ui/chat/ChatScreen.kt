@@ -393,6 +393,10 @@ fun ChatScreen(
     val openCodeModel by viewModel.openCodeModel.collectAsState()
     val codexModel by viewModel.codexModel.collectAsState()
     val openCodeInstallState by viewModel.openCodeInstallState.collectAsState()
+    val openCodeFreeModels by viewModel.openCodeFreeModels.collectAsState()
+    val openCodeAllModels by viewModel.openCodeAllModels.collectAsState()
+    val isRefreshingOpenCodeModels by viewModel.isRefreshingOpenCodeModels.collectAsState()
+    val openCodeModelError by viewModel.openCodeModelError.collectAsState()
     val codexInstallState by viewModel.codexInstallState.collectAsState()
     val engineSwitchPill by viewModel.engineSwitchPill.collectAsState()
 
@@ -3284,6 +3288,11 @@ fun ChatScreen(
             openCodeModel = openCodeModel,
             onUpdateOpenCodeModel = { viewModel.setOpenCodeModel(it) },
             openCodeInstallState = openCodeInstallState,
+            openCodeFreeModels = openCodeFreeModels,
+            openCodeAllModels = openCodeAllModels,
+            isRefreshingOpenCodeModels = isRefreshingOpenCodeModels,
+            openCodeModelError = openCodeModelError,
+            onRefreshOpenCodeModels = { force -> viewModel.refreshOpenCodeModels(force) },
             codexModel = codexModel,
             onUpdateCodexModel = { viewModel.setCodexModel(it) },
             codexInstallState = codexInstallState,

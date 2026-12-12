@@ -23,6 +23,8 @@ import com.androidworkspace.runtime.OpenCodeAuthEntry
 import com.androidworkspace.runtime.OpenCodeAuthManager
 import com.androidworkspace.runtime.OpenCodeInstallManager
 import com.androidworkspace.runtime.OpenCodeInstallState
+import com.androidworkspace.runtime.OpenCodeModelInfo
+import com.androidworkspace.runtime.OpenCodeModelRepository
 import com.androidworkspace.service.AppSettings
 import com.androidworkspace.service.ChatLogger
 import com.androidworkspace.service.ConversationManager
@@ -333,6 +335,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     private val updateManager = EngineUpdateManager.getInstance(application)
     private val alpineManager = AlpineManager.getInstance(application)
     private val openCodeInstallManager = OpenCodeInstallManager.getInstance(application)
+    private val openCodeModelRepo = OpenCodeModelRepository.getInstance(application)
     private val openCodeAuthManager = OpenCodeAuthManager(application)
     private val codexInstallManager = CodexInstallManager.getInstance(application)
     private val codexAuthManager = CodexAuthManager(application)
@@ -369,6 +372,10 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     val openCodeModel: StateFlow<String> = appSettings.openCodeModel
     val codexModel: StateFlow<String> = appSettings.codexModel
     val openCodeInstallState: StateFlow<OpenCodeInstallState> = openCodeInstallManager.installState
+    val openCodeFreeModels: StateFlow<List<OpenCodeModelInfo>> = openCodeModelRepo.freeModels
+    val openCodeAllModels: StateFlow<List<OpenCodeModelInfo>> = openCodeModelRepo.models
+    val isRefreshingOpenCodeModels: StateFlow<Boolean> = openCodeModelRepo.isRefreshing
+    val openCodeModelError: StateFlow<String?> = openCodeModelRepo.lastError
     val codexInstallState: StateFlow<CodexInstallState> = codexInstallManager.installState
 
     private val _openCodeAuthEntries = MutableStateFlow<List<OpenCodeAuthEntry>>(emptyList())
@@ -592,6 +599,12 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun setOpenCodeModel(model: String) {
         appSettings.setOpenCodeModel(model)
+    }
+
+    fun refreshOpenCodeModels(forceRefresh: Boolean = false) {
+        viewModelScope.launch {
+            openCodeModelRepo.refreshModels(forceRefresh = forceRefresh)
+        }
     }
 
     fun installOpenCode(onComplete: (Boolean) -> Unit = {}) {
