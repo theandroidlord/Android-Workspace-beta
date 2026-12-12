@@ -394,6 +394,14 @@ fun ChatScreen(
     val codexModel by viewModel.codexModel.collectAsState()
     val openCodeInstallState by viewModel.openCodeInstallState.collectAsState()
     val codexInstallState by viewModel.codexInstallState.collectAsState()
+    val engineSwitchPill by viewModel.engineSwitchPill.collectAsState()
+
+    LaunchedEffect(engineSwitchPill) {
+        if (engineSwitchPill != null) {
+            kotlinx.coroutines.delay(3800L)
+            viewModel.dismissEngineSwitchPill()
+        }
+    }
     val reasoningEffort by appSettings.reasoningEffort.collectAsState()
     val showLoggerButton by viewModel.showLoggerButton.collectAsState()
     val showTerminalButton by viewModel.showTerminalButton.collectAsState()
@@ -1347,6 +1355,44 @@ fun ChatScreen(
                 }
             }
         )
+
+        // --- Engine Switch Notification Pill ---
+        AnimatedVisibility(
+            visible = engineSwitchPill != null,
+            enter = fadeIn(AgyMotion.subtleFadeSpec()) + expandVertically(AgyMotion.cardMorphIntSize()),
+            exit = fadeOut(AgyMotion.subtleFadeSpec()) + shrinkVertically(AgyMotion.cardMorphIntSize()),
+            modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .padding(top = 6.dp, bottom = 2.dp, start = 16.dp, end = 16.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.inverseSurface,
+                tonalElevation = 6.dp,
+                shadowElevation = 6.dp,
+                onClick = { viewModel.dismissEngineSwitchPill() }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CheckCircle,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.inversePrimary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = engineSwitchPill.orEmpty(),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.inverseOnSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
 
         // --- Docked Swarm Activity Pill Slot ---
         Box(

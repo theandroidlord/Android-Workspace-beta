@@ -47,6 +47,48 @@ class OpenCodeAuthManager(private val context: Context) {
 
     fun clearAll(): Result<Unit> = clearAll(getAuthFile())
 
+    fun verifySavedCredentials(providerId: String): Result<Unit> {
+        val validId = normalizeAndValidateProviderId(providerId)
+            ?: return Result.failure(IllegalArgumentException("Invalid provider ID."))
+        val entries = listEntries()
+        if (entries.none { it.providerId.equals(validId, ignoreCase = true) }) {
+            return Result.failure(IllegalStateException("Credentials were not found after saving."))
+        }
+        if (!OpenCodeInstallManager.getInstance(context).isInstalled()) {
+            return Result.success(Unit)
+        }
+        return runCatching {
+            val alpineManager = AlpineManager.getInstance(context)
+            alpineManager.ensureRootfsConfigured()
+            val fullCmd = ProotRunner.buildProotArgs(
+                context = context,
+                alpineDir = alpineManager.alpineDir,
+                command = listOf("/usr/local/bin/opencode", "auth", "list"),
+                workingDir = "/root"
+            )
+            val prootEnv = ProotRunner.getProotEnvironment(context, alpineManager.alpineDir)
+            val pb = ProcessBuilder(fullCmd)
+            pb.directory(ProotRunner.getProotTmpDir(context))
+            val env = pb.environment()
+            EnvironmentBootstrapper(context).clearedVars.forEach { env.remove(it) }
+            env.remove("LD_LIBRARY_PATH")
+            for ((k, v) in prootEnv) env[k] = v
+            pb.redirectErrorStream(true)
+            val proc = pb.start()
+            val output = proc.inputStream.bufferedReader().use { it.readText() }
+            val finished = proc.waitFor(12L, java.util.concurrent.TimeUnit.SECONDS)
+            if (!finished) {
+                proc.destroyForcibly()
+                error("Timed out verifying OpenCode credentials")
+            }
+            val code = proc.exitValue()
+            if (code != 0) {
+                error("OpenCode verification failed (exit $code): ${output.trim().take(120)}")
+            }
+            Unit
+        }
+    }
+
     companion object {
         const val RELATIVE_AUTH_PATH = "root/.local/share/opencode/auth.json"
         private const val MIN_API_KEY_LENGTH = 8

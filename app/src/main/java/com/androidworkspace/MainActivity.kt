@@ -338,6 +338,35 @@ fun MainAppScaffold(
     val liveVoiceState by chatViewModel.liveVoiceState.collectAsState()
     val workspaceMaxEnabled by settingsViewModel.workspaceMaxEnabled.collectAsState()
     var showWorkspaceMaxPowerUp by remember { mutableStateOf(false) }
+    var awaitingOpenCodeBrowserSignIn by rememberSaveable { mutableStateOf(false) }
+    var openCodeAuthBaselineMtime by rememberSaveable { mutableStateOf(0L) }
+    var openCodeAuthBaselineCount by rememberSaveable { mutableIntStateOf(0) }
+
+    val activityContext = LocalContext.current
+    LaunchedEffect(awaitingOpenCodeBrowserSignIn) {
+        if (awaitingOpenCodeBrowserSignIn) {
+            val authMgr = com.androidworkspace.runtime.OpenCodeAuthManager(activityContext)
+            val authFile = authMgr.getAuthFile()
+            while (awaitingOpenCodeBrowserSignIn) {
+                kotlinx.coroutines.delay(1200L)
+                val currentEntries = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    authMgr.listEntries()
+                }
+                val currentMtime = if (authFile.exists()) authFile.lastModified() else 0L
+                val updated = currentEntries.isNotEmpty() && (
+                    currentMtime > openCodeAuthBaselineMtime ||
+                        currentEntries.size > openCodeAuthBaselineCount
+                    )
+                if (updated) {
+                    awaitingOpenCodeBrowserSignIn = false
+                    settingsViewModel.selectEngine(com.androidworkspace.service.EngineType.OPENCODE)
+                    settingsViewModel.refreshOpenCodeStatus()
+                    chatViewModel.showEngineSwitchPill("Switched to OpenCode")
+                    selectedTabIndex = AppTab.CHAT.ordinal
+                }
+            }
+        }
+    }
 
     LaunchedEffect(workspaceMaxEnabled) {
         if (!workspaceMaxEnabled && currentTab == AppTab.WORKSPACE_MAX) {
@@ -447,6 +476,15 @@ fun MainAppScaffold(
                 onOpenAbout = { showAboutDialog = true },
                 onOpenDrawer = null,
                 onWorkspaceMaxPowerUp = { showWorkspaceMaxPowerUp = true },
+                onStartOpenCodeBrowserSignIn = {
+                    val authMgr = com.androidworkspace.runtime.OpenCodeAuthManager(activityContext)
+                    val authFile = authMgr.getAuthFile()
+                    openCodeAuthBaselineMtime = if (authFile.exists()) authFile.lastModified() else 0L
+                    openCodeAuthBaselineCount = authMgr.listEntries().size
+                    awaitingOpenCodeBrowserSignIn = true
+                    terminalViewModel.launchAlpineCommand(com.androidworkspace.ui.terminal.AlpineQuickCommand.OPENCODE_AUTH_LOGIN)
+                    selectedTabIndex = AppTab.TERMINAL.ordinal
+                },
                 modifier = Modifier.consumeWindowInsets(
                     WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Start)
                 )
@@ -535,6 +573,15 @@ fun MainAppScaffold(
                     onOpenAbout = { showAboutDialog = true },
                     onOpenDrawer = null,
                     onWorkspaceMaxPowerUp = { showWorkspaceMaxPowerUp = true },
+                    onStartOpenCodeBrowserSignIn = {
+                        val authMgr = com.androidworkspace.runtime.OpenCodeAuthManager(activityContext)
+                        val authFile = authMgr.getAuthFile()
+                        openCodeAuthBaselineMtime = if (authFile.exists()) authFile.lastModified() else 0L
+                        openCodeAuthBaselineCount = authMgr.listEntries().size
+                        awaitingOpenCodeBrowserSignIn = true
+                        terminalViewModel.launchAlpineCommand(com.androidworkspace.ui.terminal.AlpineQuickCommand.OPENCODE_AUTH_LOGIN)
+                        selectedTabIndex = AppTab.TERMINAL.ordinal
+                    },
                     modifier = Modifier.consumeWindowInsets(
                         WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Start)
                     )
@@ -592,6 +639,15 @@ fun MainAppScaffold(
                 onSelectTab = { tab -> selectedTabIndex = tab.ordinal },
                 onOpenAbout = { showAboutDialog = true },
                 onWorkspaceMaxPowerUp = { showWorkspaceMaxPowerUp = true },
+                onStartOpenCodeBrowserSignIn = {
+                    val authMgr = com.androidworkspace.runtime.OpenCodeAuthManager(activityContext)
+                    val authFile = authMgr.getAuthFile()
+                    openCodeAuthBaselineMtime = if (authFile.exists()) authFile.lastModified() else 0L
+                    openCodeAuthBaselineCount = authMgr.listEntries().size
+                    awaitingOpenCodeBrowserSignIn = true
+                    terminalViewModel.launchAlpineCommand(com.androidworkspace.ui.terminal.AlpineQuickCommand.OPENCODE_AUTH_LOGIN)
+                    selectedTabIndex = AppTab.TERMINAL.ordinal
+                },
                 onOpenDrawer = {
                     scope.launch { drawerState.open() }
                 }
@@ -913,6 +969,7 @@ private fun MainTabContent(
     onSelectTab: (AppTab) -> Unit,
     onOpenAbout: () -> Unit,
     onWorkspaceMaxPowerUp: () -> Unit = {},
+    onStartOpenCodeBrowserSignIn: () -> Unit = {},
     onOpenDrawer: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -1038,7 +1095,12 @@ private fun MainTabContent(
                             onSelectTab(AppTab.TERMINAL)
                         },
                         openOpenCodeLogin = openCodeLoginRequested,
-                        onOpenCodeLoginHandled = { chatViewModel.consumeOpenCodeLoginRequest() }
+                        onOpenCodeLoginHandled = { chatViewModel.consumeOpenCodeLoginRequest() },
+                        onSwitchToChatWithPill = { pillMsg ->
+                            chatViewModel.showEngineSwitchPill(pillMsg)
+                            onSelectTab(AppTab.CHAT)
+                        },
+                        onStartOpenCodeBrowserSignIn = onStartOpenCodeBrowserSignIn
                     )
                 }
                 AppTab.SETTINGS -> {

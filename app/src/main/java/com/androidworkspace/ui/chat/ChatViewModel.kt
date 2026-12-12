@@ -108,6 +108,17 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val _openCodeLoginRequested = MutableStateFlow(false)
     val openCodeLoginRequested: StateFlow<Boolean> = _openCodeLoginRequested.asStateFlow()
 
+    private val _engineSwitchPill = MutableStateFlow<String?>(null)
+    val engineSwitchPill: StateFlow<String?> = _engineSwitchPill.asStateFlow()
+
+    fun showEngineSwitchPill(message: String) {
+        _engineSwitchPill.value = message
+    }
+
+    fun dismissEngineSwitchPill() {
+        _engineSwitchPill.value = null
+    }
+
     fun consumeOpenCodeLoginRequest() {
         _openCodeLoginRequested.value = false
     }

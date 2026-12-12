@@ -697,6 +697,29 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun verifyAndSaveOpenCodeApiKey(
+        providerId: String,
+        apiKey: String,
+        onResult: (Result<Unit>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                val saveRes = openCodeAuthManager.saveApiKey(providerId, apiKey)
+                if (saveRes.isFailure) return@withContext saveRes
+                val verifyRes = openCodeAuthManager.verifySavedCredentials(providerId)
+                if (verifyRes.isFailure) {
+                    openCodeAuthManager.removeProvider(providerId)
+                    return@withContext verifyRes
+                }
+                Result.success(Unit)
+            }
+            _openCodeAuthEntries.value = withContext(Dispatchers.IO) {
+                openCodeAuthManager.listEntries()
+            }
+            onResult(result)
+        }
+    }
+
     fun removeOpenCodeProvider(
         providerId: String,
         onResult: (Result<Unit>) -> Unit

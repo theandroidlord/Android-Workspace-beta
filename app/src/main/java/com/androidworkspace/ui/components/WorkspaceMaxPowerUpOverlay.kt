@@ -1,9 +1,19 @@
 package com.androidworkspace.ui.components
 
+import android.content.Context
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -19,20 +29,25 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -41,6 +56,26 @@ import com.androidworkspace.R
 import com.androidworkspace.ui.theme.LocalReducedMotion
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+private fun vibrateOneSecond(context: Context) {
+    runCatching {
+        val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+            vm?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        }
+        if (vibrator?.hasVibrator() == true) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator.vibrate(VibrationEffect.createOneShot(1000L, VibrationEffect.DEFAULT_AMPLITUDE))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(1000L)
+            }
+        }
+    }
+}
 
 /**
  * Full-screen AW logo powering-up animation shown when the user enables
@@ -52,35 +87,57 @@ fun WorkspaceMaxPowerUpOverlay(
     onPowerUpComplete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val reducedMotion = LocalReducedMotion.current
     val logoScale = remember { Animatable(0.68f) }
     val auraScale = remember { Animatable(0.75f) }
     val auraAlpha = remember { Animatable(0f) }
     val contentAlpha = remember { Animatable(0f) }
+    val progressAnim = remember { Animatable(0f) }
+
+    val pulseTransition = rememberInfiniteTransition(label = "aw_powerup_pulse")
+    val continuousPulse by pulseTransition.animateFloat(
+        initialValue = 0.96f,
+        targetValue = 1.06f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 850, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "aw_continuous_pulse"
+    )
 
     LaunchedEffect(visible) {
         if (visible) {
+            vibrateOneSecond(context)
             if (reducedMotion) {
                 logoScale.snapTo(1f)
                 auraScale.snapTo(1.2f)
                 auraAlpha.snapTo(0f)
                 contentAlpha.snapTo(1f)
-                delay(220L)
+                progressAnim.snapTo(1f)
+                delay(4200L)
             } else {
                 logoScale.snapTo(0.68f)
                 auraScale.snapTo(0.75f)
                 auraAlpha.snapTo(0.75f)
                 contentAlpha.snapTo(0f)
+                progressAnim.snapTo(0f)
 
                 launch {
                     contentAlpha.animateTo(
                         targetValue = 1f,
-                        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+                        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing)
+                    )
+                }
+                launch {
+                    progressAnim.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(durationMillis = 5050, easing = LinearEasing)
                     )
                 }
                 launch {
                     logoScale.animateTo(
-                        targetValue = 1.1f,
+                        targetValue = 1.12f,
                         animationSpec = spring(
                             dampingRatio = Spring.DampingRatioMediumBouncy,
                             stiffness = Spring.StiffnessMediumLow
@@ -95,18 +152,22 @@ fun WorkspaceMaxPowerUpOverlay(
                     )
                 }
                 launch {
-                    auraScale.animateTo(
-                        targetValue = 1.85f,
-                        animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing)
-                    )
+                    repeat(3) {
+                        auraScale.snapTo(0.85f)
+                        auraAlpha.snapTo(0.68f)
+                        launch {
+                            auraScale.animateTo(
+                                targetValue = 1.9f,
+                                animationSpec = tween(durationMillis = 1550, easing = FastOutSlowInEasing)
+                            )
+                        }
+                        auraAlpha.animateTo(
+                            targetValue = 0f,
+                            animationSpec = tween(durationMillis = 1550, easing = FastOutSlowInEasing)
+                        )
+                    }
                 }
-                launch {
-                    auraAlpha.animateTo(
-                        targetValue = 0f,
-                        animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing)
-                    )
-                }
-                delay(1150L)
+                delay(5150L)
             }
             onPowerUpComplete()
         }
@@ -114,8 +175,8 @@ fun WorkspaceMaxPowerUpOverlay(
 
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(animationSpec = tween(durationMillis = if (reducedMotion) 0 else 180)),
-        exit = fadeOut(animationSpec = tween(durationMillis = if (reducedMotion) 0 else 220)),
+        enter = fadeIn(animationSpec = tween(durationMillis = if (reducedMotion) 0 else 220)),
+        exit = fadeOut(animationSpec = tween(durationMillis = if (reducedMotion) 0 else 260)),
         modifier = modifier.fillMaxSize()
     ) {
         Box(
@@ -146,7 +207,6 @@ fun WorkspaceMaxPowerUpOverlay(
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    // Expanding power-up aura ring
                     Surface(
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
@@ -167,8 +227,9 @@ fun WorkspaceMaxPowerUpOverlay(
                         modifier = Modifier
                             .size(116.dp)
                             .graphicsLayer {
-                                scaleX = logoScale.value
-                                scaleY = logoScale.value
+                                val effectiveScale = if (reducedMotion) 1f else logoScale.value * continuousPulse
+                                scaleX = effectiveScale
+                                scaleY = effectiveScale
                             }
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -203,6 +264,12 @@ fun WorkspaceMaxPowerUpOverlay(
                         textAlign = TextAlign.Center
                     )
                 }
+
+                LinearProgressIndicator(
+                    progress = { progressAnim.value },
+                    strokeCap = StrokeCap.Round,
+                    modifier = Modifier.width(200.dp)
+                )
             }
         }
     }

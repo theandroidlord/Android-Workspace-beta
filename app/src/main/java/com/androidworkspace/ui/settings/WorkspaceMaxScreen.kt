@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.androidworkspace.service.EngineType
 import com.androidworkspace.ui.chat.TwoLineMenuIcon
 import com.androidworkspace.ui.terminal.AlpineQuickCommand
 import kotlinx.coroutines.launch
@@ -51,6 +52,8 @@ fun WorkspaceMaxScreen(
     onOpenAlpineCommand: (AlpineQuickCommand) -> Unit = {},
     openOpenCodeLogin: Boolean = false,
     onOpenCodeLoginHandled: () -> Unit = {},
+    onSwitchToChatWithPill: (String) -> Unit = {},
+    onStartOpenCodeBrowserSignIn: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val workspaceMaxEnabled by settingsViewModel.workspaceMaxEnabled.collectAsState()
@@ -78,6 +81,7 @@ fun WorkspaceMaxScreen(
     }
 
     var showOpenCodeLoginScreen by rememberSaveable { mutableStateOf(false) }
+    var showPostInstallSheet by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(openOpenCodeLogin) {
         if (openOpenCodeLogin) {
@@ -159,10 +163,12 @@ fun WorkspaceMaxScreen(
                 onOpenCodeModelChange = { settingsViewModel.setOpenCodeModel(it) },
                 onInstallOpenCode = {
                     settingsViewModel.installOpenCode { success ->
-                        scope.launch {
-                            snackbarHostState.showSnackbar(
-                                if (success) "OpenCode runtime installed" else "OpenCode installation failed"
-                            )
+                        if (success) {
+                            showPostInstallSheet = true
+                        } else {
+                            scope.launch {
+                                snackbarHostState.showSnackbar("OpenCode installation failed")
+                            }
                         }
                     }
                 },
@@ -200,5 +206,28 @@ fun WorkspaceMaxScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
         }
+    }
+
+    if (showPostInstallSheet) {
+        OpenCodePostInstallSheet(
+            onDismiss = { showPostInstallSheet = false },
+            onChooseGuestMode = {
+                showPostInstallSheet = false
+                settingsViewModel.selectEngine(EngineType.OPENCODE)
+                onSwitchToChatWithPill("Switched to OpenCode Guest mode")
+            },
+            onChooseBrowserSignIn = {
+                showPostInstallSheet = false
+                onStartOpenCodeBrowserSignIn()
+            },
+            onVerifyAndSaveApiKey = { providerId, apiKey, onResult ->
+                settingsViewModel.verifyAndSaveOpenCodeApiKey(providerId, apiKey, onResult)
+            },
+            onApiKeyVerified = { providerDisplayName ->
+                showPostInstallSheet = false
+                settingsViewModel.selectEngine(EngineType.OPENCODE)
+                onSwitchToChatWithPill("Switched to OpenCode $providerDisplayName")
+            }
+        )
     }
 }
