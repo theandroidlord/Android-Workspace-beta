@@ -15,7 +15,6 @@ import com.androidworkspace.ui.chat.ActionResolver
 import com.androidworkspace.runtime.AuthEvent
 import com.androidworkspace.runtime.AuthManager
 import com.androidworkspace.runtime.CodexInstallManager
-import com.androidworkspace.runtime.CopilotInstallManager
 import com.androidworkspace.runtime.DynamicModelRepository
 import com.androidworkspace.runtime.EnvironmentBootstrapper
 import com.androidworkspace.runtime.GlibcSymlinkManager
@@ -254,10 +253,8 @@ class StreamJsonManager private constructor(
     @Volatile private var activeEngineType: EngineType = AppSettings.getInstance(context).selectedEngine.value
     @Volatile private var activeOpenCodeSessionId: String? = null
     @Volatile private var activeCodexThreadId: String? = null
-    @Volatile private var activeCopilotSessionId: String? = null
     private val openCodeAdapter by lazy { OpenCodeStreamAdapter(context) }
     private val codexAdapter by lazy { CodexStreamAdapter(context) }
-    private val copilotAdapter by lazy { CopilotStreamAdapter(context) }
     private var openCodeTurnJob: Job? = null
     private val openCodeCallIdSteps = ConcurrentHashMap<String, Int>()
 
@@ -673,20 +670,17 @@ class StreamJsonManager private constructor(
     private fun externalSessionIdFor(engine: EngineType): String? = when (engine) {
         EngineType.OPENCODE -> activeOpenCodeSessionId
         EngineType.CODEX -> activeCodexThreadId
-        EngineType.COPILOT -> activeCopilotSessionId
         EngineType.AGY -> null
     }
 
     private fun clearExternalSessionIdsLocked(keepEngine: EngineType? = null) {
         if (keepEngine != EngineType.OPENCODE) activeOpenCodeSessionId = null
         if (keepEngine != EngineType.CODEX) activeCodexThreadId = null
-        if (keepEngine != EngineType.COPILOT) activeCopilotSessionId = null
     }
 
     private fun isExternalCliInstalled(engine: EngineType): Boolean = when (engine) {
         EngineType.OPENCODE -> OpenCodeInstallManager.getInstance(context).isInstalled()
         EngineType.CODEX -> CodexInstallManager.getInstance(context).isInstalled()
-        EngineType.COPILOT -> CopilotInstallManager.getInstance(context).isInstalled()
         EngineType.AGY -> true
     }
 
@@ -1232,11 +1226,6 @@ class StreamJsonManager private constructor(
                         throw IllegalStateException(errText, err)
                     }
                     EngineType.CODEX -> codexAdapter.runOneShot(
-                        prompt = prompt,
-                        model = modelSlug,
-                        workingDir = workingDir.absolutePath
-                    )
-                    EngineType.COPILOT -> copilotAdapter.runOneShot(
                         prompt = prompt,
                         model = modelSlug,
                         workingDir = workingDir.absolutePath
@@ -2858,7 +2847,6 @@ class StreamJsonManager private constructor(
                 when (currentEngine) {
                     EngineType.OPENCODE -> activeOpenCodeSessionId = trimmedId?.takeIf { it.startsWith("ses_") }
                     EngineType.CODEX -> activeCodexThreadId = trimmedId
-                    EngineType.COPILOT -> activeCopilotSessionId = trimmedId
                     EngineType.AGY -> Unit
                 }
                 _conversationId.value = externalSessionIdFor(currentEngine)
@@ -3038,7 +3026,6 @@ class StreamJsonManager private constructor(
         openCodeTurnJob = null
         openCodeAdapter.stop()
         codexAdapter.stop()
-        copilotAdapter.stop()
         openCodeCallIdSteps.clear()
         deferredEngineSwitchPending = false
         _engineSwitchState.value = EngineSwitchState()
@@ -3313,48 +3300,6 @@ class StreamJsonManager private constructor(
                                 }
                             },
                             onTurnCompleted = { _ ->
-                                if (sessionGeneration.get() == generation) {
-                                    finalizeOpenCodeAgentBubble(modelTier = resolvedModelTier)
-                                }
-                            },
-                            onError = onErr
-                        )
-                        turnUsage = res.usage
-                        turnFinalResponse = res.finalResponse
-                        turnIsError = res.isError
-                    }
-                    EngineType.COPILOT -> {
-                        val res = copilotAdapter.executeTurn(
-                            prompt = prompt,
-                            sessionId = sessionIdAtStart,
-                            model = model,
-                            workingDir = workingDir.absolutePath,
-                            onSessionId = { sid ->
-                                if (sessionGeneration.get() == generation && activeEngineType == EngineType.COPILOT) {
-                                    activeCopilotSessionId = sid
-                                    _conversationId.value = sid
-                                }
-                            },
-                            onTextDelta = onText,
-                            onReasoningDelta = onReasoning,
-                            onToolUse = { event ->
-                                if (sessionGeneration.get() == generation) {
-                                    handleOpenCodeToolUse(
-                                        OpenCodeStreamEvent.ToolUse(
-                                            sessionId = event.sessionId,
-                                            callId = event.callId,
-                                            toolName = event.toolName,
-                                            status = event.status,
-                                            inputJson = event.inputJson,
-                                            output = event.output,
-                                            error = event.error
-                                        ),
-                                        turnId,
-                                        resolvedModelTier
-                                    )
-                                }
-                            },
-                            onSessionIdle = { _ ->
                                 if (sessionGeneration.get() == generation) {
                                     finalizeOpenCodeAgentBubble(modelTier = resolvedModelTier)
                                 }

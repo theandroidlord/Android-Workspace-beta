@@ -7,13 +7,10 @@ import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.androidworkspace.chat.CodexStreamAdapter
-import com.androidworkspace.chat.CopilotStreamAdapter
 import com.androidworkspace.chat.OpenCodeStreamAdapter
 import com.androidworkspace.chat.StreamJsonManager
 import com.androidworkspace.runtime.CodexInstallManager
 import com.androidworkspace.runtime.CodexInstallState
-import com.androidworkspace.runtime.CopilotInstallManager
-import com.androidworkspace.runtime.CopilotInstallState
 import com.androidworkspace.chat.SubagentTranscriptReader
 import com.androidworkspace.model.ArtifactItem
 import com.androidworkspace.model.ChatMessage
@@ -68,7 +65,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val appSettings = AppSettings.getInstance(application)
     private val openCodeInstallManager = OpenCodeInstallManager.getInstance(application)
     private val codexInstallManager = CodexInstallManager.getInstance(application)
-    private val copilotInstallManager = CopilotInstallManager.getInstance(application)
     private val authManager = AuthManager(application)
     private val dynamicModelRepo = DynamicModelRepository.getInstance(application)
     // BUG-004: Route interactive OAuth login through PtyAuthManager rather than broken stream-json pipes
@@ -141,10 +137,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val workspaceMaxEnabled: StateFlow<Boolean> = appSettings.workspaceMaxEnabled
     val openCodeModel: StateFlow<String> = appSettings.openCodeModel
     val codexModel: StateFlow<String> = appSettings.codexModel
-    val copilotModel: StateFlow<String> = appSettings.copilotModel
     val openCodeInstallState: StateFlow<OpenCodeInstallState> = openCodeInstallManager.installState
     val codexInstallState: StateFlow<CodexInstallState> = codexInstallManager.installState
-    val copilotInstallState: StateFlow<CopilotInstallState> = copilotInstallManager.installState
     val engineSwitchState: StateFlow<StreamJsonManager.EngineSwitchState> = streamManager.engineSwitchState
     val activeWorkspace: StateFlow<String> = appSettings.activeWorkspace
     val showLoggerButton: StateFlow<Boolean> = appSettings.showLoggerButton
@@ -463,22 +457,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         appSettings.setCodexModel(model)
     }
 
-    fun setCopilotModel(model: String) {
-        appSettings.setCopilotModel(model)
-    }
-
     fun installCodex() {
         viewModelScope.launch { codexInstallManager.install() }
-    }
-
-    fun installCopilot() {
-        viewModelScope.launch { copilotInstallManager.install() }
     }
 
     private fun isExternalCliInstalled(engine: EngineType): Boolean = when (engine) {
         EngineType.OPENCODE -> openCodeInstallManager.isInstalled()
         EngineType.CODEX -> codexInstallManager.isInstalled()
-        EngineType.COPILOT -> copilotInstallManager.isInstalled()
         EngineType.AGY -> true
     }
 
@@ -1002,7 +987,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             when (activeEngine) {
                                 EngineType.OPENCODE -> openCodeInstallManager.getInstalledVersion()
                                 EngineType.CODEX -> codexInstallManager.getInstalledVersion()
-                                EngineType.COPILOT -> copilotInstallManager.getInstalledVersion()
                                 EngineType.AGY -> null
                             }
                         } ?: "not installed"
@@ -1064,7 +1048,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             when (activeEngine) {
                                 EngineType.OPENCODE -> appSettings.setOpenCodeModel(modelSlug)
                                 EngineType.CODEX -> appSettings.setCodexModel(modelSlug)
-                                EngineType.COPILOT -> appSettings.setCopilotModel(modelSlug)
                                 EngineType.AGY -> Unit
                             }
                             streamManager.addSystemNotice("Active ${activeEngine.displayName} model switched to: $modelSlug")
@@ -1253,14 +1236,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                                 workingDir = workingDir.absolutePath
                                             )
                                             out to out.startsWith("Codex error:")
-                                        }
-                                        EngineType.COPILOT -> {
-                                            val out = CopilotStreamAdapter(getApplication()).runOneShot(
-                                                prompt = question,
-                                                model = cliModel,
-                                                workingDir = workingDir.absolutePath
-                                            )
-                                            out to out.startsWith("Copilot error:")
                                         }
                                         EngineType.AGY -> "" to false
                                     }
@@ -1750,11 +1725,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             throw IllegalStateException(err.message ?: "OpenCode task extraction failed", err)
                         }
                         EngineType.CODEX -> CodexStreamAdapter(getApplication()).runOneShot(
-                            prompt = prompt,
-                            model = cliModel,
-                            workingDir = wsDir.absolutePath
-                        )
-                        EngineType.COPILOT -> CopilotStreamAdapter(getApplication()).runOneShot(
                             prompt = prompt,
                             model = cliModel,
                             workingDir = wsDir.absolutePath

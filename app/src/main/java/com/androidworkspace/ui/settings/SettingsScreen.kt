@@ -170,9 +170,6 @@ fun SettingsScreen(
     val codexModel by settingsViewModel.codexModel.collectAsState()
     val codexInstallState by settingsViewModel.codexInstallState.collectAsState()
     val codexAuthPreview by settingsViewModel.codexAuthPreview.collectAsState()
-    val copilotModel by settingsViewModel.copilotModel.collectAsState()
-    val copilotInstallState by settingsViewModel.copilotInstallState.collectAsState()
-    val copilotAuthPreview by settingsViewModel.copilotAuthPreview.collectAsState()
 
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
@@ -315,11 +312,9 @@ fun SettingsScreen(
                 ) {
                     val isOpenCodeActive = selectedEngine == EngineType.OPENCODE
                     val isCodexActive = selectedEngine == EngineType.CODEX
-                    val isCopilotActive = selectedEngine == EngineType.COPILOT
                     val isSignedInForActiveEngine = when (selectedEngine) {
                         EngineType.OPENCODE -> openCodeAuthEntries.isNotEmpty()
                         EngineType.CODEX -> !codexAuthPreview.isNullOrBlank()
-                        EngineType.COPILOT -> !copilotAuthPreview.isNullOrBlank()
                         EngineType.AGY -> hasGoogleCredentials
                     }
                     Row(
@@ -352,10 +347,6 @@ fun SettingsScreen(
                                         "Codex API key configured ($codexAuthPreview)"
                                     isCodexActive ->
                                         "Configure your Codex API key in Workspace Max below"
-                                    isCopilotActive && !copilotAuthPreview.isNullOrBlank() ->
-                                        "Copilot token configured ($copilotAuthPreview)"
-                                    isCopilotActive ->
-                                        "Configure your GitHub Copilot token in Workspace Max below"
                                     hasGoogleCredentials ->
                                         "Google credentials are saved on this device"
                                     else ->
@@ -446,27 +437,7 @@ fun SettingsScreen(
                     }
                 },
                 onSaveCodexApiKey = { key, onResult -> settingsViewModel.saveCodexApiKey(key, onResult) },
-                onClearCodexAuth = { onResult -> settingsViewModel.clearCodexAuth(onResult) },
-                copilotModel = copilotModel,
-                copilotInstallState = copilotInstallState,
-                copilotAuthPreview = copilotAuthPreview,
-                onCopilotModelChange = { settingsViewModel.setCopilotModel(it) },
-                onInstallCopilot = {
-                    settingsViewModel.installCopilot { success ->
-                        scope.launch {
-                            snackbarHostState.showSnackbar(
-                                if (success) "GitHub Copilot CLI installed" else "Copilot installation failed"
-                            )
-                        }
-                    }
-                },
-                onUninstallCopilot = {
-                    settingsViewModel.uninstallCopilot {
-                        scope.launch { snackbarHostState.showSnackbar("GitHub Copilot CLI removed") }
-                    }
-                },
-                onSaveCopilotToken = { tok, onResult -> settingsViewModel.saveCopilotToken(tok, onResult) },
-                onClearCopilotAuth = { onResult -> settingsViewModel.clearCopilotAuth(onResult) }
+                onClearCodexAuth = { onResult -> settingsViewModel.clearCodexAuth(onResult) }
             )
 
             // Appearance & Theme

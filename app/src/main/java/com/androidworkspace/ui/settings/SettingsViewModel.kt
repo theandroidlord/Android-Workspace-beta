@@ -19,9 +19,6 @@ import com.androidworkspace.runtime.GlibcSymlinkManager
 import com.androidworkspace.runtime.CodexAuthManager
 import com.androidworkspace.runtime.CodexInstallManager
 import com.androidworkspace.runtime.CodexInstallState
-import com.androidworkspace.runtime.CopilotAuthManager
-import com.androidworkspace.runtime.CopilotInstallManager
-import com.androidworkspace.runtime.CopilotInstallState
 import com.androidworkspace.runtime.OpenCodeAuthEntry
 import com.androidworkspace.runtime.OpenCodeAuthManager
 import com.androidworkspace.runtime.OpenCodeInstallManager
@@ -339,8 +336,6 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     private val openCodeAuthManager = OpenCodeAuthManager(application)
     private val codexInstallManager = CodexInstallManager.getInstance(application)
     private val codexAuthManager = CodexAuthManager(application)
-    private val copilotInstallManager = CopilotInstallManager.getInstance(application)
-    private val copilotAuthManager = CopilotAuthManager(application)
     private val processManager by lazy {
         AgyProcessManager(GlibcSymlinkManager(getApplication()), EnvironmentBootstrapper(getApplication()))
     }
@@ -373,19 +368,14 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     val selectedEngine: StateFlow<EngineType> = appSettings.selectedEngine
     val openCodeModel: StateFlow<String> = appSettings.openCodeModel
     val codexModel: StateFlow<String> = appSettings.codexModel
-    val copilotModel: StateFlow<String> = appSettings.copilotModel
     val openCodeInstallState: StateFlow<OpenCodeInstallState> = openCodeInstallManager.installState
     val codexInstallState: StateFlow<CodexInstallState> = codexInstallManager.installState
-    val copilotInstallState: StateFlow<CopilotInstallState> = copilotInstallManager.installState
 
     private val _openCodeAuthEntries = MutableStateFlow<List<OpenCodeAuthEntry>>(emptyList())
     val openCodeAuthEntries: StateFlow<List<OpenCodeAuthEntry>> = _openCodeAuthEntries.asStateFlow()
 
     private val _codexAuthPreview = MutableStateFlow<String?>(null)
     val codexAuthPreview: StateFlow<String?> = _codexAuthPreview.asStateFlow()
-
-    private val _copilotAuthPreview = MutableStateFlow<String?>(null)
-    val copilotAuthPreview: StateFlow<String?> = _copilotAuthPreview.asStateFlow()
 
     private val _isAlpineInstalled = MutableStateFlow(false)
     val isAlpineInstalled: StateFlow<Boolean> = _isAlpineInstalled.asStateFlow()
@@ -631,23 +621,15 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             openCodeInstallManager.refreshStatus()
             codexInstallManager.refreshStatus()
-            copilotInstallManager.refreshStatus()
-            val (ocEntries, codexPrev, copilotPrev) = withContext(Dispatchers.IO) {
-                Triple(
-                    openCodeAuthManager.listEntries(),
-                    codexAuthManager.getMaskedPreview(),
-                    copilotAuthManager.getMaskedPreview()
-                )
+            val (ocEntries, codexPrev) = withContext(Dispatchers.IO) {
+                openCodeAuthManager.listEntries() to codexAuthManager.getMaskedPreview()
             }
             _openCodeAuthEntries.value = ocEntries
             _codexAuthPreview.value = codexPrev
-            _copilotAuthPreview.value = copilotPrev
         }
     }
 
     fun setCodexModel(model: String) = appSettings.setCodexModel(model)
-
-    fun setCopilotModel(model: String) = appSettings.setCopilotModel(model)
 
     fun installCodex(onComplete: (Boolean) -> Unit = {}) {
         viewModelScope.launch {
@@ -672,29 +654,6 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun installCopilot(onComplete: (Boolean) -> Unit = {}) {
-        viewModelScope.launch {
-            val res = copilotInstallManager.install()
-            if (res.isSuccess) {
-                val installed = withContext(Dispatchers.IO) { alpineManager.isInstalled() }
-                _isAlpineInstalled.value = installed
-                if (installed && !appSettings.alpineInstalled.value) {
-                    appSettings.setAlpineInstalled(true)
-                }
-            }
-            refreshStorageInfo()
-            onComplete(res.isSuccess)
-        }
-    }
-
-    fun uninstallCopilot(onComplete: () -> Unit = {}) {
-        viewModelScope.launch {
-            copilotInstallManager.uninstall()
-            refreshStorageInfo()
-            onComplete()
-        }
-    }
-
     fun saveCodexApiKey(apiKey: String, onResult: (Result<Unit>) -> Unit) {
         viewModelScope.launch {
             val res = withContext(Dispatchers.IO) { codexAuthManager.saveApiKey(apiKey) }
@@ -709,24 +668,6 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             val res = withContext(Dispatchers.IO) { codexAuthManager.clearAuth() }
             if (res.isSuccess) _codexAuthPreview.value = null
-            onResult(res)
-        }
-    }
-
-    fun saveCopilotToken(token: String, onResult: (Result<Unit>) -> Unit) {
-        viewModelScope.launch {
-            val res = withContext(Dispatchers.IO) { copilotAuthManager.saveToken(token) }
-            if (res.isSuccess) {
-                _copilotAuthPreview.value = withContext(Dispatchers.IO) { copilotAuthManager.getMaskedPreview() }
-            }
-            onResult(res)
-        }
-    }
-
-    fun clearCopilotAuth(onResult: (Result<Unit>) -> Unit) {
-        viewModelScope.launch {
-            val res = withContext(Dispatchers.IO) { copilotAuthManager.clearAuth() }
-            if (res.isSuccess) _copilotAuthPreview.value = null
             onResult(res)
         }
     }
@@ -794,7 +735,6 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             }
             openCodeInstallManager.refreshStatus()
             codexInstallManager.refreshStatus()
-            copilotInstallManager.refreshStatus()
         }
     }
 
@@ -831,10 +771,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             _isAlpineInstalled.value = false
             _openCodeAuthEntries.value = emptyList()
             _codexAuthPreview.value = null
-            _copilotAuthPreview.value = null
             openCodeInstallManager.refreshStatus()
             codexInstallManager.refreshStatus()
-            copilotInstallManager.refreshStatus()
             withContext(Dispatchers.IO) {
                 runCatching {
                     EnvironmentBootstrapper(getApplication()).setupFilesystem()

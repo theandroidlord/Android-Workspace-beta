@@ -392,10 +392,8 @@ fun ChatScreen(
     val selectedEngine by viewModel.selectedEngine.collectAsState()
     val openCodeModel by viewModel.openCodeModel.collectAsState()
     val codexModel by viewModel.codexModel.collectAsState()
-    val copilotModel by viewModel.copilotModel.collectAsState()
     val openCodeInstallState by viewModel.openCodeInstallState.collectAsState()
     val codexInstallState by viewModel.codexInstallState.collectAsState()
-    val copilotInstallState by viewModel.copilotInstallState.collectAsState()
     val reasoningEffort by appSettings.reasoningEffort.collectAsState()
     val showLoggerButton by viewModel.showLoggerButton.collectAsState()
     val showTerminalButton by viewModel.showTerminalButton.collectAsState()
@@ -1066,7 +1064,6 @@ fun ChatScreen(
                 val activeCliModel = when (selectedEngine) {
                     EngineType.OPENCODE -> openCodeModel
                     EngineType.CODEX -> codexModel
-                    EngineType.COPILOT -> copilotModel
                     EngineType.AGY -> ""
                 }
                 val isExternalEngine = selectedEngine.isExternalCli
@@ -1511,7 +1508,6 @@ fun ChatScreen(
                                     when (selectedEngine) {
                                         EngineType.OPENCODE -> openCodeModel.ifBlank { "OpenCode" }
                                         EngineType.CODEX -> codexModel.ifBlank { "Codex" }
-                                        EngineType.COPILOT -> copilotModel.ifBlank { "Copilot" }
                                         EngineType.AGY -> selectedModel
                                     }
                                 } else {
@@ -1699,7 +1695,6 @@ fun ChatScreen(
                 EngineType.AGY -> true
                 EngineType.OPENCODE -> openCodeInstallState is OpenCodeInstallState.Ready
                 EngineType.CODEX -> codexInstallState is com.androidworkspace.runtime.CodexInstallState.Ready
-                EngineType.COPILOT -> copilotInstallState is com.androidworkspace.runtime.CopilotInstallState.Ready
             }
             AnimatedVisibility(
                 visible = selectedEngine.isExternalCli && !isSelectedCliReady,
@@ -3246,9 +3241,6 @@ fun ChatScreen(
             codexModel = codexModel,
             onUpdateCodexModel = { viewModel.setCodexModel(it) },
             codexInstallState = codexInstallState,
-            copilotModel = copilotModel,
-            onUpdateCopilotModel = { viewModel.setCopilotModel(it) },
-            copilotInstallState = copilotInstallState,
             onOpenSettings = onNavigateToSettings,
             workspaceMaxEnabled = workspaceMaxEnabled,
             onRefresh = { viewModel.refreshModels() },

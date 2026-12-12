@@ -90,7 +90,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.androidworkspace.runtime.CodexInstallState
-import com.androidworkspace.runtime.CopilotInstallState
 import com.androidworkspace.runtime.OpenCodeInstallState
 import com.androidworkspace.service.EngineType
 import com.androidworkspace.ui.components.LoadingMorphIndicator
@@ -142,14 +141,6 @@ fun WorkspaceMaxSection(
     onUninstallCodex: () -> Unit = {},
     onSaveCodexApiKey: (String, (Result<Unit>) -> Unit) -> Unit = { _, cb -> cb(Result.success(Unit)) },
     onClearCodexAuth: ((Result<Unit>) -> Unit) -> Unit = { cb -> cb(Result.success(Unit)) },
-    copilotModel: String = "",
-    copilotInstallState: CopilotInstallState = CopilotInstallState.NotInstalled,
-    copilotAuthPreview: String? = null,
-    onCopilotModelChange: (String) -> Unit = {},
-    onInstallCopilot: () -> Unit = {},
-    onUninstallCopilot: () -> Unit = {},
-    onSaveCopilotToken: (String, (Result<Unit>) -> Unit) -> Unit = { _, cb -> cb(Result.success(Unit)) },
-    onClearCopilotAuth: ((Result<Unit>) -> Unit) -> Unit = { cb -> cb(Result.success(Unit)) },
     modifier: Modifier = Modifier
 ) {
     val reducedMotion = LocalReducedMotion.current
@@ -285,14 +276,12 @@ fun WorkspaceMaxSection(
                         selectedEngine = selectedEngine,
                         openCodeInstallState = openCodeInstallState,
                         codexInstallState = codexInstallState,
-                        copilotInstallState = copilotInstallState,
                         showInstallGuidance = showInstallGuidance,
                         onSelectEngine = { engine ->
                             val isReady = when (engine) {
                                 EngineType.AGY -> true
                                 EngineType.OPENCODE -> openCodeInstallState is OpenCodeInstallState.Ready
                                 EngineType.CODEX -> codexInstallState is CodexInstallState.Ready
-                                EngineType.COPILOT -> copilotInstallState is CopilotInstallState.Ready
                             }
                             if (!isReady) {
                                 showInstallGuidance = true
@@ -325,7 +314,7 @@ fun WorkspaceMaxSection(
                         icon = Icons.Default.Terminal,
                         title = "Codex",
                         subtitle = "OpenAI coding agent (codex exec --json)",
-                        shape = MiddleGroupShape,
+                        shape = LastGroupShape,
                         isDark = isDark,
                         isReady = codexInstallState is CodexInstallState.Ready,
                         isInstalling = codexInstallState is CodexInstallState.Downloading || codexInstallState is CodexInstallState.Extracting,
@@ -353,36 +342,6 @@ fun WorkspaceMaxSection(
                         onUninstall = onUninstallCodex,
                         onSaveSecret = onSaveCodexApiKey,
                         onClearSecret = onClearCodexAuth
-                    )
-
-                    // 4. GitHub Copilot CLI runtime card
-                    SimpleCliRuntimeCard(
-                        icon = Icons.Default.Code,
-                        title = "Co-pilot",
-                        subtitle = "GitHub Copilot CLI (@github/copilot)",
-                        shape = LastGroupShape,
-                        isDark = isDark,
-                        isReady = copilotInstallState is CopilotInstallState.Ready,
-                        isInstalling = copilotInstallState is CopilotInstallState.Installing,
-                        installProgress = (copilotInstallState as? CopilotInstallState.Installing)?.progress ?: 0f,
-                        installStatusLabel = when (copilotInstallState) {
-                            is CopilotInstallState.Ready -> copilotInstallState.version
-                            is CopilotInstallState.Installing -> copilotInstallState.phaseLabel
-                            is CopilotInstallState.Error -> copilotInstallState.message
-                            is CopilotInstallState.NotInstalled -> "Not installed"
-                        },
-                        errorMessage = (copilotInstallState as? CopilotInstallState.Error)?.message,
-                        model = copilotModel,
-                        modelPlaceholder = "e.g. gpt-5 or claude-sonnet-4",
-                        authPreview = copilotAuthPreview,
-                        authDialogTitle = "GitHub Copilot Token",
-                        authDialogHint = "Enter a GitHub Personal Access Token (Copilot Requests permission).",
-                        authKeyPlaceholder = "ghp_... or github_pat_...",
-                        onModelChange = onCopilotModelChange,
-                        onInstall = onInstallCopilot,
-                        onUninstall = onUninstallCopilot,
-                        onSaveSecret = onSaveCopilotToken,
-                        onClearSecret = onClearCopilotAuth
                     )
                 }
             }
@@ -429,14 +388,12 @@ private fun ActiveEngineSelectorCard(
     selectedEngine: EngineType,
     openCodeInstallState: OpenCodeInstallState,
     codexInstallState: CodexInstallState,
-    copilotInstallState: CopilotInstallState,
     showInstallGuidance: Boolean,
     onSelectEngine: (EngineType) -> Unit,
     onInstallOpenCode: () -> Unit
 ) {
     val isOpenCodeReady = openCodeInstallState is OpenCodeInstallState.Ready
     val isCodexReady = codexInstallState is CodexInstallState.Ready
-    val isCopilotReady = copilotInstallState is CopilotInstallState.Ready
     Surface(
         shape = FirstGroupShape,
         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -459,8 +416,7 @@ private fun ActiveEngineSelectorCard(
             val engineOptions = listOf(
                 EngineType.AGY to "Agya",
                 EngineType.OPENCODE to "OpenCode",
-                EngineType.CODEX to "Codex",
-                EngineType.COPILOT to "Copilot"
+                EngineType.CODEX to "Codex"
             )
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                 engineOptions.forEachIndexed { index, (engine, label) ->
@@ -484,10 +440,9 @@ private fun ActiveEngineSelectorCard(
             }
 
             AnimatedVisibility(
-                visible = (showInstallGuidance && (!isOpenCodeReady || !isCodexReady || !isCopilotReady)) ||
+                visible = (showInstallGuidance && (!isOpenCodeReady || !isCodexReady)) ||
                     (selectedEngine == EngineType.OPENCODE && !isOpenCodeReady) ||
-                    (selectedEngine == EngineType.CODEX && !isCodexReady) ||
-                    (selectedEngine == EngineType.COPILOT && !isCopilotReady),
+                    (selectedEngine == EngineType.CODEX && !isCodexReady),
                 enter = expandVertically(AgyMotion.cardMorphIntSize()) + fadeIn(AgyMotion.subtleFadeSpec()),
                 exit = shrinkVertically(AgyMotion.cardMorphIntSize()) + fadeOut(AgyMotion.subtleFadeSpec())
             ) {
@@ -514,8 +469,6 @@ private fun ActiveEngineSelectorCard(
                             !isCodexReady && (codexInstallState is CodexInstallState.Downloading ||
                                 codexInstallState is CodexInstallState.Extracting) ->
                                 "Codex is currently installing. You can select it once setup finishes."
-                            !isCopilotReady && copilotInstallState is CopilotInstallState.Installing ->
-                                "GitHub Copilot CLI is currently installing. You can select it once setup finishes."
                             else ->
                                 "Install the selected CLI runtime below before switching to it."
                         }

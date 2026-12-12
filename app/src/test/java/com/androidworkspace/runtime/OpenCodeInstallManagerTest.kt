@@ -27,11 +27,9 @@ class OpenCodeInstallManagerTest {
         assertEquals(EngineType.OPENCODE, EngineType.fromId("opencode"))
         assertEquals(EngineType.OPENCODE, EngineType.fromId(" OPENCODE "))
         assertEquals(EngineType.CODEX, EngineType.fromId("codex"))
-        assertEquals(EngineType.COPILOT, EngineType.fromId("copilot"))
         assertFalse(EngineType.AGY.isExternalCli)
         assertTrue(EngineType.OPENCODE.isExternalCli)
         assertTrue(EngineType.CODEX.isExternalCli)
-        assertTrue(EngineType.COPILOT.isExternalCli)
     }
 
     @Test

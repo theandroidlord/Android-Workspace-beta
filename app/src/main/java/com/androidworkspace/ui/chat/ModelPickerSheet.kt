@@ -98,7 +98,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.androidworkspace.model.ModelOption
 import com.androidworkspace.runtime.CodexInstallState
-import com.androidworkspace.runtime.CopilotInstallState
 import com.androidworkspace.runtime.DynamicModelRepository
 import com.androidworkspace.runtime.OpenCodeInstallState
 import com.androidworkspace.runtime.QuotaGroup
@@ -140,9 +139,6 @@ fun ModelPickerSheet(
     codexModel: String = "",
     onUpdateCodexModel: (String) -> Unit = {},
     codexInstallState: CodexInstallState = CodexInstallState.NotInstalled,
-    copilotModel: String = "",
-    onUpdateCopilotModel: (String) -> Unit = {},
-    copilotInstallState: CopilotInstallState = CopilotInstallState.NotInstalled,
     onOpenSettings: (() -> Unit)? = null,
     workspaceMaxEnabled: Boolean = false
 ) {
@@ -330,8 +326,7 @@ fun ModelPickerSheet(
                             val engineOptions = listOf(
                                 EngineType.AGY to "Agya",
                                 EngineType.OPENCODE to "OpenCode",
-                                EngineType.CODEX to "Codex",
-                                EngineType.COPILOT to "Copilot"
+                                EngineType.CODEX to "Codex"
                             )
                             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                                 engineOptions.forEachIndexed { index, (engine, label) ->
@@ -339,7 +334,6 @@ fun ModelPickerSheet(
                                         EngineType.AGY -> true
                                         EngineType.OPENCODE -> openCodeInstallState is OpenCodeInstallState.Ready
                                         EngineType.CODEX -> codexInstallState is CodexInstallState.Ready
-                                        EngineType.COPILOT -> copilotInstallState is CopilotInstallState.Ready
                                     }
                                     SegmentedButton(
                                         selected = selectedEngine == engine,
@@ -368,8 +362,7 @@ fun ModelPickerSheet(
                             }
 
                             val isSelectedNotReady = (selectedEngine == EngineType.OPENCODE && openCodeInstallState !is OpenCodeInstallState.Ready) ||
-                                (selectedEngine == EngineType.CODEX && codexInstallState !is CodexInstallState.Ready) ||
-                                (selectedEngine == EngineType.COPILOT && copilotInstallState !is CopilotInstallState.Ready)
+                                (selectedEngine == EngineType.CODEX && codexInstallState !is CodexInstallState.Ready)
                             if (showInstallGuidance || isSelectedNotReady) {
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
@@ -384,8 +377,7 @@ fun ModelPickerSheet(
                                         if (openCodeInstallState is OpenCodeInstallState.Downloading ||
                                             openCodeInstallState is OpenCodeInstallState.Extracting ||
                                             codexInstallState is CodexInstallState.Downloading ||
-                                            codexInstallState is CodexInstallState.Extracting ||
-                                            copilotInstallState is CopilotInstallState.Installing
+                                            codexInstallState is CodexInstallState.Extracting
                                         ) {
                                             LoadingMorphIndicator(
                                                 size = 20.dp,
@@ -396,8 +388,6 @@ fun ModelPickerSheet(
                                         val guidanceText = when {
                                             selectedEngine == EngineType.CODEX && codexInstallState !is CodexInstallState.Ready ->
                                                 "Codex runtime is not installed yet."
-                                            selectedEngine == EngineType.COPILOT && copilotInstallState !is CopilotInstallState.Ready ->
-                                                "GitHub Copilot CLI is not installed yet."
                                             openCodeInstallState is OpenCodeInstallState.Downloading ->
                                                 openCodeInstallState.phaseLabel.ifBlank { "Installing OpenCode runtime..." }
                                             openCodeInstallState is OpenCodeInstallState.Extracting ->
@@ -431,13 +421,11 @@ fun ModelPickerSheet(
                                 val currentCliModel = when (selectedEngine) {
                                     EngineType.OPENCODE -> openCodeModel
                                     EngineType.CODEX -> codexModel
-                                    EngineType.COPILOT -> copilotModel
                                     EngineType.AGY -> ""
                                 }
                                 val onUpdateCliModel: (String) -> Unit = when (selectedEngine) {
                                     EngineType.OPENCODE -> onUpdateOpenCodeModel
                                     EngineType.CODEX -> onUpdateCodexModel
-                                    EngineType.COPILOT -> onUpdateCopilotModel
                                     EngineType.AGY -> ({})
                                 }
                                 val focusManager = LocalFocusManager.current
@@ -489,7 +477,6 @@ fun ModelPickerSheet(
                                             when (selectedEngine) {
                                                 EngineType.OPENCODE -> "e.g. anthropic/claude-sonnet-4"
                                                 EngineType.CODEX -> "e.g. o3 or gpt-5"
-                                                EngineType.COPILOT -> "e.g. gpt-5 or claude-sonnet-4"
                                                 EngineType.AGY -> ""
                                             }
                                         )
