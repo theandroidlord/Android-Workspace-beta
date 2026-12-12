@@ -130,7 +130,8 @@ fun SettingsScreen(
     onOpenAbout: () -> Unit = {},
     onOpenAlpineCommand: (AlpineQuickCommand) -> Unit = {},
     openOpenCodeLogin: Boolean = false,
-    onOpenCodeLoginHandled: () -> Unit = {}
+    onOpenCodeLoginHandled: () -> Unit = {},
+    onWorkspaceMaxPowerUp: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val permissionMode by settingsViewModel.permissionMode.collectAsState()
@@ -385,60 +386,74 @@ fun SettingsScreen(
                 }
             }
 
-            // Section: Android Workspace Max
+            // Section: Android Workspace Max (Enable / Disable only; multi-engine controls live in the Workspace Max drawer screen)
             SettingsSectionHeader(
                 icon = Icons.Default.AutoAwesome,
                 title = "Android Workspace Max"
             )
 
-            WorkspaceMaxSection(
-                workspaceMaxEnabled = workspaceMaxEnabled,
-                selectedEngine = selectedEngine,
-                openCodeModel = openCodeModel,
-                openCodeInstallState = openCodeInstallState,
-                onToggleWorkspaceMax = { settingsViewModel.setWorkspaceMaxEnabled(it) },
-                onSelectEngine = { settingsViewModel.selectEngine(it) },
-                onOpenCodeModelChange = { settingsViewModel.setOpenCodeModel(it) },
-                onInstallOpenCode = {
-                    settingsViewModel.installOpenCode { success ->
-                        scope.launch {
-                            snackbarHostState.showSnackbar(
-                                if (success) "OpenCode runtime installed" else "OpenCode installation failed"
-                            )
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = if (workspaceMaxEnabled) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerLow
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AutoAwesome,
+                        contentDescription = null,
+                        tint = if (workspaceMaxEnabled) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Android Workspace Max",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (workspaceMaxEnabled) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                        )
+                        Text(
+                            text = if (workspaceMaxEnabled) {
+                                "Enabled — available in the navigation menu"
+                            } else {
+                                "Enable multi-engine runtime (OpenCode & Codex)"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (workspaceMaxEnabled) {
+                                MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+                    Switch(
+                        checked = workspaceMaxEnabled,
+                        onCheckedChange = { enable ->
+                            settingsViewModel.setWorkspaceMaxEnabled(enable)
+                            if (enable) {
+                                onWorkspaceMaxPowerUp()
+                            }
                         }
-                    }
-                },
-                onUninstallOpenCode = {
-                    settingsViewModel.uninstallOpenCode {
-                        scope.launch {
-                            snackbarHostState.showSnackbar("OpenCode runtime removed")
-                        }
-                    }
-                },
-                onOpenAlpineCommand = onOpenAlpineCommand,
-                onOpenOpenCodeLogin = { showOpenCodeLoginScreen = true },
-                openCodeAuthCount = openCodeAuthEntries.size,
-                codexModel = codexModel,
-                codexInstallState = codexInstallState,
-                codexAuthPreview = codexAuthPreview,
-                onCodexModelChange = { settingsViewModel.setCodexModel(it) },
-                onInstallCodex = {
-                    settingsViewModel.installCodex { success ->
-                        scope.launch {
-                            snackbarHostState.showSnackbar(
-                                if (success) "Codex CLI installed" else "Codex installation failed"
-                            )
-                        }
-                    }
-                },
-                onUninstallCodex = {
-                    settingsViewModel.uninstallCodex {
-                        scope.launch { snackbarHostState.showSnackbar("Codex CLI removed") }
-                    }
-                },
-                onSaveCodexApiKey = { key, onResult -> settingsViewModel.saveCodexApiKey(key, onResult) },
-                onClearCodexAuth = { onResult -> settingsViewModel.clearCodexAuth(onResult) }
-            )
+                    )
+                }
+            }
 
             // Appearance & Theme
             SettingsSectionHeader(

@@ -47,6 +47,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
@@ -103,10 +104,12 @@ import com.androidworkspace.ui.chat.ChatViewModel
 import com.androidworkspace.ui.chat.LiveVoiceOverlay
 import com.androidworkspace.ui.chat.MinimizedVoiceFloatingPill
 import com.androidworkspace.ui.components.EngineSwitchingOverlay
+import com.androidworkspace.ui.components.WorkspaceMaxPowerUpOverlay
 import com.androidworkspace.ui.settings.AboutDialog
 import com.androidworkspace.ui.settings.SettingsScreen
 import com.androidworkspace.ui.settings.SettingsViewModel
 import com.androidworkspace.ui.settings.TosDialog
+import com.androidworkspace.ui.settings.WorkspaceMaxScreen
 import com.androidworkspace.ui.setup.SetupScreen
 import com.androidworkspace.ui.setup.SetupViewModel
 import com.androidworkspace.ui.terminal.RawTerminalScreen
@@ -128,6 +131,7 @@ enum class AppTab(val title: String, val icon: ImageVector) {
     TODO("To-Do List", Icons.Default.Checklist),
     TERMINAL("Terminal", Icons.Default.Terminal),
     WORKSPACES("Workspaces", Icons.Default.FolderOpen),
+    WORKSPACE_MAX("Workspace Max", Icons.Default.AutoAwesome),
     SETTINGS("Settings", Icons.Default.Tune)
 }
 
@@ -332,6 +336,15 @@ fun MainAppScaffold(
     }
 
     val liveVoiceState by chatViewModel.liveVoiceState.collectAsState()
+    val workspaceMaxEnabled by settingsViewModel.workspaceMaxEnabled.collectAsState()
+    var showWorkspaceMaxPowerUp by remember { mutableStateOf(false) }
+
+    LaunchedEffect(workspaceMaxEnabled) {
+        if (!workspaceMaxEnabled && currentTab == AppTab.WORKSPACE_MAX) {
+            selectedTabIndex = AppTab.SETTINGS.ordinal
+        }
+    }
+
     val pendingWidgetReq by com.androidworkspace.widget.WidgetDeepLinkRouter.pendingRequest.collectAsState()
 
     LaunchedEffect(pendingWidgetReq) {
@@ -403,6 +416,7 @@ fun MainAppScaffold(
                 ) {
                     DrawerContentBody(
                         currentTab = currentTab,
+                        workspaceMaxEnabled = workspaceMaxEnabled,
                         conversations = conversations,
                         activeConversationId = activeConversationId,
                         showCloseButton = false,
@@ -432,6 +446,7 @@ fun MainAppScaffold(
                 onSelectTab = { tab -> selectedTabIndex = tab.ordinal },
                 onOpenAbout = { showAboutDialog = true },
                 onOpenDrawer = null,
+                onWorkspaceMaxPowerUp = { showWorkspaceMaxPowerUp = true },
                 modifier = Modifier.consumeWindowInsets(
                     WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Start)
                 )
@@ -467,7 +482,15 @@ fun MainAppScaffold(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    listOf(AppTab.CHAT, AppTab.WORKSPACES, AppTab.TODO, AppTab.TERMINAL, AppTab.SETTINGS).forEach { tab ->
+                    val navTabs = buildList {
+                        add(AppTab.CHAT)
+                        add(AppTab.WORKSPACES)
+                        add(AppTab.TODO)
+                        add(AppTab.TERMINAL)
+                        if (workspaceMaxEnabled) add(AppTab.WORKSPACE_MAX)
+                        add(AppTab.SETTINGS)
+                    }
+                    navTabs.forEach { tab ->
                         NavigationRailItem(
                             selected = currentTab == tab,
                             onClick = { selectedTabIndex = tab.ordinal },
@@ -511,6 +534,7 @@ fun MainAppScaffold(
                     onSelectTab = { tab -> selectedTabIndex = tab.ordinal },
                     onOpenAbout = { showAboutDialog = true },
                     onOpenDrawer = null,
+                    onWorkspaceMaxPowerUp = { showWorkspaceMaxPowerUp = true },
                     modifier = Modifier.consumeWindowInsets(
                         WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Start)
                     )
@@ -530,6 +554,7 @@ fun MainAppScaffold(
                 ) {
                     DrawerContentBody(
                         currentTab = currentTab,
+                        workspaceMaxEnabled = workspaceMaxEnabled,
                         conversations = conversations,
                         activeConversationId = activeConversationId,
                         showCloseButton = true,
@@ -566,6 +591,7 @@ fun MainAppScaffold(
                 isDrawerOpen = drawerState.isOpen,
                 onSelectTab = { tab -> selectedTabIndex = tab.ordinal },
                 onOpenAbout = { showAboutDialog = true },
+                onWorkspaceMaxPowerUp = { showWorkspaceMaxPowerUp = true },
                 onOpenDrawer = {
                     scope.launch { drawerState.open() }
                 }
@@ -611,12 +637,21 @@ fun MainAppScaffold(
                 onEndSession = { chatViewModel.stopLiveVoice() }
             )
         }
+
+        WorkspaceMaxPowerUpOverlay(
+            visible = showWorkspaceMaxPowerUp,
+            onPowerUpComplete = {
+                showWorkspaceMaxPowerUp = false
+                selectedTabIndex = AppTab.WORKSPACE_MAX.ordinal
+            }
+        )
     }
 }
 
 @Composable
 private fun ColumnScope.DrawerContentBody(
     currentTab: AppTab,
+    workspaceMaxEnabled: Boolean,
     conversations: List<com.androidworkspace.model.ConversationItem>,
     activeConversationId: String?,
     showCloseButton: Boolean,
@@ -709,7 +744,15 @@ private fun ColumnScope.DrawerContentBody(
             unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
-        listOf(AppTab.CHAT, AppTab.WORKSPACES, AppTab.TODO, AppTab.TERMINAL, AppTab.SETTINGS).forEach { tab ->
+        val drawerTabs = buildList {
+            add(AppTab.CHAT)
+            add(AppTab.WORKSPACES)
+            add(AppTab.TODO)
+            add(AppTab.TERMINAL)
+            if (workspaceMaxEnabled) add(AppTab.WORKSPACE_MAX)
+            add(AppTab.SETTINGS)
+        }
+        drawerTabs.forEach { tab ->
             NavigationDrawerItem(
                 icon = { Icon(tab.icon, contentDescription = null) },
                 label = { Text(tab.title, style = MaterialTheme.typography.labelLarge) },
@@ -869,6 +912,7 @@ private fun MainTabContent(
     isDrawerOpen: Boolean,
     onSelectTab: (AppTab) -> Unit,
     onOpenAbout: () -> Unit,
+    onWorkspaceMaxPowerUp: () -> Unit = {},
     onOpenDrawer: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -877,7 +921,7 @@ private fun MainTabContent(
         val engineSwitchState by chatViewModel.engineSwitchState.collectAsState()
         LaunchedEffect(openCodeLoginRequested) {
             if (openCodeLoginRequested) {
-                onSelectTab(AppTab.SETTINGS)
+                onSelectTab(AppTab.WORKSPACE_MAX)
             }
         }
         val reducedMotion = LocalReducedMotion.current
@@ -984,6 +1028,19 @@ private fun MainTabContent(
                         onOpenDrawer = onOpenDrawer
                     )
                 }
+                AppTab.WORKSPACE_MAX -> {
+                    WorkspaceMaxScreen(
+                        settingsViewModel = settingsViewModel,
+                        isDrawerOpen = isDrawerOpen,
+                        onOpenDrawer = onOpenDrawer,
+                        onOpenAlpineCommand = { cmd ->
+                            terminalViewModel.launchAlpineCommand(cmd)
+                            onSelectTab(AppTab.TERMINAL)
+                        },
+                        openOpenCodeLogin = openCodeLoginRequested,
+                        onOpenCodeLoginHandled = { chatViewModel.consumeOpenCodeLoginRequest() }
+                    )
+                }
                 AppTab.SETTINGS -> {
                     SettingsScreen(
                         settingsViewModel = settingsViewModel,
@@ -999,7 +1056,8 @@ private fun MainTabContent(
                         isDrawerOpen = isDrawerOpen,
                         onOpenDrawer = onOpenDrawer,
                         openOpenCodeLogin = openCodeLoginRequested,
-                        onOpenCodeLoginHandled = { chatViewModel.consumeOpenCodeLoginRequest() }
+                        onOpenCodeLoginHandled = { chatViewModel.consumeOpenCodeLoginRequest() },
+                        onWorkspaceMaxPowerUp = onWorkspaceMaxPowerUp
                     )
                 }
             }
