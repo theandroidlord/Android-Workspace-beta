@@ -28,6 +28,48 @@ class CodexAuthManager(private val context: Context) {
 
     fun clearAuth(): Result<Unit> = clearAuth(getAuthFile())
 
+    fun verifySavedCredentials(): Result<Unit> {
+        if (!hasCredentials()) {
+            return Result.failure(IllegalStateException("Codex credentials were not found after saving."))
+        }
+        if (!CodexInstallManager.getInstance(context).isInstalled()) {
+            return Result.success(Unit)
+        }
+        return runCatching {
+            val alpineManager = AlpineManager.getInstance(context)
+            alpineManager.ensureRootfsConfigured()
+            val fullCmd = ProotRunner.buildProotArgs(
+                context = context,
+                alpineDir = alpineManager.alpineDir,
+                command = listOf("/usr/local/bin/codex", "login", "status"),
+                workingDir = "/root"
+            )
+            val prootEnv = ProotRunner.getProotEnvironment(context, alpineManager.alpineDir)
+            val pb = ProcessBuilder(fullCmd)
+            pb.directory(ProotRunner.getProotTmpDir(context))
+            val env = pb.environment()
+            EnvironmentBootstrapper(context).clearedVars.forEach { env.remove(it) }
+            env.remove("LD_LIBRARY_PATH")
+            for ((k, v) in prootEnv) env[k] = v
+            readApiKey()?.let { key ->
+                env["OPENAI_API_KEY"] = key
+                env["CODEX_API_KEY"] = key
+            }
+            pb.redirectErrorStream(true)
+            val proc = pb.start()
+            val output = proc.inputStream.bufferedReader().use { it.readText() }
+            val finished = proc.waitFor(12L, java.util.concurrent.TimeUnit.SECONDS)
+            if (!finished) {
+                proc.destroyForcibly()
+                error("Timed out verifying Codex credentials")
+            }
+            if (proc.exitValue() != 0) {
+                error("Codex verification failed: ${output.trim().take(120)}")
+            }
+            Unit
+        }
+    }
+
     companion object {
         const val RELATIVE_AUTH_PATH = "root/.codex/auth.json"
         private const val MIN_API_KEY_LENGTH = 8

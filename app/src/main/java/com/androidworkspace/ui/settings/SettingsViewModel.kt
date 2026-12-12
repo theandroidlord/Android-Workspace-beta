@@ -669,10 +669,17 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun saveCodexApiKey(apiKey: String, onResult: (Result<Unit>) -> Unit) {
         viewModelScope.launch {
-            val res = withContext(Dispatchers.IO) { codexAuthManager.saveApiKey(apiKey) }
-            if (res.isSuccess) {
-                _codexAuthPreview.value = withContext(Dispatchers.IO) { codexAuthManager.getMaskedPreview() }
+            val res = withContext(Dispatchers.IO) {
+                val saveRes = codexAuthManager.saveApiKey(apiKey)
+                if (saveRes.isFailure) return@withContext saveRes
+                val verifyRes = codexAuthManager.verifySavedCredentials()
+                if (verifyRes.isFailure) {
+                    codexAuthManager.clearAuth()
+                    return@withContext verifyRes
+                }
+                Result.success(Unit)
             }
+            _codexAuthPreview.value = withContext(Dispatchers.IO) { codexAuthManager.getMaskedPreview() }
             onResult(res)
         }
     }

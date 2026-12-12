@@ -141,6 +141,7 @@ fun WorkspaceMaxSection(
     onUninstallCodex: () -> Unit = {},
     onSaveCodexApiKey: (String, (Result<Unit>) -> Unit) -> Unit = { _, cb -> cb(Result.success(Unit)) },
     onClearCodexAuth: ((Result<Unit>) -> Unit) -> Unit = { cb -> cb(Result.success(Unit)) },
+    onOpenCodexLogin: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val reducedMotion = LocalReducedMotion.current
@@ -171,6 +172,7 @@ fun WorkspaceMaxSection(
 
     var showInstallGuidance by rememberSaveable { mutableStateOf(false) }
     var showRemoveConfirmDialog by rememberSaveable { mutableStateOf(false) }
+    var showOpenCodePrivacyDialog by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(openCodeInstallState) {
         if (openCodeInstallState is OpenCodeInstallState.Ready) {
@@ -292,7 +294,7 @@ fun WorkspaceMaxSection(
                         },
                         onInstallOpenCode = {
                             showInstallGuidance = false
-                            onInstallOpenCode()
+                            showOpenCodePrivacyDialog = true
                         }
                     )
 
@@ -302,7 +304,7 @@ fun WorkspaceMaxSection(
                         openCodeModel = openCodeModel,
                         isDark = isDark,
                         onOpenCodeModelChange = onOpenCodeModelChange,
-                        onInstallOpenCode = onInstallOpenCode,
+                        onInstallOpenCode = { showOpenCodePrivacyDialog = true },
                         onRequestUninstall = { showRemoveConfirmDialog = true },
                         onOpenAlpineCommand = onOpenAlpineCommand,
                         onOpenOpenCodeLogin = onOpenOpenCodeLogin,
@@ -341,11 +343,43 @@ fun WorkspaceMaxSection(
                         onInstall = onInstallCodex,
                         onUninstall = onUninstallCodex,
                         onSaveSecret = onSaveCodexApiKey,
-                        onClearSecret = onClearCodexAuth
+                        onClearSecret = onClearCodexAuth,
+                        onOpenAuthScreen = onOpenCodexLogin
                     )
                 }
             }
         }
+    }
+
+    if (showOpenCodePrivacyDialog) {
+        AlertDialog(
+            onDismissRequest = { showOpenCodePrivacyDialog = false },
+            title = { Text("OpenCode Data & Privacy Notice") },
+            text = {
+                Text(
+                    "Some OpenCode free-tier models may log or use prompts and code to improve models, while paid/BYOK providers follow their own zero-retention policies. Avoid sending confidential or proprietary code on free-tier models."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showOpenCodePrivacyDialog = false
+                        onInstallOpenCode()
+                    },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text("Install OpenCode")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showOpenCodePrivacyDialog = false },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 
     if (showRemoveConfirmDialog) {
@@ -985,7 +1019,8 @@ private fun SimpleCliRuntimeCard(
     onInstall: () -> Unit,
     onUninstall: () -> Unit,
     onSaveSecret: (String, (Result<Unit>) -> Unit) -> Unit,
-    onClearSecret: ((Result<Unit>) -> Unit) -> Unit
+    onClearSecret: ((Result<Unit>) -> Unit) -> Unit,
+    onOpenAuthScreen: (() -> Unit)? = null
 ) {
     val focusManager = LocalFocusManager.current
     var draftModel by remember(model) { mutableStateOf(model) }
@@ -1116,7 +1151,13 @@ private fun SimpleCliRuntimeCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FilledTonalButton(
-                        onClick = { showAuthDialog = true },
+                        onClick = {
+                            if (onOpenAuthScreen != null) {
+                                onOpenAuthScreen()
+                            } else {
+                                showAuthDialog = true
+                            }
+                        },
                         shape = CircleShape,
                         modifier = Modifier
                             .weight(1f)
@@ -1129,7 +1170,7 @@ private fun SimpleCliRuntimeCard(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = if (authPreview != null) "Signed In ($authPreview)" else "Sign In / Key",
+                            text = if (authPreview != null) "Signed In ($authPreview)" else "Sign In / API",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )

@@ -341,6 +341,8 @@ fun MainAppScaffold(
     var awaitingOpenCodeBrowserSignIn by rememberSaveable { mutableStateOf(false) }
     var openCodeAuthBaselineMtime by rememberSaveable { mutableStateOf(0L) }
     var openCodeAuthBaselineCount by rememberSaveable { mutableIntStateOf(0) }
+    var awaitingCodexBrowserSignIn by rememberSaveable { mutableStateOf(false) }
+    var codexAuthBaselineMtime by rememberSaveable { mutableStateOf(0L) }
 
     val activityContext = LocalContext.current
     LaunchedEffect(awaitingOpenCodeBrowserSignIn) {
@@ -368,10 +370,39 @@ fun MainAppScaffold(
         }
     }
 
+    LaunchedEffect(awaitingCodexBrowserSignIn) {
+        if (awaitingCodexBrowserSignIn) {
+            val codexAuthMgr = com.androidworkspace.runtime.CodexAuthManager(activityContext)
+            val authFile = codexAuthMgr.getAuthFile()
+            while (awaitingCodexBrowserSignIn) {
+                kotlinx.coroutines.delay(1200L)
+                val (hasCreds, mtime) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    codexAuthMgr.hasCredentials() to (if (authFile.exists()) authFile.lastModified() else 0L)
+                }
+                if (hasCreds && mtime > codexAuthBaselineMtime) {
+                    awaitingCodexBrowserSignIn = false
+                    settingsViewModel.selectEngine(com.androidworkspace.service.EngineType.CODEX)
+                    settingsViewModel.refreshOpenCodeStatus()
+                    chatViewModel.showEngineSwitchPill("Switched to Codex")
+                    selectedTabIndex = AppTab.CHAT.ordinal
+                }
+            }
+        }
+    }
+
     LaunchedEffect(workspaceMaxEnabled) {
         if (!workspaceMaxEnabled && currentTab == AppTab.WORKSPACE_MAX) {
             selectedTabIndex = AppTab.SETTINGS.ordinal
         }
+    }
+
+    val startCodexBrowserSignIn = {
+        val codexAuthMgr = com.androidworkspace.runtime.CodexAuthManager(activityContext)
+        val authFile = codexAuthMgr.getAuthFile()
+        codexAuthBaselineMtime = if (authFile.exists()) authFile.lastModified() else 0L
+        awaitingCodexBrowserSignIn = true
+        terminalViewModel.launchAlpineCommand(com.androidworkspace.ui.terminal.AlpineQuickCommand.CODEX_LOGIN)
+        selectedTabIndex = AppTab.TERMINAL.ordinal
     }
 
     val pendingWidgetReq by com.androidworkspace.widget.WidgetDeepLinkRouter.pendingRequest.collectAsState()
@@ -476,6 +507,7 @@ fun MainAppScaffold(
                 onOpenAbout = { showAboutDialog = true },
                 onOpenDrawer = null,
                 onWorkspaceMaxPowerUp = { showWorkspaceMaxPowerUp = true },
+                onStartCodexBrowserSignIn = startCodexBrowserSignIn,
                 onStartOpenCodeBrowserSignIn = {
                     val authMgr = com.androidworkspace.runtime.OpenCodeAuthManager(activityContext)
                     val authFile = authMgr.getAuthFile()
@@ -573,6 +605,7 @@ fun MainAppScaffold(
                     onOpenAbout = { showAboutDialog = true },
                     onOpenDrawer = null,
                     onWorkspaceMaxPowerUp = { showWorkspaceMaxPowerUp = true },
+                    onStartCodexBrowserSignIn = startCodexBrowserSignIn,
                     onStartOpenCodeBrowserSignIn = {
                         val authMgr = com.androidworkspace.runtime.OpenCodeAuthManager(activityContext)
                         val authFile = authMgr.getAuthFile()
@@ -639,6 +672,7 @@ fun MainAppScaffold(
                 onSelectTab = { tab -> selectedTabIndex = tab.ordinal },
                 onOpenAbout = { showAboutDialog = true },
                 onWorkspaceMaxPowerUp = { showWorkspaceMaxPowerUp = true },
+                onStartCodexBrowserSignIn = startCodexBrowserSignIn,
                 onStartOpenCodeBrowserSignIn = {
                     val authMgr = com.androidworkspace.runtime.OpenCodeAuthManager(activityContext)
                     val authFile = authMgr.getAuthFile()
@@ -970,14 +1004,16 @@ private fun MainTabContent(
     onOpenAbout: () -> Unit,
     onWorkspaceMaxPowerUp: () -> Unit = {},
     onStartOpenCodeBrowserSignIn: () -> Unit = {},
+    onStartCodexBrowserSignIn: () -> Unit = {},
     onOpenDrawer: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Box(modifier = modifier.fillMaxSize()) {
         val openCodeLoginRequested by chatViewModel.openCodeLoginRequested.collectAsState()
+        val codexLoginRequested by chatViewModel.codexLoginRequested.collectAsState()
         val engineSwitchState by chatViewModel.engineSwitchState.collectAsState()
-        LaunchedEffect(openCodeLoginRequested) {
-            if (openCodeLoginRequested) {
+        LaunchedEffect(openCodeLoginRequested, codexLoginRequested) {
+            if (openCodeLoginRequested || codexLoginRequested) {
                 onSelectTab(AppTab.WORKSPACE_MAX)
             }
         }
@@ -1096,11 +1132,14 @@ private fun MainTabContent(
                         },
                         openOpenCodeLogin = openCodeLoginRequested,
                         onOpenCodeLoginHandled = { chatViewModel.consumeOpenCodeLoginRequest() },
+                        openCodexLogin = codexLoginRequested,
+                        onOpenCodexLoginHandled = { chatViewModel.consumeCodexLoginRequest() },
                         onSwitchToChatWithPill = { pillMsg ->
                             chatViewModel.showEngineSwitchPill(pillMsg)
                             onSelectTab(AppTab.CHAT)
                         },
-                        onStartOpenCodeBrowserSignIn = onStartOpenCodeBrowserSignIn
+                        onStartOpenCodeBrowserSignIn = onStartOpenCodeBrowserSignIn,
+                        onStartCodexBrowserSignIn = onStartCodexBrowserSignIn
                     )
                 }
                 AppTab.SETTINGS -> {

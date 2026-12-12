@@ -52,8 +52,11 @@ fun WorkspaceMaxScreen(
     onOpenAlpineCommand: (AlpineQuickCommand) -> Unit = {},
     openOpenCodeLogin: Boolean = false,
     onOpenCodeLoginHandled: () -> Unit = {},
+    openCodexLogin: Boolean = false,
+    onOpenCodexLoginHandled: () -> Unit = {},
     onSwitchToChatWithPill: (String) -> Unit = {},
     onStartOpenCodeBrowserSignIn: () -> Unit = {},
+    onStartCodexBrowserSignIn: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val workspaceMaxEnabled by settingsViewModel.workspaceMaxEnabled.collectAsState()
@@ -81,6 +84,7 @@ fun WorkspaceMaxScreen(
     }
 
     var showOpenCodeLoginScreen by rememberSaveable { mutableStateOf(false) }
+    var showCodexLoginScreen by rememberSaveable { mutableStateOf(false) }
     var showPostInstallSheet by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(openOpenCodeLogin) {
@@ -88,6 +92,42 @@ fun WorkspaceMaxScreen(
             showOpenCodeLoginScreen = true
             onOpenCodeLoginHandled()
         }
+    }
+
+    LaunchedEffect(openCodexLogin) {
+        if (openCodexLogin) {
+            showCodexLoginScreen = true
+            onOpenCodexLoginHandled()
+        }
+    }
+
+    if (showCodexLoginScreen) {
+        BackHandler(enabled = !isDrawerOpen) { showCodexLoginScreen = false }
+        CodexLoginScreen(
+            codexInstallState = codexInstallState,
+            authPreview = codexAuthPreview,
+            codexModel = codexModel,
+            onBack = { showCodexLoginScreen = false },
+            onRefresh = { settingsViewModel.refreshOpenCodeStatus() },
+            onInstallCodex = { settingsViewModel.installCodex() },
+            onStartBrowserSignIn = {
+                showCodexLoginScreen = false
+                onStartCodexBrowserSignIn()
+            },
+            onSaveApiKey = { apiKey, onResult ->
+                settingsViewModel.saveCodexApiKey(apiKey, onResult)
+            },
+            onClearAuth = { onResult ->
+                settingsViewModel.clearCodexAuth(onResult)
+            },
+            onApiKeyVerified = {
+                showCodexLoginScreen = false
+                settingsViewModel.selectEngine(EngineType.CODEX)
+                onSwitchToChatWithPill("Switched to Codex API")
+            },
+            modifier = modifier
+        )
+        return
     }
 
     if (showOpenCodeLoginScreen) {
@@ -201,7 +241,8 @@ fun WorkspaceMaxScreen(
                     }
                 },
                 onSaveCodexApiKey = { key, onResult -> settingsViewModel.saveCodexApiKey(key, onResult) },
-                onClearCodexAuth = { onResult -> settingsViewModel.clearCodexAuth(onResult) }
+                onClearCodexAuth = { onResult -> settingsViewModel.clearCodexAuth(onResult) },
+                onOpenCodexLogin = { showCodexLoginScreen = true }
             )
 
             Spacer(modifier = Modifier.height(16.dp))

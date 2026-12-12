@@ -35,7 +35,8 @@ enum class TerminalSessionType {
 enum class AlpineQuickCommand(val shellCommand: String, val displayName: String) {
     OPENCODE("opencode", "OpenCode"),
     OPENCODE_AUTH("opencode auth", "OpenCode Auth"),
-    OPENCODE_AUTH_LOGIN("opencode auth login", "OpenCode Sign In")
+    OPENCODE_AUTH_LOGIN("opencode auth login", "OpenCode Sign In"),
+    CODEX_LOGIN("codex login --device-auth", "Codex Sign In")
 }
 
 object TerminalSessionManager {

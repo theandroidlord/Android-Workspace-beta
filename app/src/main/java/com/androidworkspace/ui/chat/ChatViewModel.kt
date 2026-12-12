@@ -111,6 +111,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val _openCodeLoginRequested = MutableStateFlow(false)
     val openCodeLoginRequested: StateFlow<Boolean> = _openCodeLoginRequested.asStateFlow()
 
+    private val _codexLoginRequested = MutableStateFlow(false)
+    val codexLoginRequested: StateFlow<Boolean> = _codexLoginRequested.asStateFlow()
+
+    fun consumeCodexLoginRequest() {
+        _codexLoginRequested.value = false
+    }
+
     private val _engineSwitchPill = MutableStateFlow<String?>(null)
     val engineSwitchPill: StateFlow<String?> = _engineSwitchPill.asStateFlow()
 
@@ -1524,10 +1531,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             _openCodeLoginRequested.value = true
             return
         }
-        if (currentEngine.isExternalCli) {
-            streamManager.addSystemNotice(
-                "Configure ${currentEngine.displayName} API key / token in Settings → Workspace Max."
-            )
+        if (currentEngine == EngineType.CODEX) {
+            _codexLoginRequested.value = true
             return
         }
         if (ptyAuthManager.isAlreadyAuthenticated()) {
