@@ -245,6 +245,7 @@ import com.androidworkspace.model.SubagentTranscriptEntry
 import com.androidworkspace.model.TimelineItem
 import com.androidworkspace.model.TokenUsage
 import com.androidworkspace.model.clusterAdjacentTools
+import com.androidworkspace.runtime.CodexInstallState
 import com.androidworkspace.runtime.DynamicModelRepository
 import com.androidworkspace.runtime.OpenCodeInstallState
 import com.androidworkspace.service.AppSettings
@@ -2607,13 +2608,14 @@ fun ChatScreen(
             // Unified Gemini-Style Two-Tier Composer Surface
             val isDarkComposer = com.androidworkspace.ui.theme.LocalIsDarkTheme.current
             val isVoiceDock = liveVoiceState.isActive && liveVoiceState.isMinimized
+            val composerColorSpec = AgyMotion.specOrSnap(tween<Color>(200), reducedMotion)
             val composerSurfaceColor by animateColorAsState(
                 targetValue = when {
                     isDarkComposer -> MaterialTheme.colorScheme.surfaceContainerHigh
                     isVoiceDock -> MaterialTheme.colorScheme.surfaceContainerLow
                     else -> MaterialTheme.colorScheme.surfaceContainerLowest
                 },
-                animationSpec = AgyMotion.subtleFadeSpec(),
+                animationSpec = composerColorSpec,
                 label = "composer_surface_color"
             )
             val composerBorderColor by animateColorAsState(
@@ -2622,7 +2624,7 @@ fun ChatScreen(
                     isDarkComposer -> Color.Transparent
                     else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
                 },
-                animationSpec = AgyMotion.subtleFadeSpec(),
+                animationSpec = composerColorSpec,
                 label = "composer_border_color"
             )
             Surface(
@@ -3044,7 +3046,7 @@ fun ChatScreen(
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant
                                     },
-                                    animationSpec = AgyMotion.subtleFadeSpec(),
+                                    animationSpec = AgyMotion.specOrSnap(tween<Color>(200), reducedMotion),
                                     label = "quick_tools_star_tint"
                                 )
                                 IconToggleButton(
@@ -3105,13 +3107,14 @@ fun ChatScreen(
                                     animationSpec = AgyMotion.buttonSquish(),
                                     label = "todo_extractor_scale"
                                 )
+                                val extractColorSpec = AgyMotion.specOrSnap(tween<Color>(200), reducedMotion)
                                 val extractContainerColor by animateColorAsState(
                                     targetValue = when {
                                         isExtractingTodos -> MaterialTheme.colorScheme.primaryContainer
                                         canExtract -> MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f)
                                         else -> Color.Transparent
                                     },
-                                    animationSpec = AgyMotion.subtleFadeSpec(),
+                                    animationSpec = extractColorSpec,
                                     label = "todo_extractor_bg"
                                 )
                                 val extractTint by animateColorAsState(
@@ -3120,9 +3123,10 @@ fun ChatScreen(
                                         canExtract -> MaterialTheme.colorScheme.onSurfaceVariant
                                         else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.36f)
                                     },
-                                    animationSpec = AgyMotion.subtleFadeSpec(),
+                                    animationSpec = extractColorSpec,
                                     label = "todo_extractor_tint"
                                 )
+                                val extractIconSpring = AgyMotion.quickBounce()
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
@@ -3148,7 +3152,7 @@ fun ChatScreen(
                                             AnimatedContent(
                                                 targetState = isExtractingTodos,
                                                 transitionSpec = {
-                                                    (fadeIn(tween(140)) + scaleIn(initialScale = 0.8f, animationSpec = AgyMotion.quickBounce())) togetherWith
+                                                    (fadeIn(tween(140)) + scaleIn(initialScale = 0.8f, animationSpec = extractIconSpring)) togetherWith
                                                         (fadeOut(tween(100)) + scaleOut(targetScale = 0.8f))
                                                 },
                                                 label = "todo_extractor_icon"
@@ -3265,6 +3269,7 @@ fun ChatScreen(
                                 ),
                                 label = "composer_action_corner"
                             )
+                            val actionColorSpec = AgyMotion.specOrSnap(tween<Color>(200), reducedMotion)
                             val actionContainerColor by animateColorAsState(
                                 targetValue = when {
                                     actionMode == ComposerActionMode.STOP_GENERATING -> MaterialTheme.colorScheme.secondaryContainer
@@ -3273,7 +3278,7 @@ fun ChatScreen(
                                     actionMode == ComposerActionMode.SEND -> MaterialTheme.colorScheme.surfaceContainerHighest
                                     else -> MaterialTheme.colorScheme.primaryContainer
                                 },
-                                animationSpec = AgyMotion.subtleFadeSpec(),
+                                animationSpec = actionColorSpec,
                                 label = "composer_action_container"
                             )
                             val actionContentColor by animateColorAsState(
@@ -3284,7 +3289,7 @@ fun ChatScreen(
                                     actionMode == ComposerActionMode.SEND -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f)
                                     else -> MaterialTheme.colorScheme.onPrimaryContainer
                                 },
-                                animationSpec = AgyMotion.subtleFadeSpec(),
+                                animationSpec = actionColorSpec,
                                 label = "composer_action_content"
                             )
 

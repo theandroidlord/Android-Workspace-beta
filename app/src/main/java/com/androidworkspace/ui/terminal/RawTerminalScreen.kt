@@ -136,6 +136,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.androidworkspace.service.AgySessionService
 import com.androidworkspace.ui.theme.AgyMotion
 import com.androidworkspace.ui.theme.LocalReducedMotion
@@ -566,13 +568,14 @@ fun RawTerminalScreen(
                 ) {
                     val canRunCommand = session != null && isCurrentSessionRunning
                     val hasTypedCommand = commandInput.isNotBlank()
+                    val runColorSpec = AgyMotion.specOrSnap(tween<Color>(200), reducedMotion)
                     val runButtonColor by animateColorAsState(
                         targetValue = if (canRunCommand && hasTypedCommand) {
                             MaterialTheme.colorScheme.primary
                         } else {
                             MaterialTheme.colorScheme.surfaceContainerHighest
                         },
-                        animationSpec = AgyMotion.subtleFadeSpec(),
+                        animationSpec = runColorSpec,
                         label = "cmd_run_bg"
                     )
                     val runIconColor by animateColorAsState(
@@ -581,7 +584,7 @@ fun RawTerminalScreen(
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
                         },
-                        animationSpec = AgyMotion.subtleFadeSpec(),
+                        animationSpec = runColorSpec,
                         label = "cmd_run_fg"
                     )
 
