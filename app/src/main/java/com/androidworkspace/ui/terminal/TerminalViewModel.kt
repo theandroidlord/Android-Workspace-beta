@@ -6,6 +6,7 @@ import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.androidworkspace.service.AppSettings
+import com.androidworkspace.service.EngineType
 import com.termux.terminal.TerminalSession
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -108,6 +109,7 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     val fontSizeSp: StateFlow<Int> = appSettings.terminalFontSizeSp
+    val selectedEngine: StateFlow<EngineType> = appSettings.selectedEngine
 
     private val _pendingDirectorySwitch = MutableStateFlow<String?>(null)
     val pendingDirectorySwitch: StateFlow<String?> = _pendingDirectorySwitch.asStateFlow()

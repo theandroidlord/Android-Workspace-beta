@@ -8,6 +8,7 @@ import com.androidworkspace.runtime.AlpineManager
 import com.androidworkspace.runtime.EnvironmentBootstrapper
 import com.androidworkspace.runtime.GlibcSymlinkManager
 import com.androidworkspace.runtime.ProotRunner
+import com.androidworkspace.service.AppSettings
 import com.termux.terminal.TerminalSession
 import com.termux.terminal.TerminalSessionClient
 import kotlinx.coroutines.CoroutineScope
@@ -51,7 +52,7 @@ object TerminalSessionManager {
     private val _currentSessionRunningFlow = MutableStateFlow(false)
     val currentSessionRunningFlow: StateFlow<Boolean> = _currentSessionRunningFlow.asStateFlow()
 
-    private val _sessionTitleFlow = MutableStateFlow("Agya Terminal")
+    private val _sessionTitleFlow = MutableStateFlow("Current Engine")
     val sessionTitleFlow: StateFlow<String> = _sessionTitleFlow.asStateFlow()
 
     private val _sessionTypeFlow = MutableStateFlow(TerminalSessionType.AGY_CLI)
@@ -95,7 +96,7 @@ object TerminalSessionManager {
     )
 
     private fun defaultTitle(type: TerminalSessionType): String =
-        if (type == TerminalSessionType.ALPINE_SHELL) "Alpine Linux Shell" else "Agya Terminal"
+        if (type == TerminalSessionType.ALPINE_SHELL) "Alpine Linux Shell" else "Current Engine"
 
     private fun emitFeedback(
         message: String,
@@ -203,7 +204,7 @@ object TerminalSessionManager {
                 }
 
                 if (fellBackFromAlpine) {
-                    emitFeedback("Alpine Linux not installed. Falling back to Agy CLI.")
+                    emitFeedback("Alpine Linux not installed. Falling back to Current Engine.")
                 }
 
                 if (!forceRestart) {
@@ -222,19 +223,29 @@ object TerminalSessionManager {
                         val bootstrapper = EnvironmentBootstrapper(appContext)
                         bootstrapper.setupFilesystem().getOrThrow()
 
+                        val appSettings = AppSettings.getInstance(appContext)
                         val resolvedHostDir = validateDirectory(requestedWorkingDir)
-                            ?: validateDirectory(com.androidworkspace.service.AppSettings.getInstance(appContext).activeWorkspace.value)
+                            ?: validateDirectory(appSettings.activeWorkspace.value)
+                        val selectedEngine = appSettings.selectedEngine.value
+                        val alpineManager = AlpineManager.getInstance(appContext)
+                        val useAlpineForSession = effectiveType == TerminalSessionType.ALPINE_SHELL ||
+                            (selectedEngine.isExternalCli && alpineManager.isInstalled())
 
-                        if (effectiveType == TerminalSessionType.ALPINE_SHELL) {
-                            val alpineManager = AlpineManager.getInstance(appContext)
+                        if (useAlpineForSession) {
                             alpineManager.ensureRootfsConfigured()
                             val resolvedWorkingDir = resolvedHostDir ?: "/root"
                             val hostWorkingDir = resolvedHostDir ?: alpineManager.alpineDir.absolutePath
                             val prootBin = ProotRunner.getProotBinary(appContext).absolutePath
                             val ashFile = File(alpineManager.alpineDir, "bin/ash")
                             val shellExecutable = if (ashFile.exists() || java.nio.file.Files.isSymbolicLink(ashFile.toPath())) "/bin/ash" else "/bin/sh"
-                            val prootCommand = if (!startupShellCommand.isNullOrBlank()) {
-                                mutableListOf(shellExecutable, "-l", "-c", "$startupShellCommand; exec $shellExecutable -l")
+                            val effectiveStartupCmd = if (effectiveType == TerminalSessionType.ALPINE_SHELL) {
+                                startupShellCommand
+                            } else {
+                                selectedEngine.id
+                            }
+                            val prootCommand = if (!effectiveStartupCmd.isNullOrBlank()) {
+                                val argsSuffix = if (extraArgs.isNotEmpty()) " ${extraArgs.joinToString(" ")}" else ""
+                                mutableListOf(shellExecutable, "-l", "-c", "$effectiveStartupCmd$argsSuffix; exec $shellExecutable -l")
                             } else {
                                 mutableListOf(shellExecutable, "-l").apply { addAll(extraArgs) }
                             }
@@ -271,10 +282,14 @@ object TerminalSessionManager {
                                 args = args,
                                 env = envList.toTypedArray(),
                                 workingDir = hostWorkingDir,
-                                defaultTitle = "Alpine Linux Shell"
+                                defaultTitle = if (effectiveType == TerminalSessionType.ALPINE_SHELL) {
+                                    "Alpine Linux Shell"
+                                } else {
+                                    "Current Engine (${selectedEngine.displayName})"
+                                }
                             )
                         } else {
-                            // Agy CLI Session (BUG-021: Launch via ProotRunner so resolv.conf, hosts, and TLS certificates are bound)
+                            // Current Engine Session (BUG-021: Launch via ProotRunner so resolv.conf, hosts, and TLS certificates are bound)
                             val envMap = ProotRunner.getProotEngineEnvironment(appContext)
                                 .filterKeys { it !in bootstrapper.clearedVars }
                             val glibcManager = GlibcSymlinkManager(appContext)
@@ -313,7 +328,7 @@ object TerminalSessionManager {
                                 args = args,
                                 env = envList.toTypedArray(),
                                 workingDir = resolvedWorkingDir,
-                                defaultTitle = "Agya Terminal"
+                                defaultTitle = "Current Engine (${selectedEngine.displayName})"
                             )
                         }
                     }
@@ -347,7 +362,7 @@ object TerminalSessionManager {
                         }
 
                         override fun onTitleChanged(changedSession: TerminalSession) {
-                            val title = changedSession.title ?: if (config.effectiveType == TerminalSessionType.ALPINE_SHELL) "Alpine Linux" else "Agya Terminal"
+                            val title = changedSession.title ?: if (config.effectiveType == TerminalSessionType.ALPINE_SHELL) "Alpine Linux" else config.defaultTitle
                             sessionTitles[config.effectiveType] = title
                             if (_sessionTypeFlow.value == config.effectiveType) {
                                 _sessionTitleFlow.value = title
@@ -370,7 +385,7 @@ object TerminalSessionManager {
 
                         override fun onCopyTextToClipboard(session: TerminalSession, text: String) {
                             val clipboard = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-                            val clip = ClipData.newPlainText("Agya Terminal", text)
+                            val clip = ClipData.newPlainText("Terminal", text)
                             clipboard.setPrimaryClip(clip)
                             emitFeedback("Copied to clipboard")
                         }
@@ -455,7 +470,7 @@ object TerminalSessionManager {
                 AlpineManager.getInstance(appContext).isInstalled()
             }
             if (!isAlpineInstalled) {
-                emitFeedback("Alpine Linux not installed. Falling back to Agy CLI.")
+                emitFeedback("Alpine Linux not installed. Falling back to Current Engine.")
                 sessions[TerminalSessionType.AGY_CLI]?.let { existing ->
                     selectExistingSession(TerminalSessionType.AGY_CLI, existing)
                     return@launch

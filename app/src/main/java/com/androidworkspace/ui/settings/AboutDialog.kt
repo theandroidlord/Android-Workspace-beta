@@ -1,5 +1,9 @@
 package com.androidworkspace.ui.settings
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -19,10 +23,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Code
-import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Group
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -128,19 +132,19 @@ fun AboutDialog(
                 )
 
                 AboutLinkRow(
-                    icon = Icons.Default.Person,
-                    title = "Instagram",
-                    subtitle = "@theandroidlord",
+                    icon = Icons.Default.Favorite,
+                    title = "GitHub Sponsor",
+                    subtitle = "github.com/sponsors/theandroidlord",
                     enabled = true,
-                    onClick = { openExternalUrl(context, "https://instagram.com/theandroidlord") }
+                    onClick = { openExternalUrl(context, "https://github.com/sponsors/theandroidlord") }
                 )
 
                 AboutLinkRow(
-                    icon = Icons.Default.Forum,
-                    title = "Telegram",
-                    subtitle = "@theandroidlord",
+                    icon = Icons.Default.AccountBalanceWallet,
+                    title = "UPI Donate",
+                    subtitle = "theandroidlord@aubank",
                     enabled = true,
-                    onClick = { openExternalUrl(context, "https://t.me/theandroidlord") }
+                    onClick = { openUpiPayment(context, "theandroidlord@aubank") }
                 )
 
                 AboutLinkRow(
@@ -222,10 +226,37 @@ private fun AboutLinkRow(
 private fun openExternalUrl(context: Context, url: String) {
     runCatching {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (context !is Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
         }
         context.startActivity(intent)
     }.onFailure {
         Toast.makeText(context, "Unable to open link", Toast.LENGTH_SHORT).show()
+    }
+}
+
+private fun openUpiPayment(context: Context, upiId: String) {
+    val upiUri = Uri.Builder()
+        .scheme("upi")
+        .authority("pay")
+        .appendQueryParameter("pa", upiId)
+        .appendQueryParameter("pn", "theandroidlord")
+        .appendQueryParameter("cu", "INR")
+        .build()
+    val upiIntent = Intent(Intent.ACTION_VIEW, upiUri)
+    val chooser = Intent.createChooser(upiIntent, "Pay with UPI").apply {
+        if (context !is Activity) {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    }
+    try {
+        context.startActivity(chooser)
+    } catch (_: ActivityNotFoundException) {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboard?.setPrimaryClip(ClipData.newPlainText("UPI ID", upiId))
+        Toast.makeText(context, "No UPI app found. Copied: $upiId", Toast.LENGTH_SHORT).show()
+    } catch (_: Exception) {
+        Toast.makeText(context, "Unable to open UPI app", Toast.LENGTH_SHORT).show()
     }
 }

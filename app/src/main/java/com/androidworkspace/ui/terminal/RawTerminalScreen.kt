@@ -187,6 +187,7 @@ fun RawTerminalScreen(
     val altState by viewModel.altState.collectAsState()
     val fontSizeSp by viewModel.fontSizeSp.collectAsState()
     val sessionType by viewModel.sessionTypeFlow.collectAsState()
+    val selectedEngine by viewModel.selectedEngine.collectAsState()
     val pendingMultilinePaste by viewModel.pendingMultilinePaste.collectAsState()
     val pendingDirectorySwitch by viewModel.pendingDirectorySwitch.collectAsState()
     val textSizePx = with(density) { fontSizeSp.sp.roundToPx() }
@@ -197,7 +198,7 @@ fun RawTerminalScreen(
     var showTipsDialog by rememberSaveable { mutableStateOf(false) }
     var showKillConfirmDialog by remember { mutableStateOf(false) }
     var isCopyMode by remember { mutableStateOf(false) }
-    var showCommandBar by rememberSaveable { mutableStateOf(true) }
+    var showCommandBar by rememberSaveable { mutableStateOf(false) }
     var commandInput by rememberSaveable { mutableStateOf("") }
     var showHistoryMenu by remember { mutableStateOf(false) }
     val commandHistory = remember { mutableStateListOf<String>() }
@@ -268,19 +269,7 @@ fun RawTerminalScreen(
                 command = "node -v && npm -v && python3 --version"
             ),
             GuidedCommandItem(
-                category = "Agya & System",
-                title = "Agya CLI version",
-                description = "Check the installed Agya engine version",
-                command = "agy --version"
-            ),
-            GuidedCommandItem(
-                category = "Agya & System",
-                title = "Agya changelog",
-                description = "Read recent Agya CLI release notes",
-                command = "agy changelog"
-            ),
-            GuidedCommandItem(
-                category = "Agya & System",
+                category = "System",
                 title = "Disk usage",
                 description = "Check available storage space",
                 command = "df -h"
@@ -402,6 +391,21 @@ fun RawTerminalScreen(
                     }
                 },
                 title = {
+                    val pulseAlpha = if (isCurrentSessionRunning && !reducedMotion) {
+                        val inf = rememberInfiniteTransition(label = "term_status_pulse")
+                        inf.animateFloat(
+                            initialValue = 0.45f,
+                            targetValue = 1f,
+                            animationSpec = infiniteRepeatable(
+                                animation = tween(900),
+                                repeatMode = RepeatMode.Reverse
+                            ),
+                            label = "term_dot_alpha"
+                        ).value
+                    } else {
+                        1f
+                    }
+                    val statusColor = if (isCurrentSessionRunning) TerminalRunningColor else TerminalExitedColor
                     Column {
                         Text(
                             text = "Terminal",
@@ -411,13 +415,29 @@ fun RawTerminalScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Text(
-                            text = if (isAlpine) "Alpine Linux Shell (git, python, apk)" else "Agya CLI Session",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .graphicsLayer { alpha = pulseAlpha }
+                                    .clip(CircleShape)
+                                    .background(statusColor)
+                            )
+                            Text(
+                                text = if (isAlpine) {
+                                    "Alpine Shell"
+                                } else {
+                                    "Current Engine (${selectedEngine.displayName})"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -427,24 +447,10 @@ fun RawTerminalScreen(
                     actionIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant
                 ),
                 actions = {
-                    FilledTonalIconButton(
-                        onClick = { showCommandsSheet = true },
-                        colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                        ),
-                        modifier = Modifier.padding(end = 2.dp)
-                    ) {
+                    IconButton(onClick = { showCommandsSheet = true }) {
                         Icon(
                             imageVector = Icons.Default.Code,
-                            contentDescription = "Command guide & snippets"
-                        )
-                    }
-
-                    IconButton(onClick = { showTipsDialog = true }) {
-                        Icon(
-                            imageVector = Icons.Default.HelpOutline,
-                            contentDescription = "Terminal tips",
+                            contentDescription = "Command guide & snippets",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -532,6 +538,15 @@ fun RawTerminalScreen(
                                 onClick = {
                                     showOptionsMenu = false
                                     viewModel.restartSession()
+                                }
+                            )
+
+                            DropdownMenuItem(
+                                text = { Text("Quick Tips") },
+                                leadingIcon = { Icon(Icons.Default.HelpOutline, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showOptionsMenu = false
+                                    showTipsDialog = true
                                 }
                             )
 
@@ -790,7 +805,7 @@ fun RawTerminalScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // --- Session Switcher ---
+            // --- Compact Session Switcher ---
             SingleChoiceSegmentedButtonRow(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -799,7 +814,8 @@ fun RawTerminalScreen(
                             .union(WindowInsets.displayCutout)
                             .only(WindowInsetsSides.Horizontal)
                     )
-                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                    .padding(horizontal = 12.dp, vertical = 2.dp)
+                    .height(36.dp)
             ) {
                 SegmentedButton(
                     selected = !isAlpine,
@@ -816,7 +832,7 @@ fun RawTerminalScreen(
                     },
                     label = {
                         Text(
-                            text = "Agya CLI",
+                            text = "Current Engine",
                             style = MaterialTheme.typography.labelMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -847,72 +863,7 @@ fun RawTerminalScreen(
                 )
             }
 
-            // --- One-Tap Quick Action Chips ---
-            val canRunQuickAction = session != null && isCurrentSessionRunning
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .windowInsetsPadding(
-                        WindowInsets.navigationBars
-                            .union(WindowInsets.displayCutout)
-                            .only(WindowInsetsSides.Horizontal)
-                    )
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                QuickActionChip(
-                    icon = Icons.Default.FolderOpen,
-                    label = "Files",
-                    enabled = canRunQuickAction,
-                    onClick = { runCommandLine("ls -la") }
-                )
-                QuickActionChip(
-                    icon = Icons.Default.Code,
-                    label = "Git Status",
-                    enabled = canRunQuickAction,
-                    onClick = { runCommandLine("git status") }
-                )
-                QuickActionChip(
-                    icon = Icons.Default.Terminal,
-                    label = "Folder",
-                    enabled = canRunQuickAction,
-                    onClick = { runCommandLine("pwd") }
-                )
-                QuickActionChip(
-                    icon = Icons.Default.DeleteSweep,
-                    label = "Clear",
-                    enabled = canRunQuickAction,
-                    onClick = { runCommandLine("clear") }
-                )
-                AssistChip(
-                    onClick = { showCommandsSheet = true },
-                    label = {
-                        Text(
-                            text = "All Commands",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.HelpOutline,
-                            contentDescription = null,
-                            modifier = Modifier.size(AssistChipDefaults.IconSize)
-                        )
-                    },
-                    shape = CircleShape,
-                    colors = AssistChipDefaults.assistChipColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
-                        labelColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        leadingIconContentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                    ),
-                    border = null
-                )
-            }
-
-            // --- Modern Terminal Window Container Card ---
+            // --- Terminal Window Container ---
             Surface(
                 modifier = Modifier
                     .weight(1f)
@@ -922,8 +873,8 @@ fun RawTerminalScreen(
                             .union(WindowInsets.displayCutout)
                             .only(WindowInsetsSides.Horizontal)
                     )
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                shape = RoundedCornerShape(18.dp),
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                shape = RoundedCornerShape(12.dp),
                 color = TerminalBackgroundColor,
                 border = BorderStroke(1.dp, TerminalBorderColor)
             ) {
@@ -932,135 +883,6 @@ fun RawTerminalScreen(
                         .fillMaxSize()
                         .animateContentSize(animationSpec = AgyMotion.cardMorphIntSize())
                 ) {
-                    // Window Header Bar with Live Status, Title, Font Zoom & Copy
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(TerminalHeaderColor)
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        val pulseAlpha = if (isCurrentSessionRunning && !reducedMotion) {
-                            val inf = rememberInfiniteTransition(label = "term_status_pulse")
-                            inf.animateFloat(
-                                initialValue = 0.45f,
-                                targetValue = 1f,
-                                animationSpec = infiniteRepeatable(
-                                    animation = tween(900),
-                                    repeatMode = RepeatMode.Reverse
-                                ),
-                                label = "term_dot_alpha"
-                            ).value
-                        } else {
-                            1f
-                        }
-                        val statusColor = if (isCurrentSessionRunning) TerminalRunningColor else TerminalExitedColor
-                        Surface(
-                            shape = CircleShape,
-                            color = statusColor.copy(alpha = 0.18f)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .graphicsLayer { alpha = pulseAlpha }
-                                        .clip(CircleShape)
-                                        .background(statusColor)
-                                )
-                                Text(
-                                    text = if (isCurrentSessionRunning) "Active" else "Stopped",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = FontWeight.SemiBold
-                                    ),
-                                    color = TerminalTextColor
-                                )
-                            }
-                        }
-
-                        Text(
-                            text = sessionTitle,
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Medium
-                            ),
-                            color = TerminalTextColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-
-                        // Inline font zoom stepper
-                        Surface(
-                            shape = CircleShape,
-                            color = Color.White.copy(alpha = 0.06f)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 2.dp, vertical = 1.dp)
-                            ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .size(28.dp)
-                                        .clip(CircleShape)
-                                        .clickable(enabled = fontSizeSp > 8) { viewModel.decreaseFontSize() }
-                                        .semantics { contentDescription = "Decrease terminal font size" }
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Remove,
-                                        contentDescription = null,
-                                        tint = if (fontSizeSp > 8) TerminalTextColor else TerminalMutedTextColor.copy(alpha = 0.4f),
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
-                                Text(
-                                    text = "${fontSizeSp}sp",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = FontFamily.Monospace
-                                    ),
-                                    color = TerminalMutedTextColor,
-                                    modifier = Modifier.padding(horizontal = 2.dp)
-                                )
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .size(28.dp)
-                                        .clip(CircleShape)
-                                        .clickable(enabled = fontSizeSp < 28) { viewModel.increaseFontSize() }
-                                        .semantics { contentDescription = "Increase terminal font size" }
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Add,
-                                        contentDescription = null,
-                                        tint = if (fontSizeSp < 28) TerminalTextColor else TerminalMutedTextColor.copy(alpha = 0.4f),
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
-                            }
-                        }
-
-                        // Quick Copy Log Icon
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .clickable(enabled = session != null) { copyTerminalLog() }
-                                .semantics { contentDescription = "Copy terminal output" }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.ContentCopy,
-                                contentDescription = null,
-                                tint = TerminalTextColor,
-                                modifier = Modifier.size(15.dp)
-                            )
-                        }
-                    }
 
                     // Copy-Mode Feedback Banner
                     AnimatedVisibility(
@@ -1169,7 +991,7 @@ fun RawTerminalScreen(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
-                            .padding(start = 6.dp, end = 6.dp, bottom = 4.dp)
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
                     ) {
                         AndroidView(
                             modifier = Modifier.fillMaxSize(),
@@ -1508,7 +1330,7 @@ fun RawTerminalScreen(
             title = { Text("Stop Session?") },
             text = {
                 Text(
-                    "This will stop the running ${if (isAlpine) "Alpine Linux Shell" else "Agya CLI"} process."
+                    "This will stop the running ${if (isAlpine) "Alpine Linux Shell" else "Current Engine (${selectedEngine.displayName})"} process."
                 )
             },
             confirmButton = {
@@ -1561,37 +1383,4 @@ fun RawTerminalScreen(
             }
         )
     }
-}
-
-@Composable
-private fun QuickActionChip(
-    icon: ImageVector,
-    label: String,
-    enabled: Boolean,
-    onClick: () -> Unit
-) {
-    AssistChip(
-        onClick = onClick,
-        enabled = enabled,
-        label = {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium
-            )
-        },
-        leadingIcon = {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                modifier = Modifier.size(AssistChipDefaults.IconSize)
-            )
-        },
-        shape = CircleShape,
-        colors = AssistChipDefaults.assistChipColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            labelColor = MaterialTheme.colorScheme.onSurface,
-            leadingIconContentColor = MaterialTheme.colorScheme.primary
-        ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-    )
 }

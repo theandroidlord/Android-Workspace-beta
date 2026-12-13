@@ -1286,10 +1286,8 @@ fun ChatScreen(
                     }
                 }
 
-                val canExtractTodos = messages.isNotEmpty() && onImportExtractedTodos != null
                 val foldSecondaryActions = (showLoggerButton && showTerminalButton) ||
-                    (artifacts.isNotEmpty() && (showLoggerButton || showTerminalButton)) ||
-                    canExtractTodos
+                    (artifacts.isNotEmpty() && (showLoggerButton || showTerminalButton))
                 if (foldSecondaryActions) {
                     Box {
                         IconButton(onClick = { showTopOverflowMenu = true }) {
@@ -1303,22 +1301,6 @@ fun ChatScreen(
                             expanded = showTopOverflowMenu,
                             onDismissRequest = { showTopOverflowMenu = false }
                         ) {
-                            if (canExtractTodos) {
-                                DropdownMenuItem(
-                                    text = { Text("Extract To-Dos") },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Default.PlaylistAddCheck,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary
-                                        )
-                                    },
-                                    onClick = {
-                                        showTopOverflowMenu = false
-                                        triggerExtractTodos()
-                                    }
-                                )
-                            }
                             if (showTerminalButton) {
                                 DropdownMenuItem(
                                     text = { Text("Terminal") },
