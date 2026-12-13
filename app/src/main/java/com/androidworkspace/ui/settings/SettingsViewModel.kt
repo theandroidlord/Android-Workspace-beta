@@ -367,7 +367,6 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     val useAlpineEnvironment: StateFlow<Boolean> = appSettings.useAlpineEnvironment
     val alpineInstallState: StateFlow<AlpineInstallState> = alpineManager.installState
-    val workspaceMaxEnabled: StateFlow<Boolean> = appSettings.workspaceMaxEnabled
     val selectedEngine: StateFlow<EngineType> = appSettings.selectedEngine
     val openCodeModel: StateFlow<String> = appSettings.openCodeModel
     val codexModel: StateFlow<String> = appSettings.codexModel
@@ -587,10 +586,6 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 EnvironmentBootstrapper(getApplication()).setupFilesystem()
             }
         }
-    }
-
-    fun setWorkspaceMaxEnabled(enabled: Boolean) {
-        appSettings.setWorkspaceMaxEnabled(enabled)
     }
 
     fun selectEngine(engine: EngineType) {
@@ -977,8 +972,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                     appSettings.setTargetConversation(null)
                     appSettings.setAlpineInstalled(false)
                     appSettings.setUseAlpineEnvironment(true)
-                    appSettings.setWorkspaceMaxEnabled(false)
+                    appSettings.setSelectedEngine(EngineType.AGY)
                     appSettings.setOpenCodeModel("")
+                    appSettings.setCodexModel("")
                     appSettings.setCachedEngineVersion(EngineUpdateManager.CURRENT_ENGINE_VERSION)
                     _isAlpineInstalled.value = false
                     openCodeInstallManager.refreshStatus()

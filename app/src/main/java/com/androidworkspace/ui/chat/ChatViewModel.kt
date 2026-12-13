@@ -155,7 +155,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     )
     val selectedModel: StateFlow<String> = appSettings.selectedModel
     val selectedEngine: StateFlow<EngineType> = appSettings.selectedEngine
-    val workspaceMaxEnabled: StateFlow<Boolean> = appSettings.workspaceMaxEnabled
     val openCodeModel: StateFlow<String> = appSettings.openCodeModel
     val codexModel: StateFlow<String> = appSettings.codexModel
     val openCodeInstallState: StateFlow<OpenCodeInstallState> = openCodeInstallManager.installState
@@ -834,10 +833,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 if (!installed) {
                     streamManager.addMessage(ChatMessage.User(content = prompt))
                     streamManager.addSystemNotice(
-                        "${currentEngine.displayName} is not installed. Open Settings → Workspace Max to install ${currentEngine.displayName}.",
+                        "${currentEngine.displayName} is not installed. Tap the Aw logo in Chat to install ${currentEngine.displayName}.",
                         isError = true
                     )
-                    liveVoiceCoordinator.notifyExternalTurnError("${currentEngine.displayName} is not installed. Install it in Settings first.")
+                    liveVoiceCoordinator.notifyExternalTurnError("${currentEngine.displayName} is not installed. Tap the Aw logo in Chat to install it first.")
                     return@launch
                 }
                 streamManager.sendUserPrompt(prompt, linkedTodoId = linkedTodoId, linkedTodoTitle = linkedTodoTitle)
@@ -932,7 +931,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 if (!installed) {
                     streamManager.addMessage(ChatMessage.User(content = placeholder))
                     streamManager.addSystemNotice(
-                        "${currentEngine.displayName} is not installed. Open Settings → Workspace Max to install ${currentEngine.displayName}.",
+                        "${currentEngine.displayName} is not installed. Tap the Aw logo in Chat to install ${currentEngine.displayName}.",
                         isError = true
                     )
                     return@launch
@@ -1068,7 +1067,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                 val installed = withContext(Dispatchers.IO) { isExternalCliInstalled(activeEngine) }
                                 if (!installed) {
                                     streamManager.addSystemNotice(
-                                        "${activeEngine.displayName} is not installed. Open Settings → Workspace Max to install it.",
+                                        "${activeEngine.displayName} is not installed. Tap the Aw logo in Chat to install it.",
                                         isError = true
                                     )
                                     return@launch
@@ -1177,7 +1176,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         "• Output Tokens: ${usage.outputTokens}\n" +
                         "• Reasoning Tokens: ${usage.thinkingTokens}\n" +
                         "• Total Tokens: ${usage.totalTokens}\n" +
-                        "Provider quota is managed in your ${activeEngine.displayName} provider console (Settings → Workspace Max)."
+                        "Provider quota is managed in your ${activeEngine.displayName} provider console."
                     )
                     return
                 }
@@ -1211,7 +1210,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             val installed = withContext(Dispatchers.IO) { isExternalCliInstalled(activeEngine) }
                             if (!installed) {
                                 streamManager.addSystemNotice(
-                                    "${activeEngine.displayName} is not installed. Open Settings → Workspace Max to install it.",
+                                    "${activeEngine.displayName} is not installed. Tap the Aw logo in Chat to install it.",
                                     isError = true
                                 )
                                 return@launch
@@ -1535,6 +1534,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             _codexLoginRequested.value = true
             return
         }
+        triggerGoogleAuth()
+    }
+
+    fun triggerGoogleAuth() {
         if (ptyAuthManager.isAlreadyAuthenticated()) {
             streamManager.addSystemNotice(
                 "You are already signed in with saved OAuth credentials. Use /logout first if you want to switch accounts."
@@ -1742,7 +1745,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 val activeEngine = appSettings.selectedEngine.value
                 if (activeEngine.isExternalCli) {
                     if (!isExternalCliInstalled(activeEngine)) {
-                        throw IllegalStateException("${activeEngine.displayName} is not installed. Install it in Settings → Workspace Max.")
+                        throw IllegalStateException("${activeEngine.displayName} is not installed. Tap the Aw logo in Chat to install it.")
                     }
                     val cliModel = appSettings.modelForEngine(activeEngine)
                     val output = when (activeEngine) {

@@ -752,7 +752,7 @@ fun OpenCodeLoginScreen(
                         text = if (openCodeModel.isNotBlank()) {
                             "Active OpenCode model: $openCodeModel. Screen capture is disabled here for your security."
                         } else {
-                            "Tip: Set your default model (e.g. anthropic/claude-sonnet-4) in Workspace Max settings. Screen capture is disabled here."
+                            "Tip: Set your default model (e.g. anthropic/claude-sonnet-4) in the Engine Hub or model selector. Screen capture is disabled here."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant

@@ -626,24 +626,6 @@ class StreamJsonManager private constructor(
                 }
             }
         }
-        scope.launch {
-            appSettings.workspaceMaxEnabled.collect { enabled ->
-                if (!enabled && activeEngineType.isExternalCli) {
-                    if (_isGenerating.value) {
-                        deferredEngineSwitchPending = true
-                    } else {
-                        withContext(Dispatchers.IO) {
-                            sessionMutex.withLock {
-                                stopSessionLocked()
-                                activeEngineType = EngineType.AGY
-                                clearExternalSessionIdsLocked()
-                                _conversationId.value = appSettings.targetConversationId.value
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 
     /**
@@ -696,7 +678,7 @@ class StreamJsonManager private constructor(
                     stopSessionLocked()
                 }
                 if (!isExternalCliInstalled(selectedEngine)) {
-                    throw IllegalStateException("${selectedEngine.displayName} is not installed. Install it in Settings → Workspace Max.")
+                    throw IllegalStateException("${selectedEngine.displayName} is not installed. Tap the Aw logo in Chat to install it.")
                 }
                 activeEngineType = selectedEngine
                 _activeModel.value = appSettings.modelForEngine(selectedEngine).ifBlank { "${selectedEngine.id}-default" }
@@ -3150,7 +3132,7 @@ class StreamJsonManager private constructor(
                 return Result.failure(IllegalStateException(busyMsg))
             }
             if (!isExternalCliInstalled(engine)) {
-                val msg = "${engine.displayName} is not installed. Install ${engine.displayName} in Settings → Workspace Max."
+                val msg = "${engine.displayName} is not installed. Tap the Aw logo in Chat to install ${engine.displayName}."
                 if (addUserMessage) {
                     addMessage(ChatMessage.User(id = userMessageId ?: UUID.randomUUID().toString(), content = prompt))
                 }

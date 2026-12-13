@@ -455,7 +455,7 @@ class OpenCodeStreamAdapter(private val context: Context) {
     ): OpenCodeTurnResult = withContext(Dispatchers.IO) {
         val installManager = OpenCodeInstallManager.getInstance(context)
         if (!installManager.isInstalled()) {
-            val msg = "OpenCode is not installed. Please install OpenCode in Settings → Workspace Max."
+            val msg = "OpenCode is not installed. Tap the Aw logo in Chat to install OpenCode."
             onError(msg)
             return@withContext OpenCodeTurnResult(
                 sessionId = sessionId,
@@ -630,7 +630,7 @@ class OpenCodeStreamAdapter(private val context: Context) {
         runCatching {
             val installManager = OpenCodeInstallManager.getInstance(context)
             if (!installManager.isInstalled()) {
-                throw IllegalStateException("OpenCode is not installed. Install it in Settings → Workspace Max.")
+                throw IllegalStateException("OpenCode is not installed. Tap the Aw logo in Chat to install it.")
             }
 
             val pb = buildProotProcessBuilder(prompt = prompt, sessionId = null, model = model, workingDir = workingDir)

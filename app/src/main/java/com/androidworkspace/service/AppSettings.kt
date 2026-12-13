@@ -142,15 +142,8 @@ class AppSettings(private val context: Context) {
     private val _codePreviewWordWrap = MutableStateFlow(prefs.getBoolean(KEY_CODE_PREVIEW_WORD_WRAP, true))
     val codePreviewWordWrap: StateFlow<Boolean> = _codePreviewWordWrap.asStateFlow()
 
-    private val _workspaceMaxEnabled = MutableStateFlow(prefs.getBoolean(KEY_WORKSPACE_MAX_ENABLED, false))
-    val workspaceMaxEnabled: StateFlow<Boolean> = _workspaceMaxEnabled.asStateFlow()
-
     private val _selectedEngine = MutableStateFlow(
-        if (_workspaceMaxEnabled.value) {
-            EngineType.fromId(prefs.getString(KEY_SELECTED_ENGINE, EngineType.AGY.id))
-        } else {
-            EngineType.AGY
-        }
+        EngineType.fromId(prefs.getString(KEY_SELECTED_ENGINE, EngineType.AGY.id))
     )
     val selectedEngine: StateFlow<EngineType> = _selectedEngine.asStateFlow()
 
@@ -163,16 +156,6 @@ class AppSettings(private val context: Context) {
         prefs.getString(KEY_CODEX_MODEL, "")?.trim().orEmpty()
     )
     val codexModel: StateFlow<String> = _codexModel.asStateFlow()
-
-    init {
-        if (!_workspaceMaxEnabled.value) {
-            _selectedEngine.value = EngineType.AGY
-            val storedEngine = EngineType.fromId(prefs.getString(KEY_SELECTED_ENGINE, null))
-            if (storedEngine.isExternalCli) {
-                prefs.edit().putString(KEY_SELECTED_ENGINE, EngineType.AGY.id).apply()
-            }
-        }
-    }
 
     fun setModel(model: String) {
         val old = _selectedModel.value
@@ -344,25 +327,7 @@ class AppSettings(private val context: Context) {
         _codePreviewWordWrap.value = enabled
     }
 
-    fun setWorkspaceMaxEnabled(enabled: Boolean) {
-        if (!enabled) {
-            prefs.edit()
-                .putBoolean(KEY_WORKSPACE_MAX_ENABLED, false)
-                .putString(KEY_SELECTED_ENGINE, EngineType.AGY.id)
-                .apply()
-            _selectedEngine.value = EngineType.AGY
-            _workspaceMaxEnabled.value = false
-        } else {
-            prefs.edit().putBoolean(KEY_WORKSPACE_MAX_ENABLED, true).apply()
-            _workspaceMaxEnabled.value = true
-        }
-        ChatLogger.getInstance(context).logSettings("SET_WORKSPACE_MAX", "enabled=$enabled")
-    }
-
     fun setSelectedEngine(engine: EngineType) {
-        if (engine.isExternalCli && !_workspaceMaxEnabled.value) {
-            return
-        }
         val old = _selectedEngine.value
         prefs.edit().putString(KEY_SELECTED_ENGINE, engine.id).apply()
         _selectedEngine.value = engine
@@ -419,7 +384,6 @@ class AppSettings(private val context: Context) {
         private const val KEY_WORKSPACE_TREE_VIEW = "pref_workspace_tree_view"
         private const val KEY_WORKSPACE_SHOW_HIDDEN = "pref_workspace_show_hidden"
         private const val KEY_CODE_PREVIEW_WORD_WRAP = "pref_code_preview_word_wrap"
-        private const val KEY_WORKSPACE_MAX_ENABLED = "pref_workspace_max_enabled"
         private const val KEY_SELECTED_ENGINE = "selected_engine"
         private const val KEY_OPENCODE_MODEL = "opencode_model"
         private const val KEY_CODEX_MODEL = "codex_model"

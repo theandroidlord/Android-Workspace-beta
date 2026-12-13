@@ -137,7 +137,6 @@ fun ModelPickerSheet(
     executionMode: String = "auto",
     onSelectExecutionMode: (String) -> Unit = {},
     selectedEngine: EngineType = EngineType.AGY,
-    onSelectEngine: (EngineType) -> Unit = {},
     openCodeModel: String = "",
     onUpdateOpenCodeModel: (String) -> Unit = {},
     openCodeInstallState: OpenCodeInstallState = OpenCodeInstallState.NotInstalled,
@@ -149,19 +148,12 @@ fun ModelPickerSheet(
     codexModel: String = "",
     onUpdateCodexModel: (String) -> Unit = {},
     codexInstallState: CodexInstallState = CodexInstallState.NotInstalled,
-    onOpenSettings: (() -> Unit)? = null,
-    workspaceMaxEnabled: Boolean = false
+    onOpenEngineHub: (() -> Unit)? = null
 ) {
-    var showInstallGuidance by rememberSaveable { mutableStateOf(false) }
     var showAllOpenCodeModels by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(selectedEngine) {
         if (selectedEngine == EngineType.OPENCODE && openCodeAllModels.isEmpty()) {
             onRefreshOpenCodeModels(false)
-        }
-    }
-    LaunchedEffect(openCodeInstallState) {
-        if (openCodeInstallState is OpenCodeInstallState.Ready) {
-            showInstallGuidance = false
         }
     }
 
@@ -243,16 +235,16 @@ fun ModelPickerSheet(
                         }
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = if (selectedEngine.isExternalCli) {
-                                "${selectedEngine.displayName} local CLI engine & model"
-                            } else {
-                                "Reasoning engine & live quota balance"
+                            text = when (selectedEngine) {
+                                EngineType.AGY -> "Agya reasoning models & live quota balance"
+                                EngineType.OPENCODE -> "OpenCode models & custom provider/model"
+                                EngineType.CODEX -> "Codex CLI model configuration"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-            if (!selectedEngine.isExternalCli) {
+                    if (!selectedEngine.isExternalCli) {
                         FilledTonalIconButton(
                             onClick = onRefresh,
                             enabled = !isRefreshing,
@@ -306,8 +298,8 @@ fun ModelPickerSheet(
                 }
             }
 
-            if (workspaceMaxEnabled || selectedEngine.isExternalCli) {
-                item(key = "opencode_engine_section") {
+            if (selectedEngine.isExternalCli) {
+                item(key = "external_cli_model_section") {
                     Surface(
                         shape = RoundedCornerShape(20.dp),
                         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -332,54 +324,16 @@ fun ModelPickerSheet(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = "ACTIVE ENGINE",
+                                    text = "${selectedEngine.displayName.uppercase()} MODEL",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             }
 
-                            val engineOptions = listOf(
-                                EngineType.AGY to "Agya",
-                                EngineType.OPENCODE to "OpenCode",
-                                EngineType.CODEX to "Codex"
-                            )
-                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                engineOptions.forEachIndexed { index, (engine, label) ->
-                                    val isEngineReady = when (engine) {
-                                        EngineType.AGY -> true
-                                        EngineType.OPENCODE -> openCodeInstallState is OpenCodeInstallState.Ready
-                                        EngineType.CODEX -> codexInstallState is CodexInstallState.Ready
-                                    }
-                                    SegmentedButton(
-                                        selected = selectedEngine == engine,
-                                        onClick = {
-                                            if (!isEngineReady) {
-                                                showInstallGuidance = true
-                                            } else {
-                                                showInstallGuidance = false
-                                                onSelectEngine(engine)
-                                            }
-                                        },
-                                        shape = SegmentedButtonDefaults.itemShape(
-                                            index = index,
-                                            count = engineOptions.size
-                                        ),
-                                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-                                    ) {
-                                        Text(
-                                            text = label,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-
                             val isSelectedNotReady = (selectedEngine == EngineType.OPENCODE && openCodeInstallState !is OpenCodeInstallState.Ready) ||
                                 (selectedEngine == EngineType.CODEX && codexInstallState !is CodexInstallState.Ready)
-                            if (showInstallGuidance || isSelectedNotReady) {
+                            if (isSelectedNotReady) {
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
                                     color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -390,27 +344,39 @@ fun ModelPickerSheet(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        if (openCodeInstallState is OpenCodeInstallState.Downloading ||
-                                            openCodeInstallState is OpenCodeInstallState.Extracting ||
-                                            codexInstallState is CodexInstallState.Downloading ||
-                                            codexInstallState is CodexInstallState.Extracting
-                                        ) {
+                                        val isInstallingCurrent = (selectedEngine == EngineType.OPENCODE &&
+                                            (openCodeInstallState is OpenCodeInstallState.Downloading ||
+                                                openCodeInstallState is OpenCodeInstallState.Extracting)) ||
+                                            (selectedEngine == EngineType.CODEX &&
+                                                (codexInstallState is CodexInstallState.Downloading ||
+                                                    codexInstallState is CodexInstallState.Extracting))
+                                        if (isInstallingCurrent) {
                                             LoadingMorphIndicator(
                                                 size = 20.dp,
                                                 color = MaterialTheme.colorScheme.primary,
                                                 contentDescription = null
                                             )
                                         }
-                                        val guidanceText = when {
-                                            selectedEngine == EngineType.CODEX && codexInstallState !is CodexInstallState.Ready ->
-                                                "Codex runtime is not installed yet."
-                                            openCodeInstallState is OpenCodeInstallState.Downloading ->
-                                                openCodeInstallState.phaseLabel.ifBlank { "Installing OpenCode runtime..." }
-                                            openCodeInstallState is OpenCodeInstallState.Extracting ->
-                                                openCodeInstallState.statusLabel.ifBlank { "Extracting OpenCode runtime..." }
-                                            openCodeInstallState is OpenCodeInstallState.Error ->
-                                                "OpenCode setup needs attention in Settings."
-                                            else -> "Install the selected CLI runtime in Settings → Workspace Max."
+                                        val guidanceText = when (selectedEngine) {
+                                            EngineType.CODEX -> when (codexInstallState) {
+                                                is CodexInstallState.Downloading ->
+                                                    codexInstallState.phaseLabel.ifBlank { "Installing Codex runtime..." }
+                                                is CodexInstallState.Extracting ->
+                                                    codexInstallState.statusLabel.ifBlank { "Extracting Codex runtime..." }
+                                                is CodexInstallState.Error ->
+                                                    "Codex setup needs attention in the Engine Hub."
+                                                else -> "Codex runtime is not installed yet."
+                                            }
+                                            EngineType.OPENCODE -> when (openCodeInstallState) {
+                                                is OpenCodeInstallState.Downloading ->
+                                                    openCodeInstallState.phaseLabel.ifBlank { "Installing OpenCode runtime..." }
+                                                is OpenCodeInstallState.Extracting ->
+                                                    openCodeInstallState.statusLabel.ifBlank { "Extracting OpenCode runtime..." }
+                                                is OpenCodeInstallState.Error ->
+                                                    "OpenCode setup needs attention in the Engine Hub."
+                                                else -> "OpenCode runtime is not installed yet."
+                                            }
+                                            EngineType.AGY -> ""
                                         }
                                         Text(
                                             text = guidanceText,
@@ -418,130 +384,128 @@ fun ModelPickerSheet(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.weight(1f)
                                         )
-                                        if (onOpenSettings != null) {
+                                        if (onOpenEngineHub != null) {
                                             TextButton(
                                                 onClick = {
                                                     onDismissRequest()
-                                                    onOpenSettings()
+                                                    onOpenEngineHub()
                                                 },
                                                 modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                                             ) {
-                                                Text("Open settings")
+                                                Text("Engine Hub")
                                             }
                                         }
                                     }
                                 }
                             }
 
-                            if (selectedEngine.isExternalCli) {
-                                val currentCliModel = when (selectedEngine) {
-                                    EngineType.OPENCODE -> openCodeModel
-                                    EngineType.CODEX -> codexModel
-                                    EngineType.AGY -> ""
-                                }
-                                val onUpdateCliModel: (String) -> Unit = when (selectedEngine) {
-                                    EngineType.OPENCODE -> onUpdateOpenCodeModel
-                                    EngineType.CODEX -> onUpdateCodexModel
-                                    EngineType.AGY -> ({})
-                                }
-                                val focusManager = LocalFocusManager.current
-                                var draftModel by rememberSaveable(selectedEngine) { mutableStateOf(currentCliModel) }
-                                var lastSyncedModel by rememberSaveable(selectedEngine) { mutableStateOf(currentCliModel) }
-                                var hadFocus by remember { mutableStateOf(false) }
+                            val currentCliModel = when (selectedEngine) {
+                                EngineType.OPENCODE -> openCodeModel
+                                EngineType.CODEX -> codexModel
+                                EngineType.AGY -> ""
+                            }
+                            val onUpdateCliModel: (String) -> Unit = when (selectedEngine) {
+                                EngineType.OPENCODE -> onUpdateOpenCodeModel
+                                EngineType.CODEX -> onUpdateCodexModel
+                                EngineType.AGY -> ({})
+                            }
+                            val focusManager = LocalFocusManager.current
+                            var draftModel by rememberSaveable(selectedEngine) { mutableStateOf(currentCliModel) }
+                            var lastSyncedModel by rememberSaveable(selectedEngine) { mutableStateOf(currentCliModel) }
+                            var hadFocus by remember { mutableStateOf(false) }
 
-                                LaunchedEffect(currentCliModel, selectedEngine) {
-                                    if (currentCliModel != lastSyncedModel) {
-                                        lastSyncedModel = currentCliModel
-                                        if (currentCliModel != draftModel.trim()) {
-                                            draftModel = currentCliModel
-                                        }
+                            LaunchedEffect(currentCliModel, selectedEngine) {
+                                if (currentCliModel != lastSyncedModel) {
+                                    lastSyncedModel = currentCliModel
+                                    if (currentCliModel != draftModel.trim()) {
+                                        draftModel = currentCliModel
                                     }
                                 }
+                            }
 
-                                val currentDraft by rememberUpdatedState(draftModel)
-                                val currentSaved by rememberUpdatedState(currentCliModel)
-                                val currentOnUpdate by rememberUpdatedState(onUpdateCliModel)
+                            val currentDraft by rememberUpdatedState(draftModel)
+                            val currentSaved by rememberUpdatedState(currentCliModel)
+                            val currentOnUpdate by rememberUpdatedState(onUpdateCliModel)
 
-                                val commitDraftModel = {
+                            val commitDraftModel = {
+                                val trimmed = currentDraft.trim()
+                                if (trimmed != currentDraft) {
+                                    draftModel = trimmed
+                                }
+                                lastSyncedModel = trimmed
+                                if (trimmed != currentSaved) {
+                                    currentOnUpdate(trimmed)
+                                }
+                            }
+
+                            DisposableEffect(selectedEngine) {
+                                onDispose {
                                     val trimmed = currentDraft.trim()
-                                    if (trimmed != currentDraft) {
-                                        draftModel = trimmed
-                                    }
-                                    lastSyncedModel = trimmed
                                     if (trimmed != currentSaved) {
                                         currentOnUpdate(trimmed)
                                     }
                                 }
+                            }
 
-                                DisposableEffect(selectedEngine) {
-                                    onDispose {
-                                        val trimmed = currentDraft.trim()
-                                        if (trimmed != currentSaved) {
-                                            currentOnUpdate(trimmed)
+                            OutlinedTextField(
+                                value = draftModel,
+                                onValueChange = { updated ->
+                                    draftModel = updated
+                                },
+                                label = { Text(if (selectedEngine == EngineType.OPENCODE) "Provider / model" else "Model") },
+                                placeholder = {
+                                    Text(
+                                        when (selectedEngine) {
+                                            EngineType.OPENCODE -> "e.g. anthropic/claude-sonnet-4"
+                                            EngineType.CODEX -> "e.g. o3 or gpt-5"
+                                            EngineType.AGY -> ""
+                                        }
+                                    )
+                                },
+                                supportingText = {
+                                    Text("Leave blank to use ${selectedEngine.displayName} default model")
+                                },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                keyboardActions = KeyboardActions(
+                                    onDone = {
+                                        commitDraftModel()
+                                        focusManager.clearFocus()
+                                    }
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                trailingIcon = if (draftModel.isNotEmpty()) {
+                                    {
+                                        IconButton(
+                                            onClick = {
+                                                draftModel = ""
+                                                lastSyncedModel = ""
+                                                currentOnUpdate("")
+                                            },
+                                            modifier = Modifier
+                                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                                .semantics {
+                                                    contentDescription = "Clear provider and model"
+                                                }
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = null
+                                            )
                                         }
                                     }
-                                }
-
-                                OutlinedTextField(
-                                    value = draftModel,
-                                    onValueChange = { updated ->
-                                        draftModel = updated
-                                    },
-                                    label = { Text(if (selectedEngine == EngineType.OPENCODE) "Provider / model" else "Model") },
-                                    placeholder = {
-                                        Text(
-                                            when (selectedEngine) {
-                                                EngineType.OPENCODE -> "e.g. anthropic/claude-sonnet-4"
-                                                EngineType.CODEX -> "e.g. o3 or gpt-5"
-                                                EngineType.AGY -> ""
-                                            }
-                                        )
-                                    },
-                                    supportingText = {
-                                        Text("Leave blank to use ${selectedEngine.displayName} default model")
-                                    },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                                    keyboardActions = KeyboardActions(
-                                        onDone = {
+                                } else {
+                                    null
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .onFocusChanged { focusState ->
+                                        if (hadFocus && !focusState.isFocused) {
                                             commitDraftModel()
-                                            focusManager.clearFocus()
                                         }
-                                    ),
-                                    shape = RoundedCornerShape(14.dp),
-                                    trailingIcon = if (draftModel.isNotEmpty()) {
-                                        {
-                                            IconButton(
-                                                onClick = {
-                                                    draftModel = ""
-                                                    lastSyncedModel = ""
-                                                    currentOnUpdate("")
-                                                },
-                                                modifier = Modifier
-                                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                                    .semantics {
-                                                        contentDescription = "Clear provider and model"
-                                                    }
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Close,
-                                                    contentDescription = null
-                                                )
-                                            }
-                                        }
-                                    } else {
-                                        null
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .onFocusChanged { focusState ->
-                                            if (hadFocus && !focusState.isFocused) {
-                                                commitDraftModel()
-                                            }
-                                            hadFocus = focusState.isFocused
-                                        }
-                                )
-                            }
+                                        hadFocus = focusState.isFocused
+                                    }
+                            )
                         }
                     }
                 }

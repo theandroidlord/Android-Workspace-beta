@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
@@ -26,6 +27,8 @@ import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.KeyboardReturn
 import androidx.compose.material.icons.filled.KeyboardTab
+import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -57,6 +60,8 @@ fun ExtraKeysToolbar(
     isAltActive: Boolean = false,
     onAltToggle: () -> Unit = {},
     onPaste: () -> Unit = {},
+    showCommandBar: Boolean = true,
+    onToggleCommandBar: (() -> Unit)? = null,
     ctrlState: ModifierState = if (isCtrlActive) ModifierState.LATCHED else ModifierState.OFF,
     altState: ModifierState = if (isAltActive) ModifierState.LATCHED else ModifierState.OFF,
     enabled: Boolean = true,
@@ -75,7 +80,7 @@ fun ExtraKeysToolbar(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 8.dp, vertical = 4.dp),
-        shape = MaterialTheme.shapes.medium,
+        shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         tonalElevation = 2.dp,
         shadowElevation = 0.dp,
@@ -90,7 +95,7 @@ fun ExtraKeysToolbar(
                 .padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Scrollable extra keys row
+            // Scrollable extra keys row (most commonly needed keys first)
             Row(
                 modifier = Modifier
                     .weight(1f)
@@ -98,22 +103,63 @@ fun ExtraKeysToolbar(
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // --- Cluster 1: Modifiers ---
+                // --- Cluster 1: Everyday Navigation & Autocomplete ---
                 KeyPill(
-                    label = "ESC",
+                    label = "Tab",
+                    icon = Icons.Default.KeyboardTab,
+                    contentDescription = "Tab (Autocomplete)",
+                    enabled = enabled,
+                    onClick = { triggerHaptic(); onKey(SpecialKey.TAB) }
+                )
+                KeyPill(
+                    icon = Icons.Default.KeyboardArrowUp,
+                    contentDescription = "Previous command (Arrow Up)",
+                    enabled = enabled,
+                    onClick = { triggerHaptic(); onKey(SpecialKey.ARROW_UP) }
+                )
+                KeyPill(
+                    icon = Icons.Default.KeyboardArrowDown,
+                    contentDescription = "Next command (Arrow Down)",
+                    enabled = enabled,
+                    onClick = { triggerHaptic(); onKey(SpecialKey.ARROW_DOWN) }
+                )
+                KeyPill(
+                    icon = Icons.Default.KeyboardArrowLeft,
+                    contentDescription = "Arrow Left",
+                    enabled = enabled,
+                    onClick = { triggerHaptic(); onKey(SpecialKey.ARROW_LEFT) }
+                )
+                KeyPill(
+                    icon = Icons.Default.KeyboardArrowRight,
+                    contentDescription = "Arrow Right",
+                    enabled = enabled,
+                    onClick = { triggerHaptic(); onKey(SpecialKey.ARROW_RIGHT) }
+                )
+                KeyPill(
+                    icon = Icons.Default.KeyboardReturn,
+                    contentDescription = "Enter",
+                    enabled = enabled,
+                    onClick = { triggerHaptic(); onKey(SpecialKey.ENTER) }
+                )
+
+                ClusterDivider()
+
+                // --- Cluster 2: Common Path Symbols ---
+                KeyPill(label = "/", contentDescription = "Forward Slash", enabled = enabled, onClick = { triggerHaptic(); onKey(SpecialKey.SLASH) })
+                KeyPill(label = "-", contentDescription = "Dash", enabled = enabled, onClick = { triggerHaptic(); onKey(SpecialKey.DASH) })
+                KeyPill(label = "~", contentDescription = "Home Tilde", enabled = enabled, onClick = { triggerHaptic(); onKey(SpecialKey.TILDE) })
+                KeyPill(label = "|", contentDescription = "Pipe", enabled = enabled, onClick = { triggerHaptic(); onKey(SpecialKey.PIPE) })
+
+                ClusterDivider()
+
+                // --- Cluster 3: Modifiers & Escape ---
+                KeyPill(
+                    label = "Esc",
                     contentDescription = "Escape",
                     enabled = enabled,
                     onClick = { triggerHaptic(); onKey(SpecialKey.ESC) }
                 )
 
-                KeyPill(
-                    label = "TAB",
-                    icon = Icons.Default.KeyboardTab,
-                    enabled = enabled,
-                    onClick = { triggerHaptic(); onKey(SpecialKey.TAB) }
-                )
-
-                // CTRL with reactive animated glow and 3-state toggleable semantics
                 val ctrlContainerColor by animateColorAsState(
                     targetValue = when (ctrlState) {
                         ModifierState.LOCKED -> MaterialTheme.colorScheme.tertiary
@@ -134,8 +180,8 @@ fun ExtraKeysToolbar(
                 )
 
                 ToggleKeyPill(
-                    label = if (ctrlState == ModifierState.LOCKED) "CTRL*" else "CTRL",
-                    contentDescription = "Control",
+                    label = if (ctrlState == ModifierState.LOCKED) "Ctrl*" else "Ctrl",
+                    contentDescription = "Control modifier",
                     modifierState = ctrlState,
                     containerColor = ctrlContainerColor,
                     contentColor = ctrlContentColor,
@@ -163,8 +209,8 @@ fun ExtraKeysToolbar(
                 )
 
                 ToggleKeyPill(
-                    label = if (altState == ModifierState.LOCKED) "ALT*" else "ALT",
-                    contentDescription = "Alt",
+                    label = if (altState == ModifierState.LOCKED) "Alt*" else "Alt",
+                    contentDescription = "Alt modifier",
                     modifierState = altState,
                     containerColor = altContainerColor,
                     contentColor = altContentColor,
@@ -174,76 +220,40 @@ fun ExtraKeysToolbar(
 
                 ClusterDivider()
 
-                // --- Cluster 2: Directional Navigation & Paging ---
+                // --- Cluster 4: Paging, Signals & Log ---
                 KeyPill(
-                    icon = Icons.Default.KeyboardArrowUp,
-                    contentDescription = "Arrow Up",
+                    label = "Clear",
+                    contentDescription = "Clear screen (Ctrl+L)",
                     enabled = enabled,
-                    onClick = { triggerHaptic(); onKey(SpecialKey.ARROW_UP) }
+                    onClick = { triggerHaptic(); onKey(SpecialKey.CTRL_L) }
                 )
                 KeyPill(
-                    icon = Icons.Default.KeyboardArrowDown,
-                    contentDescription = "Arrow Down",
-                    enabled = enabled,
-                    onClick = { triggerHaptic(); onKey(SpecialKey.ARROW_DOWN) }
-                )
-                KeyPill(
-                    icon = Icons.Default.KeyboardArrowLeft,
-                    contentDescription = "Arrow Left",
-                    enabled = enabled,
-                    onClick = { triggerHaptic(); onKey(SpecialKey.ARROW_LEFT) }
-                )
-                KeyPill(
-                    icon = Icons.Default.KeyboardArrowRight,
-                    contentDescription = "Arrow Right",
-                    enabled = enabled,
-                    onClick = { triggerHaptic(); onKey(SpecialKey.ARROW_RIGHT) }
-                )
-                KeyPill(
-                    icon = Icons.Default.KeyboardReturn,
-                    contentDescription = "Enter",
-                    enabled = enabled,
-                    onClick = { triggerHaptic(); onKey(SpecialKey.ENTER) }
-                )
-                KeyPill(
-                    label = "HOME",
+                    label = "Home",
                     contentDescription = "Home",
                     enabled = enabled,
                     onClick = { triggerHaptic(); onKey(SpecialKey.HOME) }
                 )
                 KeyPill(
-                    label = "END",
+                    label = "End",
                     contentDescription = "End",
                     enabled = enabled,
                     onClick = { triggerHaptic(); onKey(SpecialKey.END) }
                 )
                 KeyPill(
-                    label = "PGUP",
+                    label = "PgUp",
                     contentDescription = "Page Up",
                     enabled = enabled,
                     onClick = { triggerHaptic(); onKey(SpecialKey.PAGE_UP) }
                 )
                 KeyPill(
-                    label = "PGDN",
+                    label = "PgDn",
                     contentDescription = "Page Down",
                     enabled = enabled,
                     onClick = { triggerHaptic(); onKey(SpecialKey.PAGE_DOWN) }
                 )
-
-                ClusterDivider()
-
-                // --- Cluster 3: Symbols ---
-                KeyPill(label = "~", contentDescription = "Tilde", enabled = enabled, onClick = { triggerHaptic(); onKey(SpecialKey.TILDE) })
-                KeyPill(label = "/", contentDescription = "Forward Slash", enabled = enabled, onClick = { triggerHaptic(); onKey(SpecialKey.SLASH) })
-                KeyPill(label = "-", contentDescription = "Dash", enabled = enabled, onClick = { triggerHaptic(); onKey(SpecialKey.DASH) })
-                KeyPill(label = "|", contentDescription = "Pipe", enabled = enabled, onClick = { triggerHaptic(); onKey(SpecialKey.PIPE) })
-
-                ClusterDivider()
-
-                // --- Cluster 4: POSIX Signals & Log ---
                 KeyPill(
                     label = "^D",
-                    contentDescription = "Ctrl D (EOF)",
+                    contentDescription = "Ctrl D (Exit / EOF)",
                     enabled = enabled,
                     onClick = { triggerHaptic(); onKey(SpecialKey.CTRL_D) }
                 )
@@ -254,13 +264,7 @@ fun ExtraKeysToolbar(
                     onClick = { triggerHaptic(); onKey(SpecialKey.CTRL_Z) }
                 )
                 KeyPill(
-                    label = "^L",
-                    contentDescription = "Ctrl L (Clear)",
-                    enabled = enabled,
-                    onClick = { triggerHaptic(); onKey(SpecialKey.CTRL_L) }
-                )
-                KeyPill(
-                    label = "LOG",
+                    label = "Log",
                     icon = Icons.Default.ContentCopy,
                     contentDescription = "Copy terminal log",
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -274,14 +278,15 @@ fun ExtraKeysToolbar(
             ClusterDivider()
             Spacer(modifier = Modifier.width(6.dp))
 
-            // --- Pinned High-Frequency Utilities (Ctrl+C, Paste, Keyboard) ---
+            // --- Pinned High-Frequency Utilities ---
             Row(
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 KeyPill(
-                    label = "^C",
-                    contentDescription = "Ctrl C (Interrupt)",
+                    label = "Stop",
+                    icon = Icons.Rounded.Stop,
+                    contentDescription = "Stop command (Ctrl+C)",
                     containerColor = MaterialTheme.colorScheme.errorContainer,
                     contentColor = MaterialTheme.colorScheme.onErrorContainer,
                     enabled = enabled,
@@ -289,13 +294,30 @@ fun ExtraKeysToolbar(
                 )
                 KeyPill(
                     icon = Icons.Default.ContentPaste,
-                    contentDescription = "Paste",
+                    contentDescription = "Paste from clipboard",
                     enabled = enabled,
                     onClick = { triggerHaptic(); onPaste() }
                 )
+                if (onToggleCommandBar != null) {
+                    KeyPill(
+                        icon = Icons.Default.Terminal,
+                        contentDescription = if (showCommandBar) "Hide command bar" else "Show command bar",
+                        containerColor = if (showCommandBar) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHighest
+                        },
+                        contentColor = if (showCommandBar) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        onClick = { triggerHaptic(); onToggleCommandBar() }
+                    )
+                }
                 KeyPill(
                     icon = Icons.Default.Keyboard,
-                    contentDescription = "Toggle Keyboard",
+                    contentDescription = "Toggle raw keyboard",
                     onClick = { triggerHaptic(); onToggleKeyboard() }
                 )
             }
@@ -335,7 +357,7 @@ private fun KeyPill(
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = MaterialTheme.shapes.small,
+        shape = RoundedCornerShape(10.dp),
         color = effectiveContainerColor,
         contentColor = effectiveContentColor,
         border = androidx.compose.foundation.BorderStroke(
@@ -386,7 +408,7 @@ private fun ToggleKeyPill(
         checked = checked,
         onCheckedChange = onCheckedChange,
         enabled = enabled,
-        shape = MaterialTheme.shapes.small,
+        shape = RoundedCornerShape(10.dp),
         color = effectiveContainerColor,
         contentColor = effectiveContentColor,
         border = borderStroke,

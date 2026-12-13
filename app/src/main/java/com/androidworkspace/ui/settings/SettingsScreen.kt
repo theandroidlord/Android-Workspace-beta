@@ -29,7 +29,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.CheckCircle
@@ -131,7 +130,7 @@ fun SettingsScreen(
     onOpenAlpineCommand: (AlpineQuickCommand) -> Unit = {},
     openOpenCodeLogin: Boolean = false,
     onOpenCodeLoginHandled: () -> Unit = {},
-    onWorkspaceMaxPowerUp: () -> Unit = {}
+    onOpenEngineHub: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val permissionMode by settingsViewModel.permissionMode.collectAsState()
@@ -163,13 +162,10 @@ fun SettingsScreen(
     val isAlpineInstalled by settingsViewModel.isAlpineInstalled.collectAsState()
     val isBatteryOptimizationIgnored by settingsViewModel.isBatteryOptimizationIgnored.collectAsState()
     val isMaintenanceInProgress by settingsViewModel.isMaintenanceInProgress.collectAsState()
-    val workspaceMaxEnabled by settingsViewModel.workspaceMaxEnabled.collectAsState()
     val selectedEngine by settingsViewModel.selectedEngine.collectAsState()
     val openCodeModel by settingsViewModel.openCodeModel.collectAsState()
     val openCodeInstallState by settingsViewModel.openCodeInstallState.collectAsState()
     val openCodeAuthEntries by settingsViewModel.openCodeAuthEntries.collectAsState()
-    val codexModel by settingsViewModel.codexModel.collectAsState()
-    val codexInstallState by settingsViewModel.codexInstallState.collectAsState()
     val codexAuthPreview by settingsViewModel.codexAuthPreview.collectAsState()
 
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -347,7 +343,7 @@ fun SettingsScreen(
                                     isCodexActive && !codexAuthPreview.isNullOrBlank() ->
                                         "Codex API key configured ($codexAuthPreview)"
                                     isCodexActive ->
-                                        "Configure your Codex API key in Workspace Max below"
+                                        "Configure your Codex sign-in or API key in the Engine Hub"
                                     hasGoogleCredentials ->
                                         "Google credentials are saved on this device"
                                     else ->
@@ -359,99 +355,28 @@ fun SettingsScreen(
                         }
                     }
 
-                    if (selectedEngine == EngineType.AGY || isOpenCodeActive) {
-                        FilledTonalButton(
-                            onClick = {
-                                if (isOpenCodeActive) {
-                                    showOpenCodeLoginScreen = true
-                                } else {
-                                    onOpenAuth()
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = 48.dp)
-                        ) {
-                            Text(
-                                text = if (isOpenCodeActive) {
-                                    "Manage OpenCode Sign In"
-                                } else {
-                                    "Sign In / Re-authenticate"
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Section: Android Workspace Max (Enable / Disable only; multi-engine controls live in the Workspace Max drawer screen)
-            SettingsSectionHeader(
-                icon = Icons.Default.AutoAwesome,
-                title = "Android Workspace Max"
-            )
-
-            Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = if (workspaceMaxEnabled) {
-                    MaterialTheme.colorScheme.primaryContainer
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerLow
-                },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.AutoAwesome,
-                        contentDescription = null,
-                        tint = if (workspaceMaxEnabled) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.primary
+                    FilledTonalButton(
+                        onClick = {
+                            when {
+                                isOpenCodeActive -> showOpenCodeLoginScreen = true
+                                isCodexActive -> onOpenEngineHub()
+                                else -> onOpenAuth()
+                            }
                         },
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                    ) {
                         Text(
-                            text = "Android Workspace Max",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (workspaceMaxEnabled) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            }
-                        )
-                        Text(
-                            text = if (workspaceMaxEnabled) {
-                                "Enabled — available in the navigation menu"
-                            } else {
-                                "Enable multi-engine runtime (OpenCode & Codex)"
+                            text = when {
+                                isOpenCodeActive -> "Manage OpenCode Sign In"
+                                isCodexActive -> "Manage Codex in Engine Hub"
+                                else -> "Sign In / Re-authenticate"
                             },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (workspaceMaxEnabled) {
-                                MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Switch(
-                        checked = workspaceMaxEnabled,
-                        onCheckedChange = { enable ->
-                            settingsViewModel.setWorkspaceMaxEnabled(enable)
-                            if (enable) {
-                                onWorkspaceMaxPowerUp()
-                            }
-                        }
-                    )
                 }
             }
 

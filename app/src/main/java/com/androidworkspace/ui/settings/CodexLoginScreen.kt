@@ -535,7 +535,7 @@ fun CodexLoginScreen(
                         text = if (codexModel.isNotBlank()) {
                             "Active Codex model: $codexModel. Screen capture is disabled here for your security."
                         } else {
-                            "Tip: Set your default Codex model (e.g. o3 or gpt-5) in Workspace Max. Screen capture is disabled here."
+                            "Tip: Set your default Codex model (e.g. o3 or gpt-5) in the Engine Hub or model selector. Screen capture is disabled here."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant

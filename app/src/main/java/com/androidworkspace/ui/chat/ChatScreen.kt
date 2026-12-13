@@ -23,11 +23,13 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -105,7 +107,6 @@ import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.HelpOutline
-import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
@@ -126,6 +127,7 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Stop
@@ -372,7 +374,7 @@ fun ChatScreen(
     onAddToTodo: ((title: String, notes: String) -> Unit)? = null,
     onImportExtractedTodos: ((List<ExtractedTodoCandidate>) -> Unit)? = null,
     onNavigateToTodo: (() -> Unit)? = null,
-    onNavigateToSettings: (() -> Unit)? = null
+    onOpenEngineHub: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val appSettings = remember { AppSettings.getInstance(context) }
@@ -388,7 +390,6 @@ fun ChatScreen(
     val isOfflineMode by viewModel.isOfflineMode.collectAsState()
     val conversationId by viewModel.conversationId.collectAsState()
     val selectedModel by viewModel.selectedModel.collectAsState()
-    val workspaceMaxEnabled by viewModel.workspaceMaxEnabled.collectAsState()
     val selectedEngine by viewModel.selectedEngine.collectAsState()
     val openCodeModel by viewModel.openCodeModel.collectAsState()
     val codexModel by viewModel.codexModel.collectAsState()
@@ -459,7 +460,6 @@ fun ChatScreen(
     var showQuickTools by rememberSaveable { mutableStateOf(false) }
     var attachedImagePath by rememberSaveable { mutableStateOf<String?>(null) }
     var showImagePreviewDialog by rememberSaveable { mutableStateOf(false) }
-    var showPromptHistoryMenu by remember { mutableStateOf(false) }
     var quotedPassage by rememberSaveable { mutableStateOf<String?>(null) }
     var isQueueExpanded by rememberSaveable { mutableStateOf(false) }
     var showExtractTodosSheet by remember { mutableStateOf(false) }
@@ -494,6 +494,27 @@ fun ChatScreen(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val reducedMotion = LocalReducedMotion.current
+
+    val triggerExtractTodos: () -> Unit = {
+        showExtractTodosSheet = true
+        isExtractingTodos = true
+        extractTodosError = null
+        extractedCandidates = emptyList()
+        selectedExtractIndices = emptySet()
+        extractTodosJob?.cancel()
+        extractTodosJob = scope.launch {
+            viewModel.extractTodosFromConversation()
+                .onSuccess { items ->
+                    extractedCandidates = items
+                    selectedExtractIndices = items.indices.toSet()
+                    isExtractingTodos = false
+                }
+                .onFailure { err ->
+                    extractTodosError = err.message ?: "Failed to extract tasks"
+                    isExtractingTodos = false
+                }
+        }
+    }
 
     val currentOnMarkTodoDone by rememberUpdatedState(onMarkTodoDone)
     LaunchedEffect(viewModel) {
@@ -791,6 +812,19 @@ fun ChatScreen(
             voiceInputManager.cancel()
         } else {
             voiceInputManager.clearCallbacks()
+        }
+    }
+
+    LaunchedEffect(selectedEngine.isExternalCli) {
+        if (selectedEngine.isExternalCli) {
+            showQuickTools = false
+            cancelOrClearVoice()
+            if (isRecordingVoice) {
+                isRecordingVoice = false
+                withContext(Dispatchers.IO) {
+                    voiceRecorder.cancelRecording()
+                }
+            }
         }
     }
 
@@ -1157,34 +1191,29 @@ fun ChatScreen(
                 titleContentColor = MaterialTheme.colorScheme.onSurface
             ),
             actions = {
-                // Swarm & Multi-Agent Teamwork Sheet Trigger
-                val hasSwarmData = swarmSession.workers.isNotEmpty() ||
-                    swarmSession.board.isNotEmpty() ||
-                    swarmSession.title.isNotBlank() ||
-                    swarmSession.isActive
-                val hasFailedWorker = swarmSession.workers.any {
-                    it.state == com.androidworkspace.model.SwarmWorkerState.FAILED
-                }
-                val swarmContentDescription = when {
-                    hasFailedWorker -> "Swarm teamwork: worker failed"
-                    swarmSession.isActive || swarmSession.activeWorkerCount > 0 ->
-                        "Swarm teamwork: ${swarmSession.activeWorkerCount} active"
-                    else -> "Swarm teamwork"
-                }
+                // Multi-Engine Install & Sign-In Hub Trigger (Aw Logo)
+                val isEngineInstalling = openCodeInstallState is OpenCodeInstallState.Downloading ||
+                    openCodeInstallState is OpenCodeInstallState.Extracting ||
+                    codexInstallState is CodexInstallState.Downloading ||
+                    codexInstallState is CodexInstallState.Extracting
+                val hasEngineBadge = isEngineInstalling || selectedEngine.isExternalCli
+                val engineHubContentDescription = "AI Engines: ${selectedEngine.displayName}. Open multi-engine install and sign-in hub."
                 IconButton(
-                    onClick = { showSwarmSheet = true },
-                    modifier = Modifier.semantics {
-                        contentDescription = swarmContentDescription
-                    }
+                    onClick = { onOpenEngineHub?.invoke() },
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .semantics {
+                            contentDescription = engineHubContentDescription
+                        }
                 ) {
                     BadgedBox(
                         badge = {
-                            if (hasSwarmData) {
+                            if (hasEngineBadge) {
                                 Badge(
-                                    containerColor = when {
-                                        hasFailedWorker -> MaterialTheme.colorScheme.error
-                                        swarmSession.activeWorkerCount > 0 || swarmSession.isActive -> MaterialTheme.colorScheme.secondary
-                                        else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
+                                    containerColor = if (isEngineInstalling) {
+                                        MaterialTheme.colorScheme.tertiary
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
                                     },
                                     modifier = Modifier.size(8.dp)
                                 )
@@ -1193,27 +1222,27 @@ fun ChatScreen(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(30.dp)
-                                .clip(RoundedCornerShape(9.dp))
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(11.dp))
                                 .background(
                                     if (LocalIsDarkTheme.current) Color(0xFF14161B)
                                     else MaterialTheme.colorScheme.inverseSurface
                                 )
                                 .border(
-                                    width = if (swarmSession.isActive || hasFailedWorker) 1.5.dp else 1.dp,
-                                    color = when {
-                                        hasFailedWorker -> MaterialTheme.colorScheme.error
-                                        swarmSession.isActive || swarmSession.activeWorkerCount > 0 -> MaterialTheme.colorScheme.primary
-                                        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                                    width = if (hasEngineBadge) 1.5.dp else 1.dp,
+                                    color = if (hasEngineBadge) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
                                     },
-                                    shape = RoundedCornerShape(9.dp)
+                                    shape = RoundedCornerShape(11.dp)
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
                             Image(
                                 painter = painterResource(id = com.androidworkspace.R.drawable.ic_agya_logo),
                                 contentDescription = null,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(28.dp)
                             )
                         }
                     }
@@ -1285,24 +1314,7 @@ fun ChatScreen(
                                     },
                                     onClick = {
                                         showTopOverflowMenu = false
-                                        showExtractTodosSheet = true
-                                        isExtractingTodos = true
-                                        extractTodosError = null
-                                        extractedCandidates = emptyList()
-                                        selectedExtractIndices = emptySet()
-                                        extractTodosJob?.cancel()
-                                        extractTodosJob = scope.launch {
-                                            viewModel.extractTodosFromConversation()
-                                                .onSuccess { items ->
-                                                    extractedCandidates = items
-                                                    selectedExtractIndices = items.indices.toSet()
-                                                    isExtractingTodos = false
-                                                }
-                                                .onFailure { err ->
-                                                    extractTodosError = err.message ?: "Failed to extract tasks"
-                                                    isExtractingTodos = false
-                                                }
-                                        }
+                                        triggerExtractTodos()
                                     }
                                 )
                             }
@@ -1764,9 +1776,13 @@ fun ChatScreen(
                             .animateContentSize(animationSpec = AgyMotion.cardMorphIntSize())
                             .padding(horizontal = 12.dp, vertical = 6.dp)
                     ) {
-                        if (openCodeInstallState is OpenCodeInstallState.Downloading ||
-                            openCodeInstallState is OpenCodeInstallState.Extracting
-                        ) {
+                        val isCurrentEngineInstalling = (selectedEngine == EngineType.OPENCODE &&
+                            (openCodeInstallState is OpenCodeInstallState.Downloading ||
+                                openCodeInstallState is OpenCodeInstallState.Extracting)) ||
+                            (selectedEngine == EngineType.CODEX &&
+                                (codexInstallState is CodexInstallState.Downloading ||
+                                    codexInstallState is CodexInstallState.Extracting))
+                        if (isCurrentEngineInstalling) {
                             LoadingMorphIndicator(
                                 size = 20.dp,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -1781,26 +1797,40 @@ fun ChatScreen(
                             )
                         }
                         Spacer(modifier = Modifier.width(8.dp))
-                        val openCodeBannerText = when (val state = openCodeInstallState) {
-                            is OpenCodeInstallState.Downloading ->
-                                state.phaseLabel.ifBlank { "Installing OpenCode runtime..." }
-                            is OpenCodeInstallState.Extracting ->
-                                state.statusLabel.ifBlank { "Extracting OpenCode runtime..." }
-                            is OpenCodeInstallState.Error ->
-                                "OpenCode setup needs attention in Settings."
-                            OpenCodeInstallState.NotInstalled ->
-                                "OpenCode runtime is not installed yet."
-                            is OpenCodeInstallState.Ready -> ""
+                        val cliBannerText = when (selectedEngine) {
+                            EngineType.OPENCODE -> when (val state = openCodeInstallState) {
+                                is OpenCodeInstallState.Downloading ->
+                                    state.phaseLabel.ifBlank { "Installing OpenCode runtime..." }
+                                is OpenCodeInstallState.Extracting ->
+                                    state.statusLabel.ifBlank { "Extracting OpenCode runtime..." }
+                                is OpenCodeInstallState.Error ->
+                                    "OpenCode setup needs attention in Engine Hub."
+                                OpenCodeInstallState.NotInstalled ->
+                                    "OpenCode runtime is not installed yet."
+                                is OpenCodeInstallState.Ready -> ""
+                            }
+                            EngineType.CODEX -> when (val state = codexInstallState) {
+                                is CodexInstallState.Downloading ->
+                                    state.phaseLabel.ifBlank { "Installing Codex runtime..." }
+                                is CodexInstallState.Extracting ->
+                                    state.statusLabel.ifBlank { "Extracting Codex runtime..." }
+                                is CodexInstallState.Error ->
+                                    "Codex setup needs attention in Engine Hub."
+                                CodexInstallState.NotInstalled ->
+                                    "Codex runtime is not installed yet."
+                                is CodexInstallState.Ready -> ""
+                            }
+                            EngineType.AGY -> ""
                         }
                         Text(
-                            text = openCodeBannerText,
+                            text = cliBannerText,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.weight(1f)
                         )
-                        if (onNavigateToSettings != null) {
+                        if (onOpenEngineHub != null) {
                             TextButton(
-                                onClick = onNavigateToSettings,
+                                onClick = onOpenEngineHub,
                                 colors = ButtonDefaults.textButtonColors(
                                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                                 ),
@@ -1808,7 +1838,7 @@ fun ChatScreen(
                                 modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                             ) {
                                 Text(
-                                    text = "Open settings",
+                                    text = "Engine Hub",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -2377,11 +2407,11 @@ fun ChatScreen(
                 modifier = Modifier.padding(bottom = 6.dp)
             )
 
-            // Expandable Quick Teamwork & Swarm Commands Toolbar
+            // Expandable Quick Teamwork & Swarm Commands Toolbar (Agya only)
             AnimatedVisibility(
-                visible = showQuickTools,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically()
+                visible = !selectedEngine.isExternalCli && showQuickTools,
+                enter = fadeIn(AgyMotion.subtleFadeSpec()) + expandVertically(AgyMotion.cardMorphIntSize()),
+                exit = fadeOut(AgyMotion.subtleFadeSpec()) + shrinkVertically(AgyMotion.cardMorphIntSize())
             ) {
                 SwarmQuickBar(
                     onCommandClick = { cmd ->
@@ -2577,20 +2607,36 @@ fun ChatScreen(
             // Unified Gemini-Style Two-Tier Composer Surface
             val isDarkComposer = com.androidworkspace.ui.theme.LocalIsDarkTheme.current
             val isVoiceDock = liveVoiceState.isActive && liveVoiceState.isMinimized
-            Surface(
-                shape = RoundedCornerShape(28.dp),
-                color = when {
+            val composerSurfaceColor by animateColorAsState(
+                targetValue = when {
                     isDarkComposer -> MaterialTheme.colorScheme.surfaceContainerHigh
                     isVoiceDock -> MaterialTheme.colorScheme.surfaceContainerLow
                     else -> MaterialTheme.colorScheme.surfaceContainerLowest
                 },
-                border = if (isDarkComposer) {
+                animationSpec = AgyMotion.subtleFadeSpec(),
+                label = "composer_surface_color"
+            )
+            val composerBorderColor by animateColorAsState(
+                targetValue = when {
+                    isGenerating || isVoiceDictating -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                    isDarkComposer -> Color.Transparent
+                    else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
+                },
+                animationSpec = AgyMotion.subtleFadeSpec(),
+                label = "composer_border_color"
+            )
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = composerSurfaceColor,
+                border = if (composerBorderColor == Color.Transparent) {
                     null
                 } else {
-                    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f))
+                    BorderStroke(1.dp, composerBorderColor)
                 },
                 shadowElevation = if (isDarkComposer) 0.dp else 3.dp,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .animateContentSize(animationSpec = AgyMotion.emphasizedMorph())
             ) {
                 if (liveVoiceState.isActive && liveVoiceState.isMinimized) {
                     MinimizedVoiceComposerDock(
@@ -2680,6 +2726,7 @@ fun ChatScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .animateContentSize(animationSpec = AgyMotion.cardMorphIntSize())
                             .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 6.dp)
                     ) {
                         // Top Tier: Inline Quote & Attachment Previews
@@ -2942,9 +2989,19 @@ fun ChatScreen(
                                 }
                         )
 
-                        // Bottom Tier: Action Toolbar Row
+                        // Bottom Tier: Engine-Aware Action Toolbar Row
+                        val isAgyEngine = !selectedEngine.isExternalCli
+                        val toolbarEnter = fadeIn(AgyMotion.subtleFadeSpec()) +
+                            expandHorizontally(AgyMotion.cardMorphIntSize()) +
+                            scaleIn(initialScale = 0.82f, animationSpec = AgyMotion.quickBounce())
+                        val toolbarExit = fadeOut(AgyMotion.subtleFadeSpec()) +
+                            shrinkHorizontally(AgyMotion.cardMorphIntSize()) +
+                            scaleOut(targetScale = 0.82f)
+
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateContentSize(animationSpec = AgyMotion.cardMorphIntSize()),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             // '+' Attach Image (disabled when voice note is attached)
@@ -2970,26 +3027,51 @@ fun ChatScreen(
                                 )
                             }
 
-                            // Quick Swarm / Slash Commands Toggle
-                            IconToggleButton(
-                                checked = showQuickTools,
-                                onCheckedChange = { showQuickTools = it },
-                                modifier = Modifier.size(48.dp)
+                            // Quick Swarm / Slash Commands Star Toggle (Agya engine only)
+                            AnimatedVisibility(
+                                visible = isAgyEngine,
+                                enter = toolbarEnter,
+                                exit = toolbarExit
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.AutoAwesome,
-                                    contentDescription = "Quick swarm & slash commands",
-                                    tint = if (showQuickTools) {
+                                val starScale by animateFloatAsState(
+                                    targetValue = if (showQuickTools) 1.08f else 1f,
+                                    animationSpec = AgyMotion.buttonSquish(),
+                                    label = "quick_tools_star_scale"
+                                )
+                                val starTint by animateColorAsState(
+                                    targetValue = if (showQuickTools) {
                                         MaterialTheme.colorScheme.primary
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant
                                     },
-                                    modifier = Modifier.size(22.dp)
+                                    animationSpec = AgyMotion.subtleFadeSpec(),
+                                    label = "quick_tools_star_tint"
                                 )
+                                IconToggleButton(
+                                    checked = showQuickTools,
+                                    onCheckedChange = { showQuickTools = it },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .graphicsLayer {
+                                            scaleX = starScale
+                                            scaleY = starScale
+                                        }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = "Quick swarm & slash commands",
+                                        tint = starTint,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
                             }
 
-                            if (!selectedEngine.isExternalCli) {
-                                // Execution Mode FilterChip
+                            // Execution Mode FilterChip (Agya engine only)
+                            AnimatedVisibility(
+                                visible = isAgyEngine,
+                                enter = toolbarEnter,
+                                exit = toolbarExit
+                            ) {
                                 val modeLabel = when (executionMode) {
                                     "accept-edits" -> "Edits"
                                     "auto" -> "Auto"
@@ -3015,56 +3097,77 @@ fun ChatScreen(
                                 )
                             }
 
-                            val recentPrompts = remember(messages) {
-                                messages.asReversed()
-                                    .filterIsInstance<ChatMessage.User>()
-                                    .map { it.content.trim() }
-                                    .filter { it.isNotEmpty() }
-                                    .distinct()
-                                    .take(5)
-                            }
-                            if (inputText.text.isEmpty() &&
-                                attachedImagePath == null &&
-                                attachedAudioPath == null &&
-                                quotedPassage == null &&
-                                recentPrompts.isNotEmpty()
-                            ) {
-                                Box {
-                                    IconButton(
-                                        onClick = { showPromptHistoryMenu = true },
-                                        modifier = Modifier.size(48.dp)
+                            // To-Do List Extractor Button (Notes Edit logo)
+                            if (onImportExtractedTodos != null) {
+                                val canExtract = messages.isNotEmpty()
+                                val extractReadyScale by animateFloatAsState(
+                                    targetValue = if (isExtractingTodos) 0.94f else if (canExtract) 1.0f else 0.96f,
+                                    animationSpec = AgyMotion.buttonSquish(),
+                                    label = "todo_extractor_scale"
+                                )
+                                val extractContainerColor by animateColorAsState(
+                                    targetValue = when {
+                                        isExtractingTodos -> MaterialTheme.colorScheme.primaryContainer
+                                        canExtract -> MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f)
+                                        else -> Color.Transparent
+                                    },
+                                    animationSpec = AgyMotion.subtleFadeSpec(),
+                                    label = "todo_extractor_bg"
+                                )
+                                val extractTint by animateColorAsState(
+                                    targetValue = when {
+                                        isExtractingTodos -> MaterialTheme.colorScheme.primary
+                                        canExtract -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.36f)
+                                    },
+                                    animationSpec = AgyMotion.subtleFadeSpec(),
+                                    label = "todo_extractor_tint"
+                                )
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .padding(horizontal = 2.dp)
+                                        .size(48.dp)
+                                        .graphicsLayer {
+                                            scaleX = extractReadyScale
+                                            scaleY = extractReadyScale
+                                        }
+                                ) {
+                                    Surface(
+                                        onClick = { triggerExtractTodos() },
+                                        enabled = canExtract && !isExtractingTodos,
+                                        shape = CircleShape,
+                                        color = extractContainerColor,
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .semantics {
+                                                contentDescription = "Extract To-Dos from chat"
+                                            }
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Default.History,
-                                            contentDescription = "Recall recent prompt",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                    }
-                                    DropdownMenu(
-                                        expanded = showPromptHistoryMenu,
-                                        onDismissRequest = { showPromptHistoryMenu = false }
-                                    ) {
-                                        recentPrompts.forEach { prompt ->
-                                            DropdownMenuItem(
-                                                text = {
-                                                    Text(
-                                                        text = prompt,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        modifier = Modifier.widthIn(max = 260.dp)
-                                                    )
+                                        Box(contentAlignment = Alignment.Center) {
+                                            AnimatedContent(
+                                                targetState = isExtractingTodos,
+                                                transitionSpec = {
+                                                    (fadeIn(tween(140)) + scaleIn(initialScale = 0.8f, animationSpec = AgyMotion.quickBounce())) togetherWith
+                                                        (fadeOut(tween(100)) + scaleOut(targetScale = 0.8f))
                                                 },
-                                                onClick = {
-                                                    cancelOrClearVoice()
-                                                    inputText = TextFieldValue(
-                                                        text = prompt,
-                                                        selection = TextRange(prompt.length)
+                                                label = "todo_extractor_icon"
+                                            ) { extracting ->
+                                                if (extracting) {
+                                                    CircularProgressIndicator(
+                                                        modifier = Modifier.size(18.dp),
+                                                        strokeWidth = 2.dp,
+                                                        color = extractTint
                                                     )
-                                                    showPromptHistoryMenu = false
-                                                    composerFocusRequester.requestFocus()
+                                                } else {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.EditNote,
+                                                        contentDescription = null,
+                                                        tint = extractTint,
+                                                        modifier = Modifier.size(22.dp)
+                                                    )
                                                 }
-                                            )
+                                            }
                                         }
                                     }
                                 }
@@ -3077,7 +3180,11 @@ fun ChatScreen(
                                 attachedImagePath != null ||
                                 attachedAudioPath != null ||
                                 quotedPassage != null
-                            if (isGenerating && hasContent && !isVoiceDictating) {
+                            AnimatedVisibility(
+                                visible = isGenerating && hasContent && !isVoiceDictating,
+                                enter = toolbarEnter,
+                                exit = toolbarExit
+                            ) {
                                 FilledIconButton(
                                     onClick = { viewModel.stopGeneration() },
                                     shape = RoundedCornerShape(12.dp),
@@ -3108,10 +3215,11 @@ fun ChatScreen(
                                 }
                             }
 
+                            // Voice dictation Mic (Agya engine only)
                             AnimatedVisibility(
-                                visible = !hasContent && !isGenerating && !isVoiceDictating,
-                                enter = fadeIn() + scaleIn(initialScale = 0.85f),
-                                exit = fadeOut() + scaleOut(targetScale = 0.85f)
+                                visible = isAgyEngine && !hasContent && !isGenerating && !isVoiceDictating,
+                                enter = toolbarEnter,
+                                exit = toolbarExit
                             ) {
                                 IconButton(
                                     onClick = { toggleVoiceInput() },
@@ -3132,7 +3240,14 @@ fun ChatScreen(
                                 isVoiceDictating -> ComposerActionMode.STOP_VOICE
                                 hasContent -> ComposerActionMode.SEND
                                 isGenerating -> ComposerActionMode.STOP_GENERATING
-                                else -> ComposerActionMode.LIVE_VOICE
+                                isAgyEngine -> ComposerActionMode.LIVE_VOICE
+                                else -> ComposerActionMode.SEND
+                            }
+                            val isPrimaryActionEnabled = when (actionMode) {
+                                ComposerActionMode.SEND -> hasContent
+                                ComposerActionMode.LIVE_VOICE -> isAgyEngine
+                                ComposerActionMode.STOP_GENERATING,
+                                ComposerActionMode.STOP_VOICE -> true
                             }
                             val actionCornerRadius by animateDpAsState(
                                 targetValue = when (actionMode) {
@@ -3151,26 +3266,30 @@ fun ChatScreen(
                                 label = "composer_action_corner"
                             )
                             val actionContainerColor by animateColorAsState(
-                                targetValue = when (actionMode) {
-                                    ComposerActionMode.STOP_GENERATING -> MaterialTheme.colorScheme.secondaryContainer
-                                    ComposerActionMode.STOP_VOICE -> MaterialTheme.colorScheme.tertiaryContainer
-                                    ComposerActionMode.SEND -> MaterialTheme.colorScheme.primary
-                                    ComposerActionMode.LIVE_VOICE -> MaterialTheme.colorScheme.primaryContainer
+                                targetValue = when {
+                                    actionMode == ComposerActionMode.STOP_GENERATING -> MaterialTheme.colorScheme.secondaryContainer
+                                    actionMode == ComposerActionMode.STOP_VOICE -> MaterialTheme.colorScheme.tertiaryContainer
+                                    actionMode == ComposerActionMode.SEND && hasContent -> MaterialTheme.colorScheme.primary
+                                    actionMode == ComposerActionMode.SEND -> MaterialTheme.colorScheme.surfaceContainerHighest
+                                    else -> MaterialTheme.colorScheme.primaryContainer
                                 },
+                                animationSpec = AgyMotion.subtleFadeSpec(),
                                 label = "composer_action_container"
                             )
                             val actionContentColor by animateColorAsState(
-                                targetValue = when (actionMode) {
-                                    ComposerActionMode.STOP_GENERATING -> MaterialTheme.colorScheme.onSecondaryContainer
-                                    ComposerActionMode.STOP_VOICE -> MaterialTheme.colorScheme.onTertiaryContainer
-                                    ComposerActionMode.SEND -> MaterialTheme.colorScheme.onPrimary
-                                    ComposerActionMode.LIVE_VOICE -> MaterialTheme.colorScheme.onPrimaryContainer
+                                targetValue = when {
+                                    actionMode == ComposerActionMode.STOP_GENERATING -> MaterialTheme.colorScheme.onSecondaryContainer
+                                    actionMode == ComposerActionMode.STOP_VOICE -> MaterialTheme.colorScheme.onTertiaryContainer
+                                    actionMode == ComposerActionMode.SEND && hasContent -> MaterialTheme.colorScheme.onPrimary
+                                    actionMode == ComposerActionMode.SEND -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f)
+                                    else -> MaterialTheme.colorScheme.onPrimaryContainer
                                 },
+                                animationSpec = AgyMotion.subtleFadeSpec(),
                                 label = "composer_action_content"
                             )
 
                             val actionScale by animateFloatAsState(
-                                targetValue = if (actionMode == ComposerActionMode.SEND) 1.04f else 1.0f,
+                                targetValue = if (actionMode == ComposerActionMode.SEND && hasContent) 1.04f else 1.0f,
                                 animationSpec = AgyMotion.buttonSquish(),
                                 label = "composer_action_scale"
                             )
@@ -3180,14 +3299,17 @@ fun ChatScreen(
                                     when (actionMode) {
                                         ComposerActionMode.STOP_GENERATING -> viewModel.stopGeneration()
                                         ComposerActionMode.STOP_VOICE -> toggleVoiceInput()
-                                        ComposerActionMode.SEND -> submitComposer()
+                                        ComposerActionMode.SEND -> if (hasContent) submitComposer()
                                         ComposerActionMode.LIVE_VOICE -> launchLiveVoice()
                                     }
                                 },
+                                enabled = isPrimaryActionEnabled,
                                 shape = RoundedCornerShape(actionCornerRadius),
                                 colors = IconButtonDefaults.filledIconButtonColors(
                                     containerColor = actionContainerColor,
-                                    contentColor = actionContentColor
+                                    contentColor = actionContentColor,
+                                    disabledContainerColor = actionContainerColor,
+                                    disabledContentColor = actionContentColor
                                 ),
                                 modifier = Modifier
                                     .size(48.dp)
@@ -3284,7 +3406,6 @@ fun ChatScreen(
             executionMode = executionMode,
             onSelectExecutionMode = { viewModel.setExecutionMode(it) },
             selectedEngine = selectedEngine,
-            onSelectEngine = { viewModel.selectEngine(it) },
             openCodeModel = openCodeModel,
             onUpdateOpenCodeModel = { viewModel.setOpenCodeModel(it) },
             openCodeInstallState = openCodeInstallState,
@@ -3296,8 +3417,7 @@ fun ChatScreen(
             codexModel = codexModel,
             onUpdateCodexModel = { viewModel.setCodexModel(it) },
             codexInstallState = codexInstallState,
-            onOpenSettings = onNavigateToSettings,
-            workspaceMaxEnabled = workspaceMaxEnabled,
+            onOpenEngineHub = onOpenEngineHub,
             onRefresh = { viewModel.refreshModels() },
             onDismissRequest = { showModelSheet = false }
         )

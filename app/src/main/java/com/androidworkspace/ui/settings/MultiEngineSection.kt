@@ -1,13 +1,13 @@
 package com.androidworkspace.ui.settings
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,21 +19,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Terminal
@@ -55,8 +52,6 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -76,7 +71,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -89,6 +84,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.androidworkspace.R
 import com.androidworkspace.runtime.CodexInstallState
 import com.androidworkspace.runtime.OpenCodeInstallState
 import com.androidworkspace.service.EngineType
@@ -96,14 +92,12 @@ import com.androidworkspace.ui.components.LoadingMorphIndicator
 import com.androidworkspace.ui.terminal.AlpineQuickCommand
 import com.androidworkspace.ui.theme.AgyMotion
 import com.androidworkspace.ui.theme.LocalIsDarkTheme
-import com.androidworkspace.ui.theme.LocalReducedMotion
 import com.androidworkspace.ui.theme.onSemanticSuccessContainerColor
 import com.androidworkspace.ui.theme.semanticSuccessColor
 import com.androidworkspace.ui.theme.semanticSuccessContainerColor
 import java.util.Locale
 import kotlin.math.roundToInt
 
-private val HeroCardShape = RoundedCornerShape(28.dp)
 private val FirstGroupShape = RoundedCornerShape(
     topStart = 20.dp,
     topEnd = 20.dp,
@@ -120,13 +114,14 @@ private val LastGroupShape = RoundedCornerShape(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun WorkspaceMaxSection(
-    workspaceMaxEnabled: Boolean,
+fun MultiEngineSection(
     selectedEngine: EngineType,
+    hasGoogleCredentials: Boolean,
+    cachedEngineVersion: String,
     openCodeModel: String,
     openCodeInstallState: OpenCodeInstallState,
-    onToggleWorkspaceMax: (Boolean) -> Unit,
     onSelectEngine: (EngineType) -> Unit,
+    onOpenAgyaAuth: () -> Unit,
     onOpenCodeModelChange: (String) -> Unit,
     onInstallOpenCode: () -> Unit,
     onUninstallOpenCode: () -> Unit,
@@ -144,32 +139,7 @@ fun WorkspaceMaxSection(
     onOpenCodexLogin: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val reducedMotion = LocalReducedMotion.current
     val isDark = LocalIsDarkTheme.current
-    val colorSpec = AgyMotion.specOrSnap(
-        spring<Color>(dampingRatio = 1f, stiffness = 1600f),
-        reducedMotion
-    )
-
-    val heroContainerColor by animateColorAsState(
-        targetValue = if (workspaceMaxEnabled) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
-        },
-        animationSpec = colorSpec,
-        label = "WorkspaceMaxHeroContainer"
-    )
-    val heroContentColor by animateColorAsState(
-        targetValue = if (workspaceMaxEnabled) {
-            MaterialTheme.colorScheme.onPrimaryContainer
-        } else {
-            MaterialTheme.colorScheme.onSurface
-        },
-        animationSpec = colorSpec,
-        label = "WorkspaceMaxHeroContent"
-    )
-
     var showInstallGuidance by rememberSaveable { mutableStateOf(false) }
     var showRemoveConfirmDialog by rememberSaveable { mutableStateOf(false) }
     var showOpenCodePrivacyDialog by rememberSaveable { mutableStateOf(false) }
@@ -180,175 +150,98 @@ fun WorkspaceMaxSection(
         }
     }
 
-    Surface(
-        shape = HeroCardShape,
-        color = heroContainerColor,
-        contentColor = heroContentColor,
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .animateContentSize(animationSpec = AgyMotion.cardMorphIntSize())
+            .animateContentSize(animationSpec = AgyMotion.cardMorphIntSize()),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .toggleable(
-                        value = workspaceMaxEnabled,
-                        onValueChange = onToggleWorkspaceMax,
-                        role = Role.Switch
-                    )
-                    .padding(horizontal = 4.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (workspaceMaxEnabled) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHighest
-                    },
-                    modifier = Modifier.size(42.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Default.AutoAwesome,
-                            contentDescription = null,
-                            tint = if (workspaceMaxEnabled) {
-                                MaterialTheme.colorScheme.onPrimary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
+        // 1. Active AI engine selector
+        ActiveEngineSelectorCard(
+            selectedEngine = selectedEngine,
+            openCodeInstallState = openCodeInstallState,
+            codexInstallState = codexInstallState,
+            showInstallGuidance = showInstallGuidance,
+            onSelectEngine = { engine ->
+                val isReady = when (engine) {
+                    EngineType.AGY -> true
+                    EngineType.OPENCODE -> openCodeInstallState is OpenCodeInstallState.Ready
+                    EngineType.CODEX -> codexInstallState is CodexInstallState.Ready
                 }
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Android Workspace Max",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = heroContentColor
-                    )
-                    Text(
-                        text = "Enable experimental local CLI runtimes and upcoming engines",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = heroContentColor.copy(alpha = 0.8f)
-                    )
+                if (!isReady) {
+                    showInstallGuidance = true
+                } else {
+                    showInstallGuidance = false
+                    onSelectEngine(engine)
                 }
-
-                Switch(
-                    checked = workspaceMaxEnabled,
-                    onCheckedChange = null,
-                    thumbContent = if (workspaceMaxEnabled) {
-                        {
-                            Icon(
-                                imageVector = Icons.Default.Check,
-                                contentDescription = null,
-                                modifier = Modifier.size(SwitchDefaults.IconSize)
-                            )
-                        }
-                    } else {
-                        null
-                    }
-                )
+            },
+            onInstallOpenCode = {
+                showInstallGuidance = false
+                showOpenCodePrivacyDialog = true
+            },
+            onInstallCodex = {
+                showInstallGuidance = false
+                onInstallCodex()
             }
+        )
 
-            AnimatedVisibility(
-                visible = workspaceMaxEnabled,
-                enter = expandVertically(animationSpec = AgyMotion.cardMorphIntSize()) +
-                    fadeIn(animationSpec = AgyMotion.subtleFadeSpec()),
-                exit = shrinkVertically(animationSpec = AgyMotion.cardMorphIntSize()) +
-                    fadeOut(animationSpec = AgyMotion.subtleFadeSpec())
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    // 1. Active AI engine selector
-                    ActiveEngineSelectorCard(
-                        selectedEngine = selectedEngine,
-                        openCodeInstallState = openCodeInstallState,
-                        codexInstallState = codexInstallState,
-                        showInstallGuidance = showInstallGuidance,
-                        onSelectEngine = { engine ->
-                            val isReady = when (engine) {
-                                EngineType.AGY -> true
-                                EngineType.OPENCODE -> openCodeInstallState is OpenCodeInstallState.Ready
-                                EngineType.CODEX -> codexInstallState is CodexInstallState.Ready
-                            }
-                            if (!isReady) {
-                                showInstallGuidance = true
-                            } else {
-                                showInstallGuidance = false
-                                onSelectEngine(engine)
-                            }
-                        },
-                        onInstallOpenCode = {
-                            showInstallGuidance = false
-                            showOpenCodePrivacyDialog = true
-                        }
-                    )
+        // 2. Agya built-in engine card
+        AgyaEngineCard(
+            isActive = selectedEngine == EngineType.AGY,
+            hasGoogleCredentials = hasGoogleCredentials,
+            engineVersion = cachedEngineVersion,
+            isDark = isDark,
+            onOpenAuth = onOpenAgyaAuth
+        )
 
-                    // 2. OpenCode CLI runtime card
-                    OpenCodeRuntimeCard(
-                        openCodeInstallState = openCodeInstallState,
-                        openCodeModel = openCodeModel,
-                        isDark = isDark,
-                        onOpenCodeModelChange = onOpenCodeModelChange,
-                        onInstallOpenCode = { showOpenCodePrivacyDialog = true },
-                        onRequestUninstall = { showRemoveConfirmDialog = true },
-                        onOpenAlpineCommand = onOpenAlpineCommand,
-                        onOpenOpenCodeLogin = onOpenOpenCodeLogin,
-                        openCodeAuthCount = openCodeAuthCount
-                    )
+        // 3. OpenCode CLI runtime card
+        OpenCodeRuntimeCard(
+            openCodeInstallState = openCodeInstallState,
+            openCodeModel = openCodeModel,
+            isDark = isDark,
+            onOpenCodeModelChange = onOpenCodeModelChange,
+            onInstallOpenCode = { showOpenCodePrivacyDialog = true },
+            onRequestUninstall = { showRemoveConfirmDialog = true },
+            onOpenAlpineCommand = onOpenAlpineCommand,
+            onOpenOpenCodeLogin = onOpenOpenCodeLogin,
+            openCodeAuthCount = openCodeAuthCount
+        )
 
-                    // 3. Codex CLI runtime card
-                    SimpleCliRuntimeCard(
-                        icon = Icons.Default.Terminal,
-                        title = "Codex",
-                        subtitle = "OpenAI coding agent (codex exec --json)",
-                        shape = LastGroupShape,
-                        isDark = isDark,
-                        isReady = codexInstallState is CodexInstallState.Ready,
-                        isInstalling = codexInstallState is CodexInstallState.Downloading || codexInstallState is CodexInstallState.Extracting,
-                        installProgress = when (codexInstallState) {
-                            is CodexInstallState.Downloading -> codexInstallState.progress
-                            is CodexInstallState.Extracting -> codexInstallState.progress
-                            else -> 0f
-                        },
-                        installStatusLabel = when (codexInstallState) {
-                            is CodexInstallState.Ready -> codexInstallState.version
-                            is CodexInstallState.Downloading -> codexInstallState.phaseLabel
-                            is CodexInstallState.Extracting -> codexInstallState.statusLabel
-                            is CodexInstallState.Error -> codexInstallState.message
-                            is CodexInstallState.NotInstalled -> "Not installed"
-                        },
-                        errorMessage = (codexInstallState as? CodexInstallState.Error)?.message,
-                        model = codexModel,
-                        modelPlaceholder = "e.g. o3 or gpt-5",
-                        authPreview = codexAuthPreview,
-                        authDialogTitle = "Codex API Key",
-                        authDialogHint = "Enter your OpenAI / Codex API key from platform.openai.com.",
-                        authKeyPlaceholder = "sk-...",
-                        onModelChange = onCodexModelChange,
-                        onInstall = onInstallCodex,
-                        onUninstall = onUninstallCodex,
-                        onSaveSecret = onSaveCodexApiKey,
-                        onClearSecret = onClearCodexAuth,
-                        onOpenAuthScreen = onOpenCodexLogin
-                    )
-                }
-            }
-        }
+        // 4. Codex CLI runtime card
+        SimpleCliRuntimeCard(
+            icon = Icons.Default.Terminal,
+            title = "Codex",
+            subtitle = "OpenAI coding agent (codex exec --json)",
+            shape = LastGroupShape,
+            isDark = isDark,
+            isReady = codexInstallState is CodexInstallState.Ready,
+            isInstalling = codexInstallState is CodexInstallState.Downloading || codexInstallState is CodexInstallState.Extracting,
+            installProgress = when (codexInstallState) {
+                is CodexInstallState.Downloading -> codexInstallState.progress
+                is CodexInstallState.Extracting -> codexInstallState.progress
+                else -> 0f
+            },
+            installStatusLabel = when (codexInstallState) {
+                is CodexInstallState.Ready -> codexInstallState.version
+                is CodexInstallState.Downloading -> codexInstallState.phaseLabel
+                is CodexInstallState.Extracting -> codexInstallState.statusLabel
+                is CodexInstallState.Error -> codexInstallState.message
+                is CodexInstallState.NotInstalled -> "Not installed"
+            },
+            errorMessage = (codexInstallState as? CodexInstallState.Error)?.message,
+            model = codexModel,
+            modelPlaceholder = "e.g. o3 or gpt-5",
+            authPreview = codexAuthPreview,
+            authDialogTitle = "Codex API Key",
+            authDialogHint = "Enter your OpenAI / Codex API key from platform.openai.com.",
+            authKeyPlaceholder = "sk-...",
+            onModelChange = onCodexModelChange,
+            onInstall = onInstallCodex,
+            onUninstall = onUninstallCodex,
+            onSaveSecret = onSaveCodexApiKey,
+            onClearSecret = onClearCodexAuth,
+            onOpenAuthScreen = onOpenCodexLogin
+        )
     }
 
     if (showOpenCodePrivacyDialog) {
@@ -424,7 +317,8 @@ private fun ActiveEngineSelectorCard(
     codexInstallState: CodexInstallState,
     showInstallGuidance: Boolean,
     onSelectEngine: (EngineType) -> Unit,
-    onInstallOpenCode: () -> Unit
+    onInstallOpenCode: () -> Unit,
+    onInstallCodex: () -> Unit
 ) {
     val isOpenCodeReady = openCodeInstallState is OpenCodeInstallState.Ready
     val isCodexReady = codexInstallState is CodexInstallState.Ready
@@ -522,9 +416,169 @@ private fun ActiveEngineSelectorCard(
                             ) {
                                 Text("Install")
                             }
+                        } else if (!isCodexReady && (codexInstallState is CodexInstallState.NotInstalled ||
+                            codexInstallState is CodexInstallState.Error) &&
+                            selectedEngine == EngineType.CODEX
+                        ) {
+                            TextButton(
+                                onClick = onInstallCodex,
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                            ) {
+                                Text("Install")
+                            }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AgyaEngineCard(
+    isActive: Boolean,
+    hasGoogleCredentials: Boolean,
+    engineVersion: String,
+    isDark: Boolean,
+    onOpenAuth: () -> Unit
+) {
+    Surface(
+        shape = MiddleGroupShape,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(
+                            if (isDark) Color(0xFF14161B)
+                            else MaterialTheme.colorScheme.inverseSurface
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_agya_logo),
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Agya",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (isActive) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Text(
+                                    text = "Active",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = if (engineVersion.isNotBlank()) {
+                            "Built-in Antigravity CLI (v$engineVersion)"
+                        } else {
+                            "Built-in Antigravity CLI"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                val successColor = semanticSuccessColor(isDark)
+                val successBg = semanticSuccessContainerColor(isDark)
+                val onSuccessBg = onSemanticSuccessContainerColor(isDark)
+                Surface(
+                    shape = CircleShape,
+                    color = successBg
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            tint = successColor,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Ready",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = onSuccessBg
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = if (hasGoogleCredentials) Icons.Default.CheckCircle else Icons.Default.Lock,
+                    contentDescription = null,
+                    tint = if (hasGoogleCredentials) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = if (hasGoogleCredentials) {
+                        "Google account signed in"
+                    } else {
+                        "Sign in with Google to use cloud models"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            FilledTonalButton(
+                onClick = onOpenAuth,
+                shape = CircleShape,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Key,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (hasGoogleCredentials) "Re-authenticate Google" else "Sign In with Google",
+                    style = MaterialTheme.typography.labelMedium
+                )
             }
         }
     }

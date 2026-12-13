@@ -273,7 +273,7 @@ class CodexStreamAdapter(private val context: Context) {
     ): CodexTurnResult = withContext(Dispatchers.IO) {
         val installManager = CodexInstallManager.getInstance(context)
         if (!installManager.isInstalled()) {
-            val msg = "Codex CLI is not installed. Please install Codex in Settings → Workspace Max."
+            val msg = "Codex CLI is not installed. Tap the Aw logo in Chat to install Codex."
             onError(msg)
             return@withContext CodexTurnResult(threadId, "", null, true, msg)
         }

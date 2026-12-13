@@ -1,18 +1,28 @@
 package com.androidworkspace.ui.settings
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
@@ -31,24 +41,33 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.androidworkspace.R
 import com.androidworkspace.service.EngineType
-import com.androidworkspace.ui.chat.TwoLineMenuIcon
 import com.androidworkspace.ui.terminal.AlpineQuickCommand
+import com.androidworkspace.ui.theme.LocalIsDarkTheme
 import kotlinx.coroutines.launch
 
+/**
+ * Multi-Engine Install, Switch & Sign-In Hub opened from the Aw logo in Chat.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun WorkspaceMaxScreen(
+fun MultiEngineScreen(
     settingsViewModel: SettingsViewModel,
     isDrawerOpen: Boolean = false,
-    onOpenDrawer: (() -> Unit)? = null,
+    onBack: () -> Unit = {},
+    onOpenAgyaAuth: () -> Unit = {},
     onOpenAlpineCommand: (AlpineQuickCommand) -> Unit = {},
     openOpenCodeLogin: Boolean = false,
     onOpenCodeLoginHandled: () -> Unit = {},
@@ -59,8 +78,9 @@ fun WorkspaceMaxScreen(
     onStartCodexBrowserSignIn: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val workspaceMaxEnabled by settingsViewModel.workspaceMaxEnabled.collectAsState()
     val selectedEngine by settingsViewModel.selectedEngine.collectAsState()
+    val hasGoogleCredentials by settingsViewModel.hasGoogleCredentials.collectAsState()
+    val cachedEngineVersion by settingsViewModel.cachedEngineVersion.collectAsState()
     val openCodeModel by settingsViewModel.openCodeModel.collectAsState()
     val openCodeInstallState by settingsViewModel.openCodeInstallState.collectAsState()
     val openCodeAuthEntries by settingsViewModel.openCodeAuthEntries.collectAsState()
@@ -73,6 +93,7 @@ fun WorkspaceMaxScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 settingsViewModel.refreshOpenCodeStatus()
+                settingsViewModel.refreshAuthStatus()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -81,6 +102,7 @@ fun WorkspaceMaxScreen(
 
     LaunchedEffect(Unit) {
         settingsViewModel.refreshOpenCodeStatus()
+        settingsViewModel.refreshAuthStatus()
     }
 
     var showOpenCodeLoginScreen by rememberSaveable { mutableStateOf(false) }
@@ -170,15 +192,46 @@ fun WorkspaceMaxScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Text(
-                        text = "Workspace Max",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(
+                                    if (LocalIsDarkTheme.current) Color(0xFF14161B)
+                                    else MaterialTheme.colorScheme.inverseSurface
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_agya_logo),
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = "AI Engines",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Install, switch & sign in",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 },
                 navigationIcon = {
-                    if (onOpenDrawer != null) {
-                        TwoLineMenuIcon(onClick = onOpenDrawer)
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back to chat"
+                        )
                     }
                 },
                 scrollBehavior = scrollBehavior
@@ -193,13 +246,14 @@ fun WorkspaceMaxScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            WorkspaceMaxSection(
-                workspaceMaxEnabled = workspaceMaxEnabled,
+            MultiEngineSection(
                 selectedEngine = selectedEngine,
+                hasGoogleCredentials = hasGoogleCredentials,
+                cachedEngineVersion = cachedEngineVersion,
                 openCodeModel = openCodeModel,
                 openCodeInstallState = openCodeInstallState,
-                onToggleWorkspaceMax = { settingsViewModel.setWorkspaceMaxEnabled(it) },
                 onSelectEngine = { settingsViewModel.selectEngine(it) },
+                onOpenAgyaAuth = onOpenAgyaAuth,
                 onOpenCodeModelChange = { settingsViewModel.setOpenCodeModel(it) },
                 onInstallOpenCode = {
                     settingsViewModel.installOpenCode { success ->
