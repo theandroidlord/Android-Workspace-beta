@@ -1691,9 +1691,13 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                     file.writeText(content)
                     if (file.name.equals("AGENTS.md", ignoreCase = true)) {
                         val app = getApplication<Application>()
+                        val alpineInstruction = if (appSettings.useAlpineEnvironment.value) {
+                            com.androidworkspace.runtime.EnvironmentBootstrapper.ALPINE_ENVIRONMENT_BODY
+                        } else null
                         com.androidworkspace.runtime.PortableEcosystemBridge.syncGlobalAgentsMd(
                             homeDir = File(app.filesDir, "home"),
-                            alpineDir = com.androidworkspace.runtime.AlpineManager.getInstance(app).alpineDir
+                            alpineDir = com.androidworkspace.runtime.AlpineManager.getInstance(app).alpineDir,
+                            alpineInstruction = alpineInstruction
                         )
                     }
                 }
@@ -1809,7 +1813,14 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
                     targetFile.writeText(initialContent)
                     if (targetFile.name.equals("AGENTS.md", ignoreCase = true) && !effectiveWorkspaceScope) {
-                        com.androidworkspace.runtime.PortableEcosystemBridge.syncGlobalAgentsMd(homeDir, alpineDir)
+                        val alpineInstruction = if (appSettings.useAlpineEnvironment.value) {
+                            com.androidworkspace.runtime.EnvironmentBootstrapper.ALPINE_ENVIRONMENT_BODY
+                        } else null
+                        com.androidworkspace.runtime.PortableEcosystemBridge.syncGlobalAgentsMd(
+                            homeDir = homeDir,
+                            alpineDir = alpineDir,
+                            alpineInstruction = alpineInstruction
+                        )
                     }
                     val isManaged = category == EcosystemConfigCategory.RULE &&
                         (targetFile.name == "progress-narration.md" || targetFile.name == "alpine-environment.md")
@@ -1863,9 +1874,13 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                     }
                     if (file.name.equals("AGENTS.md", ignoreCase = true)) {
                         val app = getApplication<Application>()
+                        val alpineInstruction = if (appSettings.useAlpineEnvironment.value) {
+                            com.androidworkspace.runtime.EnvironmentBootstrapper.ALPINE_ENVIRONMENT_BODY
+                        } else null
                         com.androidworkspace.runtime.PortableEcosystemBridge.syncGlobalAgentsMd(
                             homeDir = File(app.filesDir, "home"),
-                            alpineDir = com.androidworkspace.runtime.AlpineManager.getInstance(app).alpineDir
+                            alpineDir = com.androidworkspace.runtime.AlpineManager.getInstance(app).alpineDir,
+                            alpineInstruction = alpineInstruction
                         )
                     }
                 }

@@ -136,4 +136,40 @@ class EcosystemManagersTest {
         assertFalse(File(alpineDir, "root/.codex/AGENTS.md").exists())
         assertFalse(File(alpineDir, "root/.config/opencode/AGENTS.md").exists())
     }
+
+    @Test
+    fun testPortableEcosystemBridgeSyncsAlpineInstructionToCodexAndOpenCode() {
+        val homeDir = tempFolder.newFolder("home_alpine")
+        val alpineDir = tempFolder.newFolder("alpine_inst")
+        File(alpineDir, "root").mkdirs()
+
+        // 1. Without user AGENTS.md, Codex and OpenCode still receive Alpine apk add instruction
+        PortableEcosystemBridge.syncGlobalAgentsMd(
+            homeDir = homeDir,
+            alpineDir = alpineDir,
+            alpineInstruction = EnvironmentBootstrapper.ALPINE_ENVIRONMENT_BODY
+        )
+        val codexOnly = File(alpineDir, "root/.codex/AGENTS.md").readText()
+        val openCodeOnly = File(alpineDir, "root/.config/opencode/AGENTS.md").readText()
+        assertTrue(codexOnly.contains("Alpine Linux"))
+        assertTrue(codexOnly.contains("apk add"))
+        assertTrue(openCodeOnly.contains("Alpine Linux"))
+        assertTrue(openCodeOnly.contains("apk add"))
+
+        // 2. With user AGENTS.md, both user instructions and Alpine apk add rule are preserved
+        val globalAgents = File(homeDir, ".agents/AGENTS.md")
+        globalAgents.parentFile!!.mkdirs()
+        globalAgents.writeText("Prefer concise answers.")
+        PortableEcosystemBridge.syncGlobalAgentsMd(
+            homeDir = homeDir,
+            alpineDir = alpineDir,
+            alpineInstruction = EnvironmentBootstrapper.ALPINE_ENVIRONMENT_BODY
+        )
+        val codexCombined = File(alpineDir, "root/.codex/AGENTS.md").readText()
+        val openCodeCombined = File(alpineDir, "root/.config/opencode/AGENTS.md").readText()
+        assertTrue(codexCombined.contains("Prefer concise answers."))
+        assertTrue(codexCombined.contains("apk add"))
+        assertTrue(openCodeCombined.contains("Prefer concise answers."))
+        assertTrue(openCodeCombined.contains("apk add"))
+    }
 }

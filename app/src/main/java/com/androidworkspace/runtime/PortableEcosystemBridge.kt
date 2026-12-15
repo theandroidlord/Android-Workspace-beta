@@ -74,7 +74,11 @@ object PortableEcosystemBridge {
      * Uses a sync-marker file per engine so user edits inside Alpine aren't silently clobbered,
      * and deleting the canonical global AGENTS.md cleans up synced copies.
      */
-    fun syncGlobalAgentsMd(homeDir: File, alpineDir: File) {
+    fun syncGlobalAgentsMd(
+        homeDir: File,
+        alpineDir: File,
+        alpineInstruction: String? = null
+    ) {
         if (!alpineDir.exists() || !alpineDir.isDirectory) return
         val sourceFile = listOf(
             canonicalGlobalAgentsMd(homeDir),
@@ -88,7 +92,19 @@ object PortableEcosystemBridge {
             File(alpineDir, "root/.config/opencode")
         )
 
-        if (sourceFile == null) {
+        val userContent = sourceFile?.let { runCatching { it.readText(Charsets.UTF_8) }.getOrNull() }
+        val cleanAlpine = alpineInstruction?.trim()?.takeIf { it.isNotEmpty() }
+        val combinedContent: String? = when {
+            userContent != null && cleanAlpine != null -> {
+                if (userContent.contains(cleanAlpine)) userContent
+                else userContent.trimEnd() + "\n\n" + cleanAlpine + "\n"
+            }
+            userContent != null -> userContent
+            cleanAlpine != null -> cleanAlpine + "\n"
+            else -> null
+        }
+
+        if (combinedContent == null) {
             for (dir in targetDirs) {
                 val marker = File(dir, SYNC_MARKER_NAME)
                 val target = File(dir, "AGENTS.md")
@@ -100,7 +116,7 @@ object PortableEcosystemBridge {
             return
         }
 
-        val content = runCatching { sourceFile.readText(Charsets.UTF_8) }.getOrNull() ?: return
+        val markerSource = sourceFile?.absolutePath ?: "alpine-environment"
         for (dir in targetDirs) {
             runCatching {
                 if (!dir.exists()) dir.mkdirs()
@@ -108,11 +124,11 @@ object PortableEcosystemBridge {
                 val marker = File(dir, SYNC_MARKER_NAME)
                 // Write if target doesn't exist yet OR was previously managed by us
                 if (!target.exists() || marker.exists()) {
-                    if (!target.exists() || target.readText(Charsets.UTF_8) != content) {
-                        writeFileAtomically(target, content)
+                    if (!target.exists() || target.readText(Charsets.UTF_8) != combinedContent) {
+                        writeFileAtomically(target, combinedContent)
                     }
-                    if (!marker.exists()) {
-                        writeFileAtomically(marker, sourceFile.absolutePath + "\n")
+                    if (!marker.exists() || marker.readText(Charsets.UTF_8).trim() != markerSource) {
+                        writeFileAtomically(marker, markerSource + "\n")
                     }
                 }
             }

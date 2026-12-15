@@ -263,7 +263,11 @@ object ProotRunner {
         if (homeDir.exists()) {
             args.add("-b")
             args.add("${homeDir.absolutePath}:/root/workspace")
-            PortableEcosystemBridge.syncGlobalAgentsMd(homeDir, alpineDir)
+            PortableEcosystemBridge.syncGlobalAgentsMd(
+                homeDir = homeDir,
+                alpineDir = alpineDir,
+                alpineInstruction = EnvironmentBootstrapper.ALPINE_ENVIRONMENT_BODY
+            )
             for ((hostSkillDir, guestMountPath) in PortableEcosystemBridge.prepareSkillBindMounts(homeDir, alpineDir)) {
                 args.add("-b")
                 args.add("${hostSkillDir.absolutePath}:$guestMountPath")
