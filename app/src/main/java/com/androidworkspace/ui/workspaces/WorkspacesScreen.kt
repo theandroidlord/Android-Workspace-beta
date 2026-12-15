@@ -1198,7 +1198,7 @@ fun WorkspacesScreen(
             text = {
                 Text(
                     text = if (target.isExternal) {
-                        "This will remove '${target.name}' from your saved workspaces in Agya. Your actual files on device storage will NOT be deleted."
+                        "This will remove '${target.name}' from your saved workspaces in Android Workspace. Your actual files on device storage will NOT be deleted."
                     } else {
                         "Are you sure you want to delete '${target.name}' and all its files? This action cannot be undone."
                     },

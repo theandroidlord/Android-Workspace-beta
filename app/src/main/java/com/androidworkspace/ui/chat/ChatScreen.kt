@@ -286,7 +286,7 @@ val ANTIGRAVITY_COMMANDS = listOf(
     AntigravityCommand("/login", "Sign in with Google OAuth", Icons.Default.Key),
     AntigravityCommand("/logout", "Revoke OAuth token and sign out", Icons.Default.Logout),
     AntigravityCommand("/voice", "Start Live Duplex Voice or /voice [live|dictate|tts|off]", Icons.Rounded.GraphicEq),
-    AntigravityCommand("/help", "Show Agya CLI manual and commands", Icons.Default.HelpOutline),
+    AntigravityCommand("/help", "Show Antigravity CLI manual and commands", Icons.Default.HelpOutline),
     AntigravityCommand("/teamwork", "Coordinate multi-agent teamwork swarm", Icons.Default.Groups),
     AntigravityCommand("/workflow", "Run dynamic subagent orchestration workflow", Icons.Default.Architecture),
     AntigravityCommand("/swarm", "Collaborate with parallel native agent swarm", Icons.Default.Groups),
@@ -641,17 +641,27 @@ fun ChatScreen(
     }
 
     // Speech-to-Text Dictation & Native Voice Recorder
-    val voiceInputManager = remember { VoiceInputManager(context) }
+    val appContext = remember(context) { context.applicationContext ?: context }
+    val voiceInputManager = remember { VoiceInputManager(appContext) }
     val isListeningVoice by voiceInputManager.isListening.collectAsState()
     val isProcessingVoice by voiceInputManager.isProcessingSpeech.collectAsState()
     val isVoiceDictating = isListeningVoice || isProcessingVoice
-    val isSpeechAvailable = remember { VoiceInputManager.isSpeechRecognitionAvailable(context) }
+    val isSpeechAvailable = remember { VoiceInputManager.isSpeechRecognitionAvailable(appContext) }
 
     var attachedAudioPath by rememberSaveable { mutableStateOf<String?>(null) }
     var attachedAudioDurationSeconds by rememberSaveable { mutableStateOf(0) }
     var isRecordingVoice by remember { mutableStateOf(false) }
     var recordingDurationSeconds by remember { mutableStateOf(0) }
-    val voiceRecorder = remember { VoiceRecorder(context) }
+    val voiceRecorder = remember { VoiceRecorder(appContext) }
+
+    DisposableEffect(voiceInputManager, voiceRecorder) {
+        onDispose {
+            voiceInputManager.cancel()
+            voiceRecorder.cancelRecording()
+            extractTodosJob?.cancel()
+            imageCopyJob?.cancel()
+        }
+    }
 
     LaunchedEffect(attachedImagePath) {
         val path = attachedImagePath
@@ -1145,8 +1155,13 @@ fun ChatScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .animateContentSize(animationSpec = AgyMotion.cardMorphIntSize())
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
                     ) {
+                        com.androidworkspace.ui.components.EngineLogo(
+                            engine = selectedEngine,
+                            size = 20.dp
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
                         Column(modifier = Modifier.weight(1f, fill = false)) {
                             Text(
                                 text = pillPrimaryText,
@@ -1436,8 +1451,9 @@ fun ChatScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
-                    AntigravityLogo(
-                        size = 84.dp,
+                    com.androidworkspace.ui.components.EngineLogo(
+                        engine = selectedEngine,
+                        size = 76.dp,
                         modifier = Modifier.padding(bottom = 4.dp)
                     )
 
@@ -1804,7 +1820,7 @@ fun ChatScreen(
                                     "Codex runtime is not installed yet."
                                 is CodexInstallState.Ready -> ""
                             }
-                            EngineType.AGY -> "Agya runtime is not installed yet."
+                            EngineType.AGY -> "Antigravity runtime is not installed yet."
                         }
                         Text(
                             text = cliBannerText,

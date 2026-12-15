@@ -788,7 +788,7 @@ fun EcosystemConfigSheet(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "Managed rule: deployed automatically by Agya environment bootstrapper. Manual edits may be overwritten on reset.",
+                                text = "Managed rule: deployed automatically by the environment bootstrapper. Manual edits may be overwritten on reset.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer
                             )
@@ -1069,7 +1069,7 @@ fun EcosystemConfigSheet(
             text = {
                 Text(
                     if (item.isManaged) {
-                        "This is a managed rule deployed by Agya. Deleting it removes it from disk, though it may be recreated on environment reset."
+                        "This is a managed rule deployed automatically by the environment bootstrapper. Deleting it removes it from disk, though it may be recreated on environment reset."
                     } else {
                         "This will permanently delete ${item.name} (${item.scope})."
                     }

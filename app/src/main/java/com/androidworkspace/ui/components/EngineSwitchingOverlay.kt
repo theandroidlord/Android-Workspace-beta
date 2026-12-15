@@ -105,11 +105,16 @@ fun EngineSwitchingOverlay(
                             }
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Image(
-                                painter = painterResource(id = R.drawable.ic_agya_logo),
-                                contentDescription = "Android Workspace Aw Logo",
-                                modifier = Modifier.size(56.dp)
-                            )
+                            val target = switchState.targetEngine
+                            if (target != null) {
+                                EngineLogo(engine = target, size = 56.dp)
+                            } else {
+                                Image(
+                                    painter = painterResource(id = R.drawable.ic_agya_logo),
+                                    contentDescription = "Android Workspace Aw Logo",
+                                    modifier = Modifier.size(56.dp)
+                                )
+                            }
                         }
                     }
 

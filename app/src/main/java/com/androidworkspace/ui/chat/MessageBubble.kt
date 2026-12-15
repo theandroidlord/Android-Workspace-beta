@@ -309,7 +309,7 @@ fun MessageBubble(
                             IconButton(
                                 onClick = {
                                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    val clip = ClipData.newPlainText("Agya Response", message.content)
+                                    val clip = ClipData.newPlainText("Antigravity Response", message.content)
                                     clipboard.setPrimaryClip(clip)
                                     Toast.makeText(context, "Copied response", Toast.LENGTH_SHORT).show()
                                 },

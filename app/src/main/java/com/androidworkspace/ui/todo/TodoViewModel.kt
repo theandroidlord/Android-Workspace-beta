@@ -258,19 +258,51 @@ class TodoViewModel(application: Application) : AndroidViewModel(application) {
                 val workingDir = File(wsPath).takeIf { it.exists() && it.isDirectory }
                     ?: bootstrapper.homeDir
 
-                val result = processManager.runPrintPrompt(
-                    prompt = prompt,
-                    model = appSettings.selectedModel.value,
-                    workingDir = workingDir,
-                    timeoutMs = 45_000L
-                )
-                val output = result.stdout.trim().ifBlank { result.stderr.trim() }
-                if (result.exitCode != 0 && result.stdout.isBlank()) {
-                    throw IllegalStateException(
-                        output.ifBlank { "AI breakdown failed with exit code ${result.exitCode}" }
-                    )
+                val rawOutput = when (val activeEngine = appSettings.selectedEngine.value) {
+                    com.androidworkspace.service.EngineType.OPENCODE -> {
+                        val ocMgr = com.androidworkspace.runtime.OpenCodeInstallManager.getInstance(getApplication())
+                        if (!ocMgr.isInstalled()) {
+                            throw IllegalStateException("OpenCode runtime is not installed. Install it in Engine Hub.")
+                        }
+                        com.androidworkspace.chat.OpenCodeStreamAdapter(getApplication()).runOneShot(
+                            prompt = prompt,
+                            model = appSettings.modelForEngine(activeEngine),
+                            workingDir = workingDir.absolutePath
+                        ).getOrElse { err ->
+                            throw IllegalStateException(err.message ?: "OpenCode breakdown failed", err)
+                        }
+                    }
+                    com.androidworkspace.service.EngineType.CODEX -> {
+                        val codexMgr = com.androidworkspace.runtime.CodexInstallManager.getInstance(getApplication())
+                        if (!codexMgr.isInstalled()) {
+                            throw IllegalStateException("Codex CLI is not installed. Install it in Engine Hub.")
+                        }
+                        com.androidworkspace.chat.CodexStreamAdapter(getApplication()).runOneShot(
+                            prompt = prompt,
+                            model = appSettings.modelForEngine(activeEngine),
+                            workingDir = workingDir.absolutePath
+                        )
+                    }
+                    com.androidworkspace.service.EngineType.AGY -> {
+                        if (!GlibcSymlinkManager(getApplication()).isEngineInstalled()) {
+                            throw IllegalStateException("Antigravity engine is not installed. Install it in Engine Hub.")
+                        }
+                        val result = processManager.runPrintPrompt(
+                            prompt = prompt,
+                            model = appSettings.selectedModel.value,
+                            workingDir = workingDir,
+                            timeoutMs = 45_000L
+                        )
+                        val out = result.stdout.trim().ifBlank { result.stderr.trim() }
+                        if (result.exitCode != 0 && result.stdout.isBlank()) {
+                            throw IllegalStateException(
+                                out.ifBlank { "AI breakdown failed with exit code ${result.exitCode}" }
+                            )
+                        }
+                        result.stdout.ifBlank { out }
+                    }
                 }
-                val parsed = TodoAiParsers.parseBreakdownResult(result.stdout.ifBlank { output })
+                val parsed = TodoAiParsers.parseBreakdownResult(rawOutput)
                 if (parsed.subtasks.isEmpty()) {
                     throw IllegalStateException("No subtasks could be parsed from AI response.")
                 }

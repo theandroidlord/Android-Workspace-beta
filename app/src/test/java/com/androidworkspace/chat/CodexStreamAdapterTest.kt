@@ -76,5 +76,26 @@ class CodexStreamAdapterTest {
             """{"type":"turn.failed","error":{"message":"rate limit"}}"""
         ) as CodexStreamEvent.Error
         assertTrue(failedEvt.message.contains("rate limit"))
+
+        val deltaEvt = CodexStreamAdapter.parseEventLine(
+            """{"type":"item.updated","item":{"id":"item_3","type":"agent_message","text":"Partial..."}}"""
+        ) as CodexStreamEvent.Text
+        assertEquals("Partial...", deltaEvt.text)
+    }
+
+    @Test
+    fun testClassifyCodexFailure_freeChatGptPlan() {
+        val msg = CodexStreamAdapter.classifyCodexFailure(
+            rawError = "HTTP 403 usage limit reached",
+            isFreeChatGptAccount = true
+        )
+        assertTrue(msg.contains("ChatGPT Free"))
+        assertTrue(msg.contains("OpenCode"))
+
+        val paidMsg = CodexStreamAdapter.classifyCodexFailure(
+            rawError = "invalid_api_key",
+            isFreeChatGptAccount = false
+        )
+        assertTrue(paidMsg.contains("Invalid OpenAI API key"))
     }
 }

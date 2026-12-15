@@ -161,20 +161,10 @@ fun AuthBottomSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.size(42.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Default.Security,
-                            contentDescription = "Authentication",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                }
+                com.androidworkspace.ui.components.EngineLogo(
+                    engine = com.androidworkspace.service.EngineType.AGY,
+                    size = 42.dp
+                )
 
                 Spacer(modifier = Modifier.width(14.dp))
 
@@ -186,7 +176,7 @@ fun AuthBottomSheet(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Agya Engine needs authorization to proceed",
+                        text = "Antigravity Engine needs authorization to proceed",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

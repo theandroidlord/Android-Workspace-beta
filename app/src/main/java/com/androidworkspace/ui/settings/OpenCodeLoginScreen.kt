@@ -40,6 +40,8 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Terminal
@@ -119,6 +121,8 @@ fun OpenCodeLoginScreen(
     onRemoveProvider: (providerId: String, onResult: (Result<Unit>) -> Unit) -> Unit,
     onClearAllProviders: (onResult: (Result<Unit>) -> Unit) -> Unit,
     onOpenTerminalAuth: () -> Unit,
+    onContinueAsGuest: () -> Unit = onBack,
+    onBrowserAuthSuccess: () -> Unit = onRefresh,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -127,6 +131,8 @@ fun OpenCodeLoginScreen(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
+    var showInAppBrowserAuth by rememberSaveable { mutableStateOf(false) }
 
     // Apply FLAG_SECURE while entering or viewing API keys/credentials.
     DisposableEffect(Unit) {
@@ -156,6 +162,22 @@ fun OpenCodeLoginScreen(
     var customProviderError by rememberSaveable { mutableStateOf<String?>(null) }
     var apiKeyError by rememberSaveable { mutableStateOf<String?>(null) }
     var showClearAllDialog by rememberSaveable { mutableStateOf(false) }
+
+    if (showInAppBrowserAuth) {
+        com.androidworkspace.ui.components.InAppCliAuthSheet(
+            engine = com.androidworkspace.service.EngineType.OPENCODE,
+            onDismiss = { showInAppBrowserAuth = false },
+            onAuthCompleted = {
+                showInAppBrowserAuth = false
+                onRefresh()
+                onBrowserAuthSuccess()
+            },
+            onOpenTerminalFallback = {
+                showInAppBrowserAuth = false
+                onOpenTerminalAuth()
+            }
+        )
+    }
 
     val selectedPreset = remember(selectedPresetId) {
         OpenCodeAuthManager.PRESET_PROVIDERS.firstOrNull { it.id == selectedPresetId }
@@ -357,7 +379,69 @@ fun OpenCodeLoginScreen(
                 }
             }
 
-            // 2. Connected Providers Card (AC3)
+            // 2. Guest Mode & Browser Sign-In Options
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        com.androidworkspace.ui.components.EngineLogo(
+                            engine = com.androidworkspace.service.EngineType.OPENCODE,
+                            size = 24.dp
+                        )
+                        Text(
+                            text = "OpenCode Access Options",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    Text(
+                        text = "Continue as Guest with free built-in OpenCode models, sign in via browser OAuth, or enter an API key below.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = onContinueAsGuest,
+                            enabled = !isSaving,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Continue as Guest", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        FilledTonalButton(
+                            onClick = { showInAppBrowserAuth = true },
+                            enabled = isOpenCodeReady && !isSaving,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Sign In", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+
+            // 3. Connected Providers Card (AC3)
             Surface(
                 shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -712,20 +796,28 @@ fun OpenCodeLoginScreen(
                     }
 
                     if (showTerminalOAuthButton) {
-                        FilledTonalButton(
-                            onClick = onOpenTerminalAuth,
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = 48.dp)
+                        androidx.compose.foundation.layout.Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Terminal,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Interactive Login in Terminal (opencode auth)")
+                            TextButton(
+                                onClick = onOpenTerminalAuth,
+                                enabled = !isSaving,
+                                modifier = Modifier.defaultMinSize(minHeight = 44.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Terminal,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Terminal Login (Fallback)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 }

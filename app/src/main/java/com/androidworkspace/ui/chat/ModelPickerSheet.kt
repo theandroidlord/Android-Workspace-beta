@@ -206,6 +206,10 @@ fun ModelPickerSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            com.androidworkspace.ui.components.EngineLogo(
+                                engine = selectedEngine,
+                                size = 24.dp
+                            )
                             Text(
                                 text = "Select Model",
                                 style = MaterialTheme.typography.titleLarge,
@@ -236,7 +240,7 @@ fun ModelPickerSheet(
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = when (selectedEngine) {
-                                EngineType.AGY -> "Agya reasoning models & live quota balance"
+                                EngineType.AGY -> "Antigravity reasoning models & live quota balance"
                                 EngineType.OPENCODE -> "OpenCode models & custom provider/model"
                                 EngineType.CODEX -> "Codex CLI model configuration"
                             },

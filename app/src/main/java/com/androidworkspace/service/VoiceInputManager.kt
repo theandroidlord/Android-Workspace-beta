@@ -21,7 +21,9 @@ import java.util.concurrent.atomic.AtomicLong
  * Transcribes spoken voice input straight into the prompt field, matching the
  * Antigravity CLI /voice dictation behavior with zero LLM transcription overhead.
  */
-class VoiceInputManager(private val context: Context) {
+class VoiceInputManager(context: Context) {
+
+    private val appContext: Context = context.applicationContext ?: context
 
     companion object {
         private const val TAG = "VoiceInputManager"
@@ -102,8 +104,8 @@ class VoiceInputManager(private val context: Context) {
             onServiceUnavailableCallback = onServiceUnavailable
 
             try {
-                val recognizer = if (isSpeechRecognitionAvailable(context)) {
-                    SpeechRecognizer.createSpeechRecognizer(context)
+                val recognizer = if (isSpeechRecognitionAvailable(appContext)) {
+                    SpeechRecognizer.createSpeechRecognizer(appContext)
                 } else {
                     null
                 }
@@ -357,7 +359,7 @@ class VoiceInputManager(private val context: Context) {
             feedbackCallback.invoke(message)
         } else {
             try {
-                Toast.makeText(context.applicationContext ?: context, message, Toast.LENGTH_SHORT).show()
+                Toast.makeText(appContext, message, Toast.LENGTH_SHORT).show()
             } catch (e: Exception) {
                 Log.d(TAG, "Toast feedback skipped: ${e.message}")
             }

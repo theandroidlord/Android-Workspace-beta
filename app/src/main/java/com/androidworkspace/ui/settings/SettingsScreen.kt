@@ -226,6 +226,10 @@ fun SettingsScreen(
             onBack = { showOpenCodeLoginScreen = false },
             onRefresh = { settingsViewModel.refreshOpenCodeStatus() },
             onInstallOpenCode = { settingsViewModel.installOpenCode() },
+            onContinueAsGuest = {
+                showOpenCodeLoginScreen = false
+                settingsViewModel.selectEngine(EngineType.OPENCODE)
+            },
             onSaveApiKey = { providerId, apiKey, onResult ->
                 settingsViewModel.saveOpenCodeApiKey(providerId, apiKey, onResult)
             },
@@ -234,6 +238,10 @@ fun SettingsScreen(
             },
             onClearAllProviders = { onResult ->
                 settingsViewModel.clearAllOpenCodeProviders(onResult)
+            },
+            onBrowserAuthSuccess = {
+                showOpenCodeLoginScreen = false
+                settingsViewModel.selectEngine(EngineType.OPENCODE)
             },
             onOpenTerminalAuth = {
                 showOpenCodeLoginScreen = false
@@ -341,7 +349,7 @@ fun SettingsScreen(
                                     isOpenCodeActive ->
                                         "Connect an AI provider to authenticate OpenCode"
                                     isCodexActive && !codexAuthPreview.isNullOrBlank() ->
-                                        "Codex API key configured ($codexAuthPreview)"
+                                        "Codex connected ($codexAuthPreview)"
                                     isCodexActive ->
                                         "Configure your Codex sign-in or API key in the Engine Hub"
                                     hasGoogleCredentials ->
@@ -1754,7 +1762,7 @@ fun SettingsScreen(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    SystemInfoRow(label = "Application Version", value = "Agya v${com.androidworkspace.BuildConfig.VERSION_NAME}")
+                    SystemInfoRow(label = "Application Version", value = "Android Workspace v${com.androidworkspace.BuildConfig.VERSION_NAME}")
                     SystemInfoRow(label = "Dynamic Linker", value = "glibc 2.39-4 (ARM64)")
                     SystemInfoRow(label = "Terminal Emulator", value = "Termux PTY Engine")
                     SystemInfoRow(label = "Linux Environment", value = if (isAlpineInstalled) "Alpine Linux v3.21 (PRoot)" else "Host / Not Installed")

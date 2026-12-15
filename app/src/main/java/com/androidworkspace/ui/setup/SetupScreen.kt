@@ -329,8 +329,7 @@ fun SetupScreen(
                         AlpineSetupCard(
                             state = alpineState,
                             onInstall = { viewModel.startAlpineInstall() },
-                            onContinue = { viewModel.completeSetupFromAlpine() },
-                            onSkipForAgyaHostOnly = { viewModel.skipAlpineSetup() }
+                            onContinue = { viewModel.completeSetupFromAlpine() }
                         )
                     }
 
@@ -361,6 +360,7 @@ fun SetupScreen(
                                         viewModel.prepareCodexBrowserSignIn()
                                         onOpenAlpineCommand(AlpineQuickCommand.CODEX_LOGIN)
                                     },
+                                    onRefreshAuth = { viewModel.refreshExternalAuthState() },
                                     onSaveApiKey = { key, onResult ->
                                         viewModel.saveCodexApiKey(key, onResult)
                                     },
@@ -383,6 +383,7 @@ fun SetupScreen(
                                         viewModel.prepareOpenCodeBrowserSignIn()
                                         onOpenAlpineCommand(AlpineQuickCommand.OPENCODE_AUTH_LOGIN)
                                     },
+                                    onRefreshAuth = { viewModel.refreshExternalAuthState() },
                                     onContinue = { viewModel.skipAuthToBatteryOptimization() },
                                     onChangeEngine = { viewModel.backToEngineSelect() }
                                 )
@@ -438,8 +439,7 @@ fun SetupScreen(
 private fun AlpineSetupCard(
     state: AlpineInstallState,
     onInstall: () -> Unit,
-    onContinue: () -> Unit,
-    onSkipForAgyaHostOnly: () -> Unit
+    onContinue: () -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -495,17 +495,6 @@ private fun AlpineSetupCard(
                         Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Download Micro Linux Env", fontWeight = FontWeight.SemiBold)
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    TextButton(
-                        onClick = onSkipForAgyaHostOnly,
-                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-                    ) {
-                        Text(
-                            text = "Skip (Agya host-only)",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                 }
 
@@ -658,13 +647,6 @@ private fun AlpineSetupCard(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Retry Download", fontWeight = FontWeight.SemiBold)
                     }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    TextButton(
-                        onClick = onSkipForAgyaHostOnly,
-                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-                    ) {
-                        Text("Skip (Agya host-only)")
-                    }
                 }
             }
         }
@@ -797,11 +779,9 @@ private fun EngineSelectionCard(
                 isError = codexInstallState is CodexInstallState.Error,
                 isDark = isDark,
                 icon = {
-                    Icon(
-                        imageVector = Icons.Default.Terminal,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(22.dp)
+                    com.androidworkspace.ui.components.EngineLogo(
+                        engine = EngineType.CODEX,
+                        size = 28.dp
                     )
                 },
                 onClick = { onSelectEngine(EngineType.CODEX) }
@@ -830,20 +810,18 @@ private fun EngineSelectionCard(
                 isError = openCodeInstallState is OpenCodeInstallState.Error,
                 isDark = isDark,
                 icon = {
-                    Icon(
-                        imageVector = Icons.Default.AutoAwesome,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.size(22.dp)
+                    com.androidworkspace.ui.components.EngineLogo(
+                        engine = EngineType.OPENCODE,
+                        size = 28.dp
                     )
                 },
                 onClick = { onSelectEngine(EngineType.OPENCODE) }
             )
 
-            // 3. Agya (Antigravity)
+            // 3. Antigravity
             SetupEngineOptionTile(
-                title = "Agya",
-                badge = "Antigravity",
+                title = "Antigravity",
+                badge = "Google",
                 description = "Google Antigravity CLI with live duplex voice, /boost, and quota telemetry. Requires a Google account.",
                 isSelected = selectedEngine == EngineType.AGY,
                 isInstalled = isAgyaInstalled,
@@ -851,31 +829,19 @@ private fun EngineSelectionCard(
                 progress = if (isCheckingAgya) -1f else agyaDownloadProgress,
                 statusText = when {
                     isAgyaInstalled -> "Installed"
-                    isCheckingAgya -> "Checking latest Agya release..."
-                    isDownloadingAgya && agyaDownloadProgress > 0f -> "Downloading Agya ${(agyaDownloadProgress * 100).toInt()}%"
-                    isDownloadingAgya -> "Downloading & verifying Agya..."
+                    isCheckingAgya -> "Checking latest Antigravity release..."
+                    isDownloadingAgya && agyaDownloadProgress > 0f -> "Downloading Antigravity ${(agyaDownloadProgress * 100).toInt()}%"
+                    isDownloadingAgya -> "Downloading & verifying Antigravity..."
                     agyaError != null -> agyaError
                     else -> "Ready to download"
                 },
                 isError = agyaError != null,
                 isDark = isDark,
                 icon = {
-                    Box(
-                        modifier = Modifier
-                            .size(26.dp)
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(
-                                if (isDark) Color(0xFF14161B)
-                                else MaterialTheme.colorScheme.inverseSurface
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.ic_agya_logo),
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                    com.androidworkspace.ui.components.EngineLogo(
+                        engine = EngineType.AGY,
+                        size = 28.dp
+                    )
                 },
                 onClick = { onSelectEngine(EngineType.AGY) }
             )
@@ -1088,6 +1054,7 @@ private fun SetupEngineOptionTile(
 private fun CodexSetupAuthCard(
     authPreview: String?,
     onStartBrowserSignIn: () -> Unit,
+    onRefreshAuth: () -> Unit,
     onSaveApiKey: (String, (Result<Unit>) -> Unit) -> Unit,
     onClearAuth: ((Result<Unit>) -> Unit) -> Unit,
     onContinue: () -> Unit,
@@ -1100,6 +1067,22 @@ private fun CodexSetupAuthCard(
     var isKeyVisible by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
     var apiKeyError by rememberSaveable { mutableStateOf<String?>(null) }
+    var showInAppBrowserAuth by rememberSaveable { mutableStateOf(false) }
+
+    if (showInAppBrowserAuth) {
+        com.androidworkspace.ui.components.InAppCliAuthSheet(
+            engine = EngineType.CODEX,
+            onDismiss = { showInAppBrowserAuth = false },
+            onAuthCompleted = {
+                showInAppBrowserAuth = false
+                onRefreshAuth()
+            },
+            onOpenTerminalFallback = {
+                showInAppBrowserAuth = false
+                onStartBrowserSignIn()
+            }
+        )
+    }
 
     fun submitApiKey() {
         val validKey = CodexAuthManager.normalizeAndValidateApiKey(apiKeyInput)
@@ -1208,12 +1191,12 @@ private fun CodexSetupAuthCard(
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "Opens `codex login --device-auth` in Terminal so you can sign in via your browser. Setup continues automatically once verified.",
+                            text = "Opens in-app device verification for ChatGPT Plus, Pro, or Team accounts. ChatGPT Free accounts should connect an OpenAI API key below.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Button(
-                            onClick = onStartBrowserSignIn,
+                            onClick = { showInAppBrowserAuth = true },
                             enabled = !isSaving,
                             shape = CircleShape,
                             modifier = Modifier
@@ -1320,7 +1303,8 @@ private fun CodexSetupAuthCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 TextButton(
                     onClick = onChangeEngine,
@@ -1332,12 +1316,32 @@ private fun CodexSetupAuthCard(
                     Text("Change Engine")
                 }
                 if (authPreview.isNullOrBlank()) {
-                    TextButton(
-                        onClick = onContinue,
-                        enabled = !isSaving,
-                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-                    ) {
-                        Text("Skip for now")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(
+                            onClick = onStartBrowserSignIn,
+                            enabled = !isSaving,
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Terminal,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Terminal Login",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        TextButton(
+                            onClick = onContinue,
+                            enabled = !isSaving,
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            Text("Skip for now")
+                        }
                     }
                 }
             }
@@ -1352,6 +1356,7 @@ private fun OpenCodeSetupAuthCard(
     onUseFreeModels: () -> Unit,
     onSaveApiKey: (providerId: String, apiKey: String, (Result<Unit>) -> Unit) -> Unit,
     onOpenTerminalAuth: () -> Unit,
+    onRefreshAuth: () -> Unit,
     onContinue: () -> Unit,
     onChangeEngine: () -> Unit
 ) {
@@ -1364,8 +1369,24 @@ private fun OpenCodeSetupAuthCard(
     var apiKeyInput by remember { mutableStateOf("") }
     var isKeyVisible by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
+    var showInAppBrowserAuth by rememberSaveable { mutableStateOf(false) }
     var customProviderError by rememberSaveable { mutableStateOf<String?>(null) }
     var apiKeyError by rememberSaveable { mutableStateOf<String?>(null) }
+
+    if (showInAppBrowserAuth) {
+        com.androidworkspace.ui.components.InAppCliAuthSheet(
+            engine = EngineType.OPENCODE,
+            onDismiss = { showInAppBrowserAuth = false },
+            onAuthCompleted = {
+                showInAppBrowserAuth = false
+                onRefreshAuth()
+            },
+            onOpenTerminalFallback = {
+                showInAppBrowserAuth = false
+                onOpenTerminalAuth()
+            }
+        )
+    }
 
     val isCustom = selectedPresetId == SETUP_CUSTOM_PROVIDER_KEY
     val selectedPreset = remember(selectedPresetId) {
@@ -1489,13 +1510,13 @@ private fun OpenCodeSetupAuthCard(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = "Start with Free Models",
+                            text = "Start with Free Models or Browser Sign-In",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                         Text(
-                            text = "No API key needed. You can pick from free OpenCode models in Chat or add provider keys anytime in Engine Hub.",
+                            text = "Continue as Guest to use built-in free OpenCode models immediately, sign in with your provider via browser, or connect an API key below.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
                         )
@@ -1509,7 +1530,19 @@ private fun OpenCodeSetupAuthCard(
                         ) {
                             Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Continue with Free Models", fontWeight = FontWeight.SemiBold)
+                            Text("Continue as Guest", fontWeight = FontWeight.SemiBold)
+                        }
+                        FilledTonalButton(
+                            onClick = { showInAppBrowserAuth = true },
+                            enabled = !isSaving,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Sign In (Browser OAuth)", fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -1517,7 +1550,7 @@ private fun OpenCodeSetupAuthCard(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
                 Text(
-                    text = "Or Connect a Provider",
+                    text = "Or Connect with API Key",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -1642,17 +1675,23 @@ private fun OpenCodeSetupAuthCard(
                 }
 
                 if (showTerminalOAuth) {
-                    OutlinedButton(
+                    TextButton(
                         onClick = onOpenTerminalAuth,
                         enabled = !isSaving,
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = 48.dp)
+                        modifier = Modifier.align(Alignment.CenterHorizontally).defaultMinSize(minHeight = 44.dp)
                     ) {
-                        Icon(Icons.Default.Terminal, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Interactive Terminal Login")
+                        Icon(
+                            Icons.Default.Terminal,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Terminal Login (Fallback)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -1734,7 +1773,7 @@ private fun AuthLoginCard(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                text = "Sign in to Agya",
+                text = "Sign in to Antigravity",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
@@ -1776,7 +1815,7 @@ private fun AuthLoginCard(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Starting the Agya engine. This usually takes a few seconds.",
+                            text = "Starting the Antigravity engine. This usually takes a few seconds.",
                             style = MaterialTheme.typography.bodyMedium,
                             textAlign = TextAlign.Center,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -2073,22 +2112,7 @@ private fun AuthLoginCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
-
-            OutlinedButton(
-                onClick = onOpenTerminal,
-                enabled = !isSubmitting,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-            ) {
-                Icon(Icons.Default.Terminal, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Open Terminal Login", fontSize = 14.sp)
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -2110,6 +2134,26 @@ private fun AuthLoginCard(
                 ) {
                     Text("Skip for now")
                 }
+            }
+
+            // Strictly secondary fallback: Terminal login
+            TextButton(
+                onClick = onOpenTerminal,
+                enabled = !isSubmitting,
+                modifier = Modifier.defaultMinSize(minHeight = 44.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Terminal,
+                    contentDescription = null,
+                    modifier = Modifier.size(15.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Terminal Login (Fallback)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }
@@ -2152,11 +2196,7 @@ private fun SetupCompletedCard(
             Spacer(modifier = Modifier.height(8.dp))
 
             Text(
-                text = if (alpineConfigured) {
-                    "Micro Linux environment and ${selectedEngine.displayName} are configured. You're ready to start building with Android Workspace."
-                } else {
-                    "${selectedEngine.displayName} is configured using the host environment. You can install Micro Linux anytime from Settings."
-                },
+                text = "Micro Linux environment and ${selectedEngine.displayName} are configured. You're ready to start building with Android Workspace.",
                 style = MaterialTheme.typography.bodyMedium,
                 textAlign = TextAlign.Center,
                 color = MaterialTheme.colorScheme.onSurfaceVariant

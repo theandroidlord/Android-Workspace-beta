@@ -260,7 +260,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun startLiveVoice() {
         if (appSettings.selectedEngine.value.isExternalCli) {
             streamManager.addSystemNotice(
-                "Live Duplex Voice (/voice live) is only supported on the Agya engine. Use /voice dictate or /voice tts on.",
+                "Live Duplex Voice (/voice live) is only supported on the Antigravity engine. Use /voice dictate or /voice tts on.",
                 isError = false
             )
             return
@@ -271,7 +271,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun requestOpenLiveVoice() {
         if (appSettings.selectedEngine.value.isExternalCli) {
             streamManager.addSystemNotice(
-                "Live Duplex Voice (/voice live) is only supported on the Agya engine. Use /voice dictate or /voice tts on.",
+                "Live Duplex Voice (/voice live) is only supported on the Antigravity engine. Use /voice dictate or /voice tts on.",
                 isError = false
             )
             return
@@ -449,12 +449,22 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshModels() {
         viewModelScope.launch {
-            dynamicModelRepo.refreshModelsAndQuota(forceRefresh = true)
+            when (appSettings.selectedEngine.value) {
+                EngineType.OPENCODE -> openCodeModelRepo.refreshModels(forceRefresh = true)
+                EngineType.CODEX -> Unit
+                EngineType.AGY -> {
+                    if (withContext(Dispatchers.IO) { glibcManager.isEngineInstalled() }) {
+                        dynamicModelRepo.refreshModelsAndQuota(forceRefresh = true)
+                    }
+                }
+            }
         }
     }
 
     fun refreshModelsForPicker() {
         viewModelScope.launch {
+            if (appSettings.selectedEngine.value.isExternalCli) return@launch
+            if (!withContext(Dispatchers.IO) { glibcManager.isEngineInstalled() }) return@launch
             dynamicModelRepo.refreshQuotaOnly(
                 forceRefresh = false,
                 isAgentRunning = isGenerating.value
@@ -543,7 +553,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun openUsageSheet() {
         _showUsageSheet.value = true
         viewModelScope.launch {
-            dynamicModelRepo.refreshModelsAndQuota(forceRefresh = false)
+            if (!appSettings.selectedEngine.value.isExternalCli &&
+                withContext(Dispatchers.IO) { glibcManager.isEngineInstalled() }
+            ) {
+                dynamicModelRepo.refreshModelsAndQuota(forceRefresh = false)
+            }
         }
     }
 
@@ -672,8 +686,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
 
-            // 2. Query `agy plugin list --json` when setup is completed
-            if (appSettings.setupCompleted.value) {
+            // 2. Query `agy plugin list --json` only when setup is completed and Antigravity engine is installed
+            if (appSettings.setupCompleted.value &&
+                !appSettings.selectedEngine.value.isExternalCli &&
+                glibcManager.isEngineInstalled()
+            ) {
                 runCatching {
                     processManager.executeWithTimeout(15_000L, "plugin", "list", "--json")
                 }.onSuccess { result ->
@@ -878,7 +895,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if (agentName.isBlank()) return
         if (appSettings.selectedEngine.value.isExternalCli) {
             streamManager.addSystemNotice(
-                "/swarm controls are only supported with the Agya engine.",
+                "/swarm controls are only supported with the Antigravity engine.",
                 isError = true
             )
             return
@@ -1142,7 +1159,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             is SlashCommand.Boost -> {
                 if (selectedEngine.value.isExternalCli) {
                     streamManager.addSystemNotice(
-                        "Boost mode (/boost) applies to the Agya engine. ${selectedEngine.value.displayName} reasoning settings are configured via its provider/model config."
+                        "Boost mode (/boost) applies to the Antigravity engine. ${selectedEngine.value.displayName} reasoning settings are configured via its provider/model config."
                     )
                     return
                 }
@@ -1337,7 +1354,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             is SlashCommand.Effort -> {
                 if (selectedEngine.value.isExternalCli) {
                     streamManager.addSystemNotice(
-                        "Reasoning effort (/effort) applies to the Agya engine. ${selectedEngine.value.displayName} model reasoning is configured in its provider/model config."
+                        "Reasoning effort (/effort) applies to the Antigravity engine. ${selectedEngine.value.displayName} model reasoning is configured in its provider/model config."
                     )
                     return
                 }
@@ -1399,7 +1416,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     mode.isEmpty() || mode == "live" -> {
                         if (appSettings.selectedEngine.value.isExternalCli) {
                             streamManager.addSystemNotice(
-                                "Live Duplex Voice (/voice live) is only supported on the Agya engine. Use /voice dictate or /voice tts on."
+                                "Live Duplex Voice (/voice live) is only supported on the Antigravity engine. Use /voice dictate or /voice tts on."
                             )
                         } else {
                             _voiceUiActions.tryEmit(VoiceUiAction.OPEN_LIVE)
@@ -1408,7 +1425,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     mode == "duplex" || mode.startsWith("duplex ") -> {
                         if (appSettings.selectedEngine.value.isExternalCli) {
                             streamManager.addSystemNotice(
-                                "Live Voice duplex is only supported on the Agya engine."
+                                "Live Voice duplex is only supported on the Antigravity engine."
                             )
                             return
                         }

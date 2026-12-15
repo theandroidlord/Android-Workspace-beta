@@ -64,6 +64,20 @@ class SetupStageTest {
     }
 
     @Test
+    fun testMicroLinuxIsRequiredEvenIfHostOnlyOrEnginePreinstalled() {
+        assertEquals(
+            SetupStage.ALPINE_SETUP,
+            SetupViewModel.resolveStage(
+                baseState(
+                    alpineInstalled = false,
+                    useAlpineEnvironment = false,
+                    agyaInstalled = true
+                )
+            )
+        )
+    }
+
+    @Test
     fun testAfterMicroLinuxInstalledMovesToEngineSelect() {
         val stage = SetupViewModel.resolveStage(baseState(alpineInstalled = true))
         assertEquals(SetupStage.ENGINE_SELECT, stage)

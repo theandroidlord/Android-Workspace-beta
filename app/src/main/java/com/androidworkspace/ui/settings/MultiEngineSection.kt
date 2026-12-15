@@ -361,7 +361,7 @@ private fun ActiveEngineSelectorCard(
             )
 
             val engineOptions = listOf(
-                EngineType.AGY to "Agya",
+                EngineType.AGY to "Antigravity",
                 EngineType.OPENCODE to "OpenCode",
                 EngineType.CODEX to "Codex"
             )
@@ -374,6 +374,12 @@ private fun ActiveEngineSelectorCard(
                             index = index,
                             count = engineOptions.size
                         ),
+                        icon = {
+                            com.androidworkspace.ui.components.EngineLogo(
+                                engine = engine,
+                                size = 16.dp
+                            )
+                        },
                         modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                     ) {
                         Text(
@@ -412,7 +418,7 @@ private fun ActiveEngineSelectorCard(
                         )
                         val guidanceText = when {
                             !isAgyaInstalled && isDownloadingAgya ->
-                                "Agya is currently installing. You can select it once setup finishes."
+                                "Antigravity is currently installing. You can select it once setup finishes."
                             !isOpenCodeReady && (openCodeInstallState is OpenCodeInstallState.Downloading ||
                                 openCodeInstallState is OpenCodeInstallState.Extracting) ->
                                 "OpenCode is currently installing. You can select it once setup finishes."
@@ -493,29 +499,17 @@ private fun AgyaEngineCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(
-                            if (isDark) Color(0xFF14161B)
-                            else MaterialTheme.colorScheme.inverseSurface
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.ic_agya_logo),
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                com.androidworkspace.ui.components.EngineLogo(
+                    engine = EngineType.AGY,
+                    size = 28.dp
+                )
                 Column(modifier = Modifier.weight(1f)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = "Agya",
+                            text = "Antigravity",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
@@ -628,7 +622,7 @@ private fun AgyaEngineCard(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if (isDownloading) "Installing Agya..." else "Install Agya",
+                        text = if (isDownloading) "Installing Antigravity..." else "Install Antigravity",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -709,11 +703,9 @@ private fun OpenCodeRuntimeCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Default.Terminal,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(22.dp)
+                com.androidworkspace.ui.components.EngineLogo(
+                    engine = EngineType.OPENCODE,
+                    size = 26.dp
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -1193,11 +1185,9 @@ private fun SimpleCliRuntimeCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = if (isReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
+                com.androidworkspace.ui.components.EngineLogo(
+                    engine = EngineType.CODEX,
+                    size = 26.dp
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(

@@ -165,6 +165,11 @@ fun MultiEngineScreen(
             onBack = { showOpenCodeLoginScreen = false },
             onRefresh = { settingsViewModel.refreshOpenCodeStatus() },
             onInstallOpenCode = { settingsViewModel.installOpenCode() },
+            onContinueAsGuest = {
+                showOpenCodeLoginScreen = false
+                settingsViewModel.selectEngine(EngineType.OPENCODE)
+                onSwitchToChatWithPill("Switched to OpenCode Guest mode")
+            },
             onSaveApiKey = { providerId, apiKey, onResult ->
                 settingsViewModel.saveOpenCodeApiKey(providerId, apiKey, onResult)
             },
@@ -173,6 +178,11 @@ fun MultiEngineScreen(
             },
             onClearAllProviders = { onResult ->
                 settingsViewModel.clearAllOpenCodeProviders(onResult)
+            },
+            onBrowserAuthSuccess = {
+                showOpenCodeLoginScreen = false
+                settingsViewModel.selectEngine(EngineType.OPENCODE)
+                onSwitchToChatWithPill("Switched to OpenCode")
             },
             onOpenTerminalAuth = {
                 showOpenCodeLoginScreen = false
@@ -262,7 +272,7 @@ fun MultiEngineScreen(
                     settingsViewModel.installAgya { success ->
                         scope.launch {
                             snackbarHostState.showSnackbar(
-                                if (success) "Agya engine installed" else "Agya installation failed"
+                                if (success) "Antigravity engine installed" else "Antigravity installation failed"
                             )
                         }
                     }

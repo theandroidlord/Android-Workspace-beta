@@ -19,7 +19,7 @@ enum class EngineType(
     val displayName: String,
     val badgeLabel: String
 ) {
-    AGY("agy", "Agya", "PRO"),
+    AGY("agy", "Antigravity", "PRO"),
     OPENCODE("opencode", "OpenCode", "OPENCODE"),
     CODEX("codex", "Codex", "CODEX");
 

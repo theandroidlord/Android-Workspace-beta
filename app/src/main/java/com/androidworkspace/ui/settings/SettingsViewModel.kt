@@ -668,7 +668,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             val installed = withContext(Dispatchers.IO) { glibcManager.isEngineInstalled() }
             _isAgyaInstalled.value = installed
             if (res.isFailure) {
-                _agyaDownloadError.value = res.exceptionOrNull()?.message ?: "Failed to install Agya engine"
+                _agyaDownloadError.value = res.exceptionOrNull()?.message ?: "Failed to install Antigravity engine"
             }
             refreshStorageInfo()
             onComplete(res.isSuccess && installed)

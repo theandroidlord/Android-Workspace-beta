@@ -22,6 +22,8 @@ class CodexAuthManager(private val context: Context) {
 
     fun getMaskedPreview(): String? = getMaskedPreview(getAuthFile())
 
+    fun isFreeChatGptAccount(): Boolean = isFreeChatGptAccount(getAuthFile())
+
     fun saveApiKey(apiKey: String): Result<Unit> = saveApiKey(getAuthFile(), apiKey)
 
     fun readApiKey(): String? = readApiKey(getAuthFile())
@@ -85,13 +87,19 @@ class CodexAuthManager(private val context: Context) {
             return trimmed
         }
 
+        private fun JSONObject.optNonNullString(key: String): String? {
+            if (!has(key) || isNull(key)) return null
+            val v = optString(key, "").trim()
+            return if (v.isEmpty() || v.equals("null", ignoreCase = true)) null else v
+        }
+
         fun hasCredentials(authFile: File): Boolean = synchronized(lock) {
             if (!authFile.exists() || !authFile.isFile) return false
             val text = runCatching { authFile.readText(Charsets.UTF_8).trim() }.getOrNull().orEmpty()
             if (text.isEmpty()) return false
             val json = runCatching { JSONObject(text) }.getOrNull() ?: return false
-            json.optString("OPENAI_API_KEY", "").isNotBlank() ||
-                json.optJSONObject("tokens")?.optString("access_token", "")?.isNotBlank() == true
+            json.optNonNullString("OPENAI_API_KEY") != null ||
+                json.optJSONObject("tokens")?.optNonNullString("access_token") != null
         }
 
         fun readApiKey(authFile: File): String? = synchronized(lock) {
@@ -99,7 +107,7 @@ class CodexAuthManager(private val context: Context) {
             val text = runCatching { authFile.readText(Charsets.UTF_8).trim() }.getOrNull().orEmpty()
             if (text.isEmpty()) return null
             val json = runCatching { JSONObject(text) }.getOrNull() ?: return null
-            json.optString("OPENAI_API_KEY", "").ifBlank { null }
+            json.optNonNullString("OPENAI_API_KEY")
         }
 
         fun getMaskedPreview(authFile: File): String? = synchronized(lock) {
@@ -107,11 +115,46 @@ class CodexAuthManager(private val context: Context) {
             val text = runCatching { authFile.readText(Charsets.UTF_8).trim() }.getOrNull().orEmpty()
             if (text.isEmpty()) return null
             val json = runCatching { JSONObject(text) }.getOrNull() ?: return null
-            val apiKey = json.optString("OPENAI_API_KEY", "")
-            if (apiKey.isNotBlank()) return OpenCodeAuthManager.maskSecret(apiKey)
-            val oauthToken = json.optJSONObject("tokens")?.optString("access_token", "").orEmpty()
-            if (oauthToken.isNotBlank()) return "ChatGPT OAuth"
+            val apiKey = json.optNonNullString("OPENAI_API_KEY")
+            if (apiKey != null) return OpenCodeAuthManager.maskSecret(apiKey)
+            val oauthToken = json.optJSONObject("tokens")?.optNonNullString("access_token")
+            if (oauthToken != null) {
+                return if (extractPlanTypeFromTokens(json.optJSONObject("tokens")).equals("free", ignoreCase = true)) {
+                    "ChatGPT Free OAuth"
+                } else {
+                    "ChatGPT OAuth"
+                }
+            }
             return null
+        }
+
+        fun isFreeChatGptAccount(authFile: File): Boolean = synchronized(lock) {
+            if (!authFile.exists() || !authFile.isFile) return false
+            val text = runCatching { authFile.readText(Charsets.UTF_8).trim() }.getOrNull().orEmpty()
+            if (text.isEmpty()) return false
+            val json = runCatching { JSONObject(text) }.getOrNull() ?: return false
+            if (json.optNonNullString("OPENAI_API_KEY") != null) return false
+            extractPlanTypeFromTokens(json.optJSONObject("tokens")).equals("free", ignoreCase = true)
+        }
+
+        internal fun extractPlanTypeFromTokens(tokens: JSONObject?): String? {
+            if (tokens == null) return null
+            val jwt = tokens.optNonNullString("id_token")
+                ?: tokens.optNonNullString("access_token")
+                ?: return null
+            return extractPlanTypeFromJwt(jwt)
+        }
+
+        internal fun extractPlanTypeFromJwt(jwt: String): String? {
+            val parts = jwt.split('.')
+            if (parts.size < 2) return null
+            return runCatching {
+                val payloadBytes = java.util.Base64.getUrlDecoder().decode(parts[1])
+                val payloadJson = JSONObject(String(payloadBytes, Charsets.UTF_8))
+                payloadJson.optJSONObject("https://api.openai.com/auth")
+                    ?.optNonNullString("chatgpt_plan_type")
+                    ?: payloadJson.optNonNullString("chatgpt_plan_type")
+            }.getOrNull()
         }
 
         fun saveApiKey(authFile: File, apiKey: String): Result<Unit> {

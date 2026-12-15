@@ -253,6 +253,7 @@ class StreamJsonManager private constructor(
     @Volatile private var activeEngineType: EngineType = AppSettings.getInstance(context).selectedEngine.value
     @Volatile private var activeOpenCodeSessionId: String? = null
     @Volatile private var activeCodexThreadId: String? = null
+    private val knownCodexThreadIds = java.util.Collections.synchronizedSet(HashSet<String>())
     private val openCodeAdapter by lazy { OpenCodeStreamAdapter(context) }
     private val codexAdapter by lazy { CodexStreamAdapter(context) }
     private var openCodeTurnJob: Job? = null
@@ -681,6 +682,7 @@ class StreamJsonManager private constructor(
                     throw IllegalStateException("${selectedEngine.displayName} is not installed. Tap the Aw logo in Chat to install it.")
                 }
                 activeEngineType = selectedEngine
+                _engineError.value = null
                 _activeModel.value = appSettings.modelForEngine(selectedEngine).ifBlank { "${selectedEngine.id}-default" }
                 _activeEffort.value = null
                 _activeExecutionMode.value = "auto"
@@ -2828,7 +2830,7 @@ class StreamJsonManager private constructor(
                 val trimmedId = conversationId?.trim()?.takeIf { it.isNotBlank() }
                 when (currentEngine) {
                     EngineType.OPENCODE -> activeOpenCodeSessionId = trimmedId?.takeIf { it.startsWith("ses_") }
-                    EngineType.CODEX -> activeCodexThreadId = trimmedId
+                    EngineType.CODEX -> activeCodexThreadId = trimmedId?.takeIf { knownCodexThreadIds.contains(it) }
                     EngineType.AGY -> Unit
                 }
                 _conversationId.value = externalSessionIdFor(currentEngine)
@@ -3245,6 +3247,12 @@ class StreamJsonManager private constructor(
                             },
                             onError = onErr
                         )
+                        res.threadId?.takeIf { it.isNotBlank() }?.let { tid ->
+                            knownCodexThreadIds.add(tid)
+                            if (sessionGeneration.get() == generation && activeEngineType == EngineType.CODEX) {
+                                activeCodexThreadId = tid
+                            }
+                        }
                         turnUsage = res.usage
                         turnFinalResponse = res.finalResponse
                         turnIsError = res.isError
@@ -3257,6 +3265,7 @@ class StreamJsonManager private constructor(
                             workingDir = workingDir.absolutePath,
                             onThreadId = { tid ->
                                 if (sessionGeneration.get() == generation && activeEngineType == EngineType.CODEX) {
+                                    knownCodexThreadIds.add(tid)
                                     activeCodexThreadId = tid
                                     _conversationId.value = tid
                                 }
@@ -3288,6 +3297,12 @@ class StreamJsonManager private constructor(
                             },
                             onError = onErr
                         )
+                        res.threadId?.takeIf { it.isNotBlank() }?.let { tid ->
+                            knownCodexThreadIds.add(tid)
+                            if (sessionGeneration.get() == generation && activeEngineType == EngineType.CODEX) {
+                                activeCodexThreadId = tid
+                            }
+                        }
                         turnUsage = res.usage
                         turnFinalResponse = res.finalResponse
                         turnIsError = res.isError

@@ -90,7 +90,7 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
             if (state.setupCompleted && state.anyEngineInstalled) {
                 return SetupStage.COMPLETED
             }
-            if (!state.alpineInstalled && state.useAlpineEnvironment && !state.anyEngineInstalled) {
+            if (!state.alpineInstalled) {
                 return SetupStage.ALPINE_SETUP
             }
             if (!state.isSelectedEngineInstalled()) {
@@ -349,14 +349,6 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
         onStageEntered(next)
     }
 
-    fun skipAlpineSetup() {
-        logger.logProcess("SETUP_ALPINE", "User skipped Alpine Linux setup; using Agya host environment.")
-        appSettings.setUseAlpineEnvironment(false)
-        appSettings.setSelectedEngine(EngineType.AGY)
-        _currentStage.value = SetupStage.ENGINE_SELECT
-        onStageEntered(SetupStage.ENGINE_SELECT)
-    }
-
     fun backToAlpineSetup() {
         credentialMonitorJob?.cancel()
         credentialMonitorJob = null
@@ -399,8 +391,8 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
                 true
             },
             onFailure = { err ->
-                val msg = err.message ?: "Failed to download Agya engine binary"
-                logger.logError("SETUP_ENGINE", "Agya download failed: $msg", err)
+                val msg = err.message ?: "Failed to download Antigravity engine binary"
+                logger.logError("SETUP_ENGINE", "Antigravity download failed: $msg", err)
                 _engineDownloadError.value = msg
                 _isAgyaInstalled.value = withContext(Dispatchers.IO) { glibcManager.isEngineInstalled() }
                 false
@@ -659,6 +651,15 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
             ?: url.substringAfter("://", "").substringBefore("/").substringBefore("?").ifBlank { "unknown" }
         logger.logProcess("SETUP_AUTH", "Opening auth URL in browser: $scheme://$host (${url.length} chars)")
         authManager.launchCustomTab(url)
+    }
+
+    fun refreshExternalAuthState() {
+        viewModelScope.launch {
+            val disk = readDiskState()
+            if (disk.hasAuthForSelectedEngine() && _currentStage.value == SetupStage.AUTH_LOGIN) {
+                advanceAfterAuthSuccess()
+            }
+        }
     }
 
     // ---- Step 4: Background Execution Permission ----

@@ -189,7 +189,8 @@ class AgySessionService : Service() {
             StreamJsonManager.getInstance(this@AgySessionService).isGenerating.dropWhile { !it }.collect { isGenerating ->
                 if (isGenerating) {
                     if (!isStopping) {
-                        registerInternalSession("chat_stream_session", "Generating Antigravity Response")
+                        val activeEngineName = AppSettings.getInstance(this@AgySessionService).selectedEngine.value.displayName
+                        registerInternalSession("chat_stream_session", "Generating $activeEngineName Response")
                     }
                 } else if (!isStopping) {
                     unregisterInternalSession("chat_stream_session")

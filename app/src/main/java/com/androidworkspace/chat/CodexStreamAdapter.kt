@@ -125,13 +125,13 @@ class CodexStreamAdapter(private val context: Context) {
                     when (itemType) {
                         "agent_message" -> {
                             val text = item.optString("text", "")
-                            if (type == "item.completed" && text.isNotEmpty()) {
+                            if (text.isNotEmpty() && (type == "item.updated" || type == "item.completed")) {
                                 CodexStreamEvent.Text(text = text)
                             } else null
                         }
                         "reasoning" -> {
                             val text = item.optString("text", "")
-                            if (type == "item.completed" && text.isNotEmpty()) {
+                            if (text.isNotEmpty() && (type == "item.updated" || type == "item.completed")) {
                                 CodexStreamEvent.Reasoning(text = text)
                             } else null
                         }
@@ -204,6 +204,38 @@ class CodexStreamAdapter(private val context: Context) {
                 else -> null
             }
         }
+
+        internal fun classifyCodexFailure(rawError: String, isFreeChatGptAccount: Boolean): String {
+            val trimmed = rawError.trim()
+            val lower = trimmed.lowercase()
+            val looksEntitlementOrQuota = lower.contains("free plan") ||
+                lower.contains("plus") ||
+                lower.contains("subscription") ||
+                lower.contains("plan does not") ||
+                lower.contains("usage_limit") ||
+                lower.contains("usage limit") ||
+                lower.contains("insufficient_quota") ||
+                lower.contains("exceeded your current quota") ||
+                lower.contains("billing") ||
+                lower.contains("upgrade") ||
+                lower.contains("payment") ||
+                lower.contains("status 402") ||
+                lower.contains("http 402") ||
+                lower.contains("status 403") ||
+                lower.contains("http 403") ||
+                (isFreeChatGptAccount && (lower.contains("401") || lower.contains("403") || lower.contains("unauthorized") || lower.contains("exited with code")))
+
+            if (looksEntitlementOrQuota && isFreeChatGptAccount) {
+                return "ChatGPT Free accounts cannot run Codex CLI requests ($trimmed). Use an OpenAI API key or ChatGPT Plus/Pro/Team account in Engine Hub, or switch to OpenCode (free models)."
+            }
+            if (lower.contains("invalid_api_key") || lower.contains("incorrect api key")) {
+                return "Invalid OpenAI API key for Codex. Update your API key in Engine Hub."
+            }
+            if (lower.contains("not logged in") || lower.contains("authentication") || lower.contains("401 unauthorized")) {
+                return "Codex sign-in required or expired. Sign in again via Engine Hub."
+            }
+            return trimmed.ifBlank { "Codex execution failed" }
+        }
     }
 
     private val logger = ChatLogger.getInstance(context)
@@ -250,6 +282,12 @@ class CodexStreamAdapter(private val context: Context) {
         val prootEnv = ProotRunner.getProotEnvironment(context, alpineManager.alpineDir)
         val pb = ProcessBuilder(fullCommand)
         pb.directory(ProotRunner.getProotTmpDir(context))
+        runCatching {
+            val devNull = File("/dev/null")
+            if (devNull.exists()) {
+                pb.redirectInput(devNull)
+            }
+        }
         val env = pb.environment()
         EnvironmentBootstrapper(context).clearedVars.forEach { env.remove(it) }
         env.remove("LD_LIBRARY_PATH")
@@ -262,6 +300,18 @@ class CodexStreamAdapter(private val context: Context) {
             env["CODEX_API_KEY"] = savedKey
         }
         return pb
+    }
+
+    private fun destroyProcessCleanly(proc: Process) {
+        runCatching { proc.outputStream.close() }
+        runCatching { proc.inputStream.close() }
+        runCatching { proc.errorStream.close() }
+        runCatching { proc.destroy() }
+        runCatching {
+            if (!proc.waitFor(300L, TimeUnit.MILLISECONDS)) {
+                proc.destroyForcibly()
+            }
+        }
     }
 
     suspend fun executeTurn(
@@ -283,7 +333,15 @@ class CodexStreamAdapter(private val context: Context) {
             return@withContext CodexTurnResult(threadId, "", null, true, msg)
         }
 
-        logger.logProcess("CODEX_SPAWN", "Starting Codex turn (thread=${threadId ?: "<new>"}, model=${model.ifBlank { "<default>" }})")
+        val codexAuth = CodexAuthManager(context)
+        if (!codexAuth.hasCredentials()) {
+            val msg = "Codex sign-in required. Sign in with ChatGPT Plus/Pro/Team or add an OpenAI API key in Engine Hub."
+            onError(msg)
+            return@withContext CodexTurnResult(threadId, "", null, true, msg)
+        }
+        val isFreePlanAccount = codexAuth.isFreeChatGptAccount()
+
+        logger.logProcess("CODEX_SPAWN", "Starting Codex turn (thread=${threadId ?: "<new>"}, model=${model.ifBlank { "<default>" }}, freePlan=$isFreePlanAccount)")
         val pb = buildProotProcessBuilder(prompt, threadId, model, workingDir)
         val proc = pb.start()
         val turnControl = TurnControl(proc)
@@ -300,59 +358,94 @@ class CodexStreamAdapter(private val context: Context) {
         var lastUsage: TokenUsage? = null
         var firstError: String? = null
         var turnCompletedSeen = false
+        var streamedTextSoFar = ""
+        var streamedReasoningSoFar = ""
 
         try {
+            // Immediately close stdin pipe so codex exec never blocks waiting for EOF
+            runCatching { proc.outputStream.close() }
+
             coroutineScope {
                 val stderrDeferred = async {
                     val errLines = mutableListOf<String>()
-                    BufferedReader(InputStreamReader(proc.errorStream)).use { reader ->
-                        var line: String?
-                        while (reader.readLine().also { line = it } != null) {
-                            val l = line!!.trim()
-                            if (l.isNotEmpty() && errLines.size < 25) {
-                                errLines.add(l)
+                    runCatching {
+                        BufferedReader(InputStreamReader(proc.errorStream, Charsets.UTF_8)).use { reader ->
+                            while (isActive) {
+                                val errLine = reader.readLine() ?: break
+                                logger.logStderr(errLine)
+                                val l = errLine.trim()
+                                if (l.isNotEmpty() &&
+                                    !l.startsWith("proot info", ignoreCase = true) &&
+                                    !l.startsWith("proot warning", ignoreCase = true) &&
+                                    errLines.size < 25
+                                ) {
+                                    errLines.add(l)
+                                }
                             }
                         }
                     }
                     errLines.joinToString("\n")
                 }
 
-                BufferedReader(InputStreamReader(proc.inputStream)).use { reader ->
-                    while (isActive) {
-                        val line = reader.readLine() ?: break
-                        val event = parseEventLine(line) ?: continue
-                        when (event) {
-                            is CodexStreamEvent.ThreadStarted -> {
-                                capturedThreadId = event.threadId
-                                onThreadId(event.threadId)
-                            }
-                            is CodexStreamEvent.TurnStarted -> Unit
-                            is CodexStreamEvent.Text -> {
-                                if (fullText.isNotEmpty()) fullText.append("\n\n")
-                                fullText.append(event.text)
-                                onTextDelta(event.text)
-                            }
-                            is CodexStreamEvent.Reasoning -> {
-                                onReasoningDelta(event.text)
-                            }
-                            is CodexStreamEvent.ToolUse -> {
-                                onToolUse(event)
-                            }
-                            is CodexStreamEvent.TurnCompleted -> {
-                                turnCompletedSeen = true
-                                lastUsage = event.usage
-                                onTurnCompleted(event)
-                            }
-                            is CodexStreamEvent.Error -> {
-                                if (firstError == null) firstError = event.message
-                                onError(event.message)
+                try {
+                    BufferedReader(InputStreamReader(proc.inputStream, Charsets.UTF_8)).use { reader ->
+                        while (isActive) {
+                            val line = reader.readLine() ?: break
+                            logger.logStdout(line)
+                            val event = parseEventLine(line) ?: continue
+                            when (event) {
+                                is CodexStreamEvent.ThreadStarted -> {
+                                    capturedThreadId = event.threadId
+                                    onThreadId(event.threadId)
+                                }
+                                is CodexStreamEvent.TurnStarted -> Unit
+                                is CodexStreamEvent.Text -> {
+                                    val delta = if (event.text.startsWith(streamedTextSoFar)) {
+                                        event.text.substring(streamedTextSoFar.length)
+                                    } else {
+                                        if (fullText.isNotEmpty()) "\n\n" + event.text else event.text
+                                    }
+                                    streamedTextSoFar = event.text
+                                    if (delta.isNotEmpty()) {
+                                        fullText.append(delta)
+                                        onTextDelta(delta)
+                                    }
+                                }
+                                is CodexStreamEvent.Reasoning -> {
+                                    val delta = if (event.text.startsWith(streamedReasoningSoFar)) {
+                                        event.text.substring(streamedReasoningSoFar.length)
+                                    } else {
+                                        event.text
+                                    }
+                                    streamedReasoningSoFar = event.text
+                                    if (delta.isNotEmpty()) {
+                                        onReasoningDelta(delta)
+                                    }
+                                }
+                                is CodexStreamEvent.ToolUse -> {
+                                    onToolUse(event)
+                                }
+                                is CodexStreamEvent.TurnCompleted -> {
+                                    turnCompletedSeen = true
+                                    lastUsage = event.usage
+                                    onTurnCompleted(event)
+                                }
+                                is CodexStreamEvent.Error -> {
+                                    val classified = classifyCodexFailure(event.message, isFreePlanAccount)
+                                    if (firstError == null) firstError = classified
+                                    onError(classified)
+                                }
                             }
                         }
+                    }
+                } finally {
+                    if (!isActive || turnControl.manuallyStopped.get()) {
+                        stderrDeferred.cancel()
                     }
                 }
 
                 val exitCode = proc.waitFor()
-                val stderrText = stderrDeferred.await()
+                val stderrText = runCatching { stderrDeferred.await() }.getOrDefault("")
                 if (turnControl.manuallyStopped.get()) {
                     return@coroutineScope CodexTurnResult(
                         threadId = capturedThreadId,
@@ -363,12 +456,20 @@ class CodexStreamAdapter(private val context: Context) {
                     )
                 }
                 if (exitCode != 0 && firstError == null) {
-                    val err = stderrText.ifBlank { "Codex exited with code $exitCode" }
+                    val rawErr = stderrText.ifBlank { "Codex exited with code $exitCode" }
+                    val err = classifyCodexFailure(rawErr, isFreePlanAccount)
                     firstError = err
                     onError(err)
-                } else if (!turnCompletedSeen && fullText.isEmpty() && firstError == null && stderrText.isNotBlank()) {
-                    firstError = stderrText
-                    onError(stderrText)
+                } else if (!turnCompletedSeen && fullText.isEmpty() && firstError == null) {
+                    if (stderrText.isNotBlank()) {
+                        val err = classifyCodexFailure(stderrText, isFreePlanAccount)
+                        firstError = err
+                        onError(err)
+                    } else if (isFreePlanAccount) {
+                        val err = classifyCodexFailure("empty response on free account", true)
+                        firstError = err
+                        onError(err)
+                    }
                 }
                 CodexTurnResult(
                     threadId = capturedThreadId,
@@ -382,11 +483,12 @@ class CodexStreamAdapter(private val context: Context) {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Codex execution failed", e)
-            val msg = e.message ?: "Codex execution failed"
+            val msg = classifyCodexFailure(e.message ?: "Codex execution failed", isFreePlanAccount)
             onError(msg)
             CodexTurnResult(capturedThreadId, fullText.toString(), lastUsage, true, msg)
         } finally {
             cancelHandle?.dispose()
+            destroyProcessCleanly(proc)
             if (activeTurn === turnControl) activeTurn = null
         }
     }

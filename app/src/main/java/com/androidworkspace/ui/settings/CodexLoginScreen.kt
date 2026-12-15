@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
@@ -57,6 +58,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -107,6 +109,7 @@ fun CodexLoginScreen(
     onSaveApiKey: (apiKey: String, onResult: (Result<Unit>) -> Unit) -> Unit,
     onClearAuth: (onResult: (Result<Unit>) -> Unit) -> Unit,
     onApiKeyVerified: () -> Unit,
+    onBrowserAuthSuccess: () -> Unit = onApiKeyVerified,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -115,6 +118,8 @@ fun CodexLoginScreen(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
+    var showInAppBrowserAuth by rememberSaveable { mutableStateOf(false) }
 
     // Apply FLAG_SECURE while entering or viewing API keys/tokens.
     DisposableEffect(Unit) {
@@ -141,6 +146,22 @@ fun CodexLoginScreen(
     var apiKeyError by rememberSaveable { mutableStateOf<String?>(null) }
 
     val isCodexReady = codexInstallState is CodexInstallState.Ready
+
+    if (showInAppBrowserAuth) {
+        com.androidworkspace.ui.components.InAppCliAuthSheet(
+            engine = com.androidworkspace.service.EngineType.CODEX,
+            onDismiss = { showInAppBrowserAuth = false },
+            onAuthCompleted = {
+                showInAppBrowserAuth = false
+                onRefresh()
+                onBrowserAuthSuccess()
+            },
+            onOpenTerminalFallback = {
+                showInAppBrowserAuth = false
+                onStartBrowserSignIn()
+            }
+        )
+    }
 
     fun submitApiKey() {
         val validKey = CodexAuthManager.normalizeAndValidateApiKey(apiKeyInput)
@@ -363,12 +384,11 @@ fun CodexLoginScreen(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.OpenInBrowser,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
+                        com.androidworkspace.ui.components.EngineLogo(
+                            engine = com.androidworkspace.service.EngineType.CODEX,
+                            size = 24.dp
                         )
                         Text(
                             text = "Sign In with ChatGPT",
@@ -377,12 +397,12 @@ fun CodexLoginScreen(
                         )
                     }
                     Text(
-                        text = "Runs `codex login --device-auth` so you can verify in your browser with your ChatGPT Plus, Pro, or Team account.",
+                        text = "Opens in-app browser device verification for ChatGPT Plus, Pro, or Team. ChatGPT Free accounts must use an OpenAI API key below.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Button(
-                        onClick = onStartBrowserSignIn,
+                        onClick = { showInAppBrowserAuth = true },
                         enabled = isCodexReady && !isSaving,
                         shape = CircleShape,
                         modifier = Modifier
@@ -540,6 +560,29 @@ fun CodexLoginScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+
+            if (isCodexReady) {
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    TextButton(
+                        onClick = onStartBrowserSignIn,
+                        enabled = !isSaving,
+                        modifier = Modifier.defaultMinSize(minHeight = 44.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Terminal,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Terminal Login (Fallback)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 

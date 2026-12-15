@@ -141,7 +141,7 @@ fun DiagnosticsScreen(
                 title = {
                     Column {
                         Text(
-                            text = "Agya Diagnostics",
+                            text = "System Diagnostics",
                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis

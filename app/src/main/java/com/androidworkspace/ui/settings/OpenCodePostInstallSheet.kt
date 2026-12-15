@@ -83,6 +83,7 @@ fun OpenCodePostInstallSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var showApiForm by rememberSaveable { mutableStateOf(false) }
+    var showInAppBrowserAuth by rememberSaveable { mutableStateOf(false) }
     var selectedProviderId by rememberSaveable { mutableStateOf("anthropic") }
     var customProviderId by rememberSaveable { mutableStateOf("") }
     var apiKeyInput by remember { mutableStateOf("") }
@@ -129,6 +130,21 @@ fun OpenCodePostInstallSheet(
                 apiKeyError = err.message ?: "Verification failed."
             }
         }
+    }
+
+    if (showInAppBrowserAuth) {
+        com.androidworkspace.ui.components.InAppCliAuthSheet(
+            engine = com.androidworkspace.service.EngineType.OPENCODE,
+            onDismiss = { showInAppBrowserAuth = false },
+            onAuthCompleted = {
+                showInAppBrowserAuth = false
+                onApiKeyVerified("OAuth")
+            },
+            onOpenTerminalFallback = {
+                showInAppBrowserAuth = false
+                onChooseBrowserSignIn()
+            }
+        )
     }
 
     ModalBottomSheet(
@@ -191,18 +207,10 @@ fun OpenCodePostInstallSheet(
             if (!showApiForm) {
                 OpenCodeModeOptionCard(
                     icon = Icons.Default.Person,
-                    title = "Guest Mode",
-                    subtitle = "Run OpenCode immediately without signing in",
-                    badge = "Instant",
+                    title = "Continue as Guest",
+                    subtitle = "Use free built-in OpenCode models without signing in",
+                    badge = "Guest",
                     onClick = onChooseGuestMode
-                )
-
-                OpenCodeModeOptionCard(
-                    icon = Icons.Default.OpenInBrowser,
-                    title = "Sign In (Browser)",
-                    subtitle = "Run opencode auth login and verify in browser",
-                    badge = "OAuth",
-                    onClick = onChooseBrowserSignIn
                 )
 
                 OpenCodeModeOptionCard(
@@ -212,6 +220,30 @@ fun OpenCodePostInstallSheet(
                     badge = "Key",
                     onClick = { showApiForm = true }
                 )
+
+                OpenCodeModeOptionCard(
+                    icon = Icons.Default.OpenInBrowser,
+                    title = "Sign In",
+                    subtitle = "Authenticate with your provider account in your browser",
+                    badge = "OAuth",
+                    onClick = { showInAppBrowserAuth = true }
+                )
+
+                androidx.compose.foundation.layout.Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    androidx.compose.material3.TextButton(
+                        onClick = onChooseBrowserSignIn,
+                        modifier = androidx.compose.foundation.layout.defaultMinSize(minHeight = 44.dp)
+                    ) {
+                        Text(
+                            text = "Terminal Login (Fallback)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             } else {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),

@@ -77,6 +77,8 @@ object TerminalSessionManager {
     private val pendingLock = Any()
     @Volatile
     private var pendingWorkingDir: String? = null
+    @Volatile
+    private var cachedCliEngine: com.androidworkspace.service.EngineType? = null
     private val sessions = ConcurrentHashMap<TerminalSessionType, TerminalSession>()
     private val sessionTitles = ConcurrentHashMap<TerminalSessionType, String>()
 
@@ -139,10 +141,18 @@ object TerminalSessionManager {
         }
         val targetType = sessionType ?: if (sessions.isNotEmpty()) _sessionTypeFlow.value else null
         if (targetType != null) {
-            sessions[targetType]?.let { existing ->
-                if (existing.isRunning || activePendingDir == null) {
-                    selectExistingSession(targetType, existing)
-                    return existing
+            val activeEngine = AppSettings.getInstance(appContext).selectedEngine.value
+            val cliEngineChanged = targetType == TerminalSessionType.AGY_CLI &&
+                cachedCliEngine != null &&
+                cachedCliEngine != activeEngine
+            if (cliEngineChanged) {
+                sessions.remove(TerminalSessionType.AGY_CLI)?.finishIfRunning()
+            } else {
+                sessions[targetType]?.let { existing ->
+                    if (existing.isRunning || activePendingDir == null) {
+                        selectExistingSession(targetType, existing)
+                        return existing
+                    }
                 }
             }
         }
@@ -428,6 +438,9 @@ object TerminalSessionManager {
                     )
 
                     sessions[config.effectiveType] = session
+                    if (config.effectiveType == TerminalSessionType.AGY_CLI) {
+                        cachedCliEngine = AppSettings.getInstance(appContext).selectedEngine.value
+                    }
                     _sessionFlow.value = session
                     _currentSessionRunningFlow.value = true
                     _isRunningFlow.value = true
@@ -455,12 +468,20 @@ object TerminalSessionManager {
     fun switchSession(context: Context, sessionType: TerminalSessionType) {
         val appContext = context.applicationContext
         if (sessionType != TerminalSessionType.ALPINE_SHELL) {
-            sessions[sessionType]?.let { existing ->
-                selectExistingSession(sessionType, existing)
-                return
+            val activeEngine = AppSettings.getInstance(appContext).selectedEngine.value
+            val cliEngineChanged = sessionType == TerminalSessionType.AGY_CLI &&
+                cachedCliEngine != null &&
+                cachedCliEngine != activeEngine
+            if (cliEngineChanged) {
+                sessions.remove(TerminalSessionType.AGY_CLI)?.finishIfRunning()
+            } else {
+                sessions[sessionType]?.let { existing ->
+                    selectExistingSession(sessionType, existing)
+                    return
+                }
             }
             scope.launch {
-                createNewSessionAsync(appContext, sessionType, emptyList(), forceRestart = false)
+                createNewSessionAsync(appContext, sessionType, emptyList(), forceRestart = cliEngineChanged)
             }
             return
         }
@@ -533,6 +554,7 @@ object TerminalSessionManager {
         sessions.values.forEach { it.finishIfRunning() }
         sessions.clear()
         sessionTitles.clear()
+        cachedCliEngine = null
         _sessionFlow.value = null
         _currentSessionRunningFlow.value = false
         _isRunningFlow.value = false
