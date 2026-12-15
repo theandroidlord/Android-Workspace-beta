@@ -396,6 +396,7 @@ fun WorkspacesScreen(
                     color = MaterialTheme.colorScheme.primary
                 )
             }
+            val wsListReducedMotion = LocalReducedMotion.current
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
@@ -478,15 +479,14 @@ fun WorkspacesScreen(
             }
 
             // Workspace Folders List
-            val wsReducedMotion = LocalReducedMotion.current
             items(workspaces, key = { it.id }) { ws ->
                 WorkspaceItemCard(
                     modifier = Modifier
                         .padding(vertical = 2.dp)
                         .animateItem(
-                            fadeInSpec = AgyMotion.effectsDefaultSpec(wsReducedMotion),
-                            fadeOutSpec = AgyMotion.effectsDefaultSpec(wsReducedMotion),
-                            placementSpec = AgyMotion.spatialDefaultSpec(wsReducedMotion)
+                            fadeInSpec = AgyMotion.effectsDefaultSpec(wsListReducedMotion),
+                            fadeOutSpec = AgyMotion.effectsDefaultSpec(wsListReducedMotion),
+                            placementSpec = AgyMotion.spatialDefaultSpec(wsListReducedMotion)
                         ),
                     workspace = ws,
                     isActive = ws.path == activeWorkspacePath,
@@ -582,15 +582,14 @@ fun WorkspacesScreen(
                     }
                 }
             } else {
-                val convReducedMotion = LocalReducedMotion.current
                 items(conversations, key = { it.id }) { conv ->
                     ConversationCard(
                         modifier = Modifier
                             .padding(vertical = 2.dp)
                             .animateItem(
-                                fadeInSpec = AgyMotion.effectsDefaultSpec(convReducedMotion),
-                                fadeOutSpec = AgyMotion.effectsDefaultSpec(convReducedMotion),
-                                placementSpec = AgyMotion.spatialDefaultSpec(convReducedMotion)
+                                fadeInSpec = AgyMotion.effectsDefaultSpec(wsListReducedMotion),
+                                fadeOutSpec = AgyMotion.effectsDefaultSpec(wsListReducedMotion),
+                                placementSpec = AgyMotion.spatialDefaultSpec(wsListReducedMotion)
                             ),
                         conversation = conv,
                         onResume = { onResumeConversation(conv.id) },
