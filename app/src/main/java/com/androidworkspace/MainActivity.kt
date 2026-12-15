@@ -228,14 +228,34 @@ fun AppRoot(
     val setupCompleted by appSettings.setupCompleted.collectAsState()
     val alpineInstalled by appSettings.alpineInstalled.collectAsState()
     val glibcManager = remember { com.androidworkspace.runtime.GlibcSymlinkManager(context) }
-    var engineInstalled by remember { mutableStateOf(true) }
+    var anyEngineInstalled by remember { mutableStateOf(true) }
 
     // Reconcile disk state truth with preferences on startup and auto-sync bridging layer
     androidx.compose.runtime.LaunchedEffect(Unit) {
-        val (diskEngineInstalled, diskAlpineInstalled) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            glibcManager.isEngineInstalled() to alpineManager.isInstalled()
+        val (diskAnyEngineInstalled, diskAlpineInstalled) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val agya = glibcManager.isEngineInstalled()
+            val openCode = com.androidworkspace.runtime.OpenCodeInstallManager.getInstance(context).isInstalled()
+            val codex = com.androidworkspace.runtime.CodexInstallManager.getInstance(context).isInstalled()
+            val anyInstalled = agya || openCode || codex
+            if (appSettings.setupCompleted.value && anyInstalled) {
+                val selected = appSettings.selectedEngine.value
+                val activeInstalled = when (selected) {
+                    com.androidworkspace.service.EngineType.AGY -> agya
+                    com.androidworkspace.service.EngineType.OPENCODE -> openCode
+                    com.androidworkspace.service.EngineType.CODEX -> codex
+                }
+                if (!activeInstalled) {
+                    val fallback = when {
+                        codex -> com.androidworkspace.service.EngineType.CODEX
+                        openCode -> com.androidworkspace.service.EngineType.OPENCODE
+                        else -> com.androidworkspace.service.EngineType.AGY
+                    }
+                    appSettings.setSelectedEngine(fallback)
+                }
+            }
+            anyInstalled to alpineManager.isInstalled()
         }
-        engineInstalled = diskEngineInstalled
+        anyEngineInstalled = diskAnyEngineInstalled
         if (alpineInstalled != diskAlpineInstalled) {
             appSettings.setAlpineInstalled(diskAlpineInstalled)
         }
@@ -248,6 +268,41 @@ fun AppRoot(
     }
 
     var showTerminalFromSetup by rememberSaveable { mutableStateOf(false) }
+    var setupAuthWatchEngine by rememberSaveable { mutableStateOf<String?>(null) }
+    var setupCodexBaselineMtime by rememberSaveable { mutableStateOf(0L) }
+    var setupOpenCodeBaselineMtime by rememberSaveable { mutableStateOf(0L) }
+    var setupOpenCodeBaselineCount by rememberSaveable { mutableIntStateOf(0) }
+
+    LaunchedEffect(showTerminalFromSetup, setupAuthWatchEngine) {
+        val watchEngine = setupAuthWatchEngine ?: return@LaunchedEffect
+        if (!showTerminalFromSetup) return@LaunchedEffect
+        while (showTerminalFromSetup && setupAuthWatchEngine == watchEngine) {
+            kotlinx.coroutines.delay(1200L)
+            val detected = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                when (watchEngine) {
+                    com.androidworkspace.service.EngineType.CODEX.id -> {
+                        val mgr = com.androidworkspace.runtime.CodexAuthManager(context)
+                        val file = mgr.getAuthFile()
+                        val mtime = if (file.exists()) file.lastModified() else 0L
+                        mgr.hasCredentials() && mtime > setupCodexBaselineMtime
+                    }
+                    com.androidworkspace.service.EngineType.OPENCODE.id -> {
+                        val mgr = com.androidworkspace.runtime.OpenCodeAuthManager(context)
+                        val file = mgr.getAuthFile()
+                        val mtime = if (file.exists()) file.lastModified() else 0L
+                        val entries = mgr.listEntries()
+                        entries.isNotEmpty() && (mtime > setupOpenCodeBaselineMtime || entries.size > setupOpenCodeBaselineCount)
+                    }
+                    else -> false
+                }
+            }
+            if (detected) {
+                setupAuthWatchEngine = null
+                showTerminalFromSetup = false
+                setupViewModel.refreshExternalAuthStatus()
+            }
+        }
+    }
 
     if (!tosAccepted) {
         TosDialog(
@@ -256,24 +311,49 @@ fun AppRoot(
         )
     } else if (showTerminalFromSetup) {
         BackHandler {
+            setupAuthWatchEngine = null
             showTerminalFromSetup = false
         }
         RawTerminalScreen(
             viewModel = terminalViewModel,
             onBack = {
+                setupAuthWatchEngine = null
                 showTerminalFromSetup = false
             }
         )
-    } else if (!setupCompleted || !engineInstalled) {
-        // SetupScreen handles initial onboarding AND Thin-APK engine download if missing after upgrade
+    } else if (!setupCompleted || !anyEngineInstalled) {
+        // SetupScreen handles 4-step onboarding: Micro Linux -> Engine Select -> Auth -> Background Permission
         SetupScreen(
             viewModel = setupViewModel,
             onSetupComplete = {
-                engineInstalled = glibcManager.isEngineInstalled()
+                anyEngineInstalled = true
                 appSettings.setSetupCompleted(true)
+                settingsViewModel.refreshInstallStatus()
+                settingsViewModel.refreshOpenCodeStatus()
             },
             onOpenTerminal = {
+                setupAuthWatchEngine = null
                 terminalViewModel.switchSession(com.androidworkspace.ui.terminal.TerminalSessionType.AGY_CLI)
+                showTerminalFromSetup = true
+            },
+            onOpenAlpineCommand = { cmd ->
+                when (cmd) {
+                    com.androidworkspace.ui.terminal.AlpineQuickCommand.CODEX_LOGIN -> {
+                        val file = com.androidworkspace.runtime.CodexAuthManager(context).getAuthFile()
+                        setupCodexBaselineMtime = if (file.exists()) file.lastModified() else 0L
+                        setupAuthWatchEngine = com.androidworkspace.service.EngineType.CODEX.id
+                    }
+                    com.androidworkspace.ui.terminal.AlpineQuickCommand.OPENCODE_AUTH,
+                    com.androidworkspace.ui.terminal.AlpineQuickCommand.OPENCODE_AUTH_LOGIN -> {
+                        val mgr = com.androidworkspace.runtime.OpenCodeAuthManager(context)
+                        val file = mgr.getAuthFile()
+                        setupOpenCodeBaselineMtime = if (file.exists()) file.lastModified() else 0L
+                        setupOpenCodeBaselineCount = mgr.listEntries().size
+                        setupAuthWatchEngine = com.androidworkspace.service.EngineType.OPENCODE.id
+                    }
+                    else -> setupAuthWatchEngine = null
+                }
+                terminalViewModel.launchAlpineCommand(cmd)
                 showTerminalFromSetup = true
             }
         )

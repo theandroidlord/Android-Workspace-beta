@@ -34,8 +34,11 @@ import com.androidworkspace.service.UpdateInfo
 import com.androidworkspace.ui.terminal.TerminalSessionManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -339,8 +342,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     private val openCodeAuthManager = OpenCodeAuthManager(application)
     private val codexInstallManager = CodexInstallManager.getInstance(application)
     private val codexAuthManager = CodexAuthManager(application)
+    private val glibcManager = GlibcSymlinkManager(application)
     private val processManager by lazy {
-        AgyProcessManager(GlibcSymlinkManager(getApplication()), EnvironmentBootstrapper(getApplication()))
+        AgyProcessManager(glibcManager, EnvironmentBootstrapper(getApplication()))
     }
 
     val activeWorkspace: StateFlow<String> = appSettings.activeWorkspace
@@ -385,6 +389,20 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     private val _isAlpineInstalled = MutableStateFlow(false)
     val isAlpineInstalled: StateFlow<Boolean> = _isAlpineInstalled.asStateFlow()
+
+    private val _isAgyaInstalled = MutableStateFlow(false)
+    val isAgyaInstalled: StateFlow<Boolean> = _isAgyaInstalled.asStateFlow()
+
+    val isDownloadingAgya: StateFlow<Boolean> = combine(
+        updateManager.isChecking,
+        updateManager.isDownloading
+    ) { checking, downloading -> checking || downloading }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    val agyaDownloadProgress: StateFlow<Float> = updateManager.downloadProgress
+
+    private val _agyaDownloadError = MutableStateFlow<String?>(null)
+    val agyaDownloadError: StateFlow<String?> = _agyaDownloadError.asStateFlow()
 
     private val _isBatteryOptimizationIgnored = MutableStateFlow(checkBatteryOptimizationIgnored())
     val isBatteryOptimizationIgnored: StateFlow<Boolean> = _isBatteryOptimizationIgnored.asStateFlow()
@@ -629,11 +647,31 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             openCodeInstallManager.refreshStatus()
             codexInstallManager.refreshStatus()
-            val (ocEntries, codexPrev) = withContext(Dispatchers.IO) {
-                openCodeAuthManager.listEntries() to codexAuthManager.getMaskedPreview()
+            val (ocEntries, codexPrev, agyaReady) = withContext(Dispatchers.IO) {
+                Triple(
+                    openCodeAuthManager.listEntries(),
+                    codexAuthManager.getMaskedPreview(),
+                    glibcManager.isEngineInstalled()
+                )
             }
             _openCodeAuthEntries.value = ocEntries
             _codexAuthPreview.value = codexPrev
+            _isAgyaInstalled.value = agyaReady
+        }
+    }
+
+    fun installAgya(onComplete: (Boolean) -> Unit = {}) {
+        if (isDownloadingAgya.value) return
+        viewModelScope.launch {
+            _agyaDownloadError.value = null
+            val res = updateManager.ensureEngineInstalled()
+            val installed = withContext(Dispatchers.IO) { glibcManager.isEngineInstalled() }
+            _isAgyaInstalled.value = installed
+            if (res.isFailure) {
+                _agyaDownloadError.value = res.exceptionOrNull()?.message ?: "Failed to install Agya engine"
+            }
+            refreshStorageInfo()
+            onComplete(res.isSuccess && installed)
         }
     }
 
@@ -768,6 +806,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch(Dispatchers.IO) {
             val installed = alpineManager.isInstalled()
             _isAlpineInstalled.value = installed
+            _isAgyaInstalled.value = glibcManager.isEngineInstalled()
             if (appSettings.alpineInstalled.value != installed) {
                 appSettings.setAlpineInstalled(installed)
             }

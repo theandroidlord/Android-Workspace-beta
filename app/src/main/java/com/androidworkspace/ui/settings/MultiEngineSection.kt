@@ -137,6 +137,11 @@ fun MultiEngineSection(
     onSaveCodexApiKey: (String, (Result<Unit>) -> Unit) -> Unit = { _, cb -> cb(Result.success(Unit)) },
     onClearCodexAuth: ((Result<Unit>) -> Unit) -> Unit = { cb -> cb(Result.success(Unit)) },
     onOpenCodexLogin: () -> Unit = {},
+    isAgyaInstalled: Boolean = true,
+    isDownloadingAgya: Boolean = false,
+    agyaDownloadProgress: Float = 0f,
+    agyaDownloadError: String? = null,
+    onInstallAgya: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isDark = LocalIsDarkTheme.current
@@ -144,8 +149,8 @@ fun MultiEngineSection(
     var showRemoveConfirmDialog by rememberSaveable { mutableStateOf(false) }
     var showOpenCodePrivacyDialog by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(openCodeInstallState) {
-        if (openCodeInstallState is OpenCodeInstallState.Ready) {
+    LaunchedEffect(openCodeInstallState, isAgyaInstalled) {
+        if (openCodeInstallState is OpenCodeInstallState.Ready || isAgyaInstalled) {
             showInstallGuidance = false
         }
     }
@@ -159,12 +164,14 @@ fun MultiEngineSection(
         // 1. Active AI engine selector
         ActiveEngineSelectorCard(
             selectedEngine = selectedEngine,
+            isAgyaInstalled = isAgyaInstalled,
+            isDownloadingAgya = isDownloadingAgya,
             openCodeInstallState = openCodeInstallState,
             codexInstallState = codexInstallState,
             showInstallGuidance = showInstallGuidance,
             onSelectEngine = { engine ->
                 val isReady = when (engine) {
-                    EngineType.AGY -> true
+                    EngineType.AGY -> isAgyaInstalled
                     EngineType.OPENCODE -> openCodeInstallState is OpenCodeInstallState.Ready
                     EngineType.CODEX -> codexInstallState is CodexInstallState.Ready
                 }
@@ -174,6 +181,10 @@ fun MultiEngineSection(
                     showInstallGuidance = false
                     onSelectEngine(engine)
                 }
+            },
+            onInstallAgya = {
+                showInstallGuidance = false
+                onInstallAgya()
             },
             onInstallOpenCode = {
                 showInstallGuidance = false
@@ -188,9 +199,14 @@ fun MultiEngineSection(
         // 2. Agya built-in engine card
         AgyaEngineCard(
             isActive = selectedEngine == EngineType.AGY,
+            isInstalled = isAgyaInstalled,
+            isDownloading = isDownloadingAgya,
+            downloadProgress = agyaDownloadProgress,
+            errorMessage = agyaDownloadError,
             hasGoogleCredentials = hasGoogleCredentials,
             engineVersion = cachedEngineVersion,
             isDark = isDark,
+            onInstall = onInstallAgya,
             onOpenAuth = onOpenAgyaAuth
         )
 
@@ -313,10 +329,13 @@ fun MultiEngineSection(
 @Composable
 private fun ActiveEngineSelectorCard(
     selectedEngine: EngineType,
+    isAgyaInstalled: Boolean,
+    isDownloadingAgya: Boolean,
     openCodeInstallState: OpenCodeInstallState,
     codexInstallState: CodexInstallState,
     showInstallGuidance: Boolean,
     onSelectEngine: (EngineType) -> Unit,
+    onInstallAgya: () -> Unit,
     onInstallOpenCode: () -> Unit,
     onInstallCodex: () -> Unit
 ) {
@@ -368,7 +387,8 @@ private fun ActiveEngineSelectorCard(
             }
 
             AnimatedVisibility(
-                visible = (showInstallGuidance && (!isOpenCodeReady || !isCodexReady)) ||
+                visible = (showInstallGuidance && (!isAgyaInstalled || !isOpenCodeReady || !isCodexReady)) ||
+                    (selectedEngine == EngineType.AGY && !isAgyaInstalled) ||
                     (selectedEngine == EngineType.OPENCODE && !isOpenCodeReady) ||
                     (selectedEngine == EngineType.CODEX && !isCodexReady),
                 enter = expandVertically(AgyMotion.cardMorphIntSize()) + fadeIn(AgyMotion.subtleFadeSpec()),
@@ -391,6 +411,8 @@ private fun ActiveEngineSelectorCard(
                             modifier = Modifier.size(18.dp)
                         )
                         val guidanceText = when {
+                            !isAgyaInstalled && isDownloadingAgya ->
+                                "Agya is currently installing. You can select it once setup finishes."
                             !isOpenCodeReady && (openCodeInstallState is OpenCodeInstallState.Downloading ||
                                 openCodeInstallState is OpenCodeInstallState.Extracting) ->
                                 "OpenCode is currently installing. You can select it once setup finishes."
@@ -398,7 +420,7 @@ private fun ActiveEngineSelectorCard(
                                 codexInstallState is CodexInstallState.Extracting) ->
                                 "Codex is currently installing. You can select it once setup finishes."
                             else ->
-                                "Install the selected CLI runtime below before switching to it."
+                                "Install the selected engine runtime below before switching to it."
                         }
                         Text(
                             text = guidanceText,
@@ -406,7 +428,14 @@ private fun ActiveEngineSelectorCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f)
                         )
-                        if (!isOpenCodeReady && (openCodeInstallState is OpenCodeInstallState.NotInstalled ||
+                        if (!isAgyaInstalled && !isDownloadingAgya && selectedEngine == EngineType.AGY) {
+                            TextButton(
+                                onClick = onInstallAgya,
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                            ) {
+                                Text("Install")
+                            }
+                        } else if (!isOpenCodeReady && (openCodeInstallState is OpenCodeInstallState.NotInstalled ||
                             openCodeInstallState is OpenCodeInstallState.Error) &&
                             selectedEngine == EngineType.OPENCODE
                         ) {
@@ -437,9 +466,14 @@ private fun ActiveEngineSelectorCard(
 @Composable
 private fun AgyaEngineCard(
     isActive: Boolean,
+    isInstalled: Boolean,
+    isDownloading: Boolean,
+    downloadProgress: Float,
+    errorMessage: String?,
     hasGoogleCredentials: Boolean,
     engineVersion: String,
     isDark: Boolean,
+    onInstall: () -> Unit,
     onOpenAuth: () -> Unit
 ) {
     Surface(
@@ -450,6 +484,7 @@ private fun AgyaEngineCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .animateContentSize(animationSpec = AgyMotion.cardMorphIntSize())
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -501,84 +536,145 @@ private fun AgyaEngineCard(
                         }
                     }
                     Text(
-                        text = if (engineVersion.isNotBlank()) {
+                        text = if (isInstalled && engineVersion.isNotBlank()) {
                             "Built-in Antigravity CLI (v$engineVersion)"
                         } else {
-                            "Built-in Antigravity CLI"
+                            "Google Antigravity CLI"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
-                val successColor = semanticSuccessColor(isDark)
-                val successBg = semanticSuccessContainerColor(isDark)
-                val onSuccessBg = onSemanticSuccessContainerColor(isDark)
-                Surface(
-                    shape = CircleShape,
-                    color = successBg
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                if (isInstalled) {
+                    val successColor = semanticSuccessColor(isDark)
+                    val successBg = semanticSuccessContainerColor(isDark)
+                    val onSuccessBg = onSemanticSuccessContainerColor(isDark)
+                    Surface(
+                        shape = CircleShape,
+                        color = successBg
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.CheckCircle,
-                            contentDescription = null,
-                            tint = successColor,
-                            modifier = Modifier.size(14.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CheckCircle,
+                                contentDescription = null,
+                                tint = successColor,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Ready",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = onSuccessBg
+                            )
+                        }
+                    }
+                } else {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ) {
                         Text(
-                            text = "Ready",
+                            text = if (isDownloading) "Installing..." else "Not installed",
                             style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = onSuccessBg
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Icon(
-                    imageVector = if (hasGoogleCredentials) Icons.Default.CheckCircle else Icons.Default.Lock,
-                    contentDescription = null,
-                    tint = if (hasGoogleCredentials) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp)
-                )
+            if (isDownloading) {
+                if (downloadProgress > 0f) {
+                    LinearProgressIndicator(
+                        progress = { downloadProgress.coerceIn(0f, 1f) },
+                        strokeCap = StrokeCap.Round,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        strokeCap = StrokeCap.Round,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            if (!errorMessage.isNullOrBlank()) {
                 Text(
-                    text = if (hasGoogleCredentials) {
-                        "Google account signed in"
-                    } else {
-                        "Sign in with Google to use cloud models"
-                    },
+                    text = errorMessage,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f)
+                    color = MaterialTheme.colorScheme.error
                 )
             }
 
-            FilledTonalButton(
-                onClick = onOpenAuth,
-                shape = CircleShape,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Key,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = if (hasGoogleCredentials) "Re-authenticate Google" else "Sign In with Google",
-                    style = MaterialTheme.typography.labelMedium
-                )
+            if (!isInstalled) {
+                Button(
+                    onClick = onInstall,
+                    enabled = !isDownloading,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CloudDownload,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (isDownloading) "Installing Agya..." else "Install Agya",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = if (hasGoogleCredentials) Icons.Default.CheckCircle else Icons.Default.Lock,
+                        contentDescription = null,
+                        tint = if (hasGoogleCredentials) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = if (hasGoogleCredentials) {
+                            "Google account signed in"
+                        } else {
+                            "Sign in with Google to use cloud models"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                FilledTonalButton(
+                    onClick = onOpenAuth,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Key,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (hasGoogleCredentials) "Re-authenticate Google" else "Sign In with Google",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
             }
         }
     }

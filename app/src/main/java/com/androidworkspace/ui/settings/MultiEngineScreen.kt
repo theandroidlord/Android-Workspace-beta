@@ -81,6 +81,10 @@ fun MultiEngineScreen(
     val selectedEngine by settingsViewModel.selectedEngine.collectAsState()
     val hasGoogleCredentials by settingsViewModel.hasGoogleCredentials.collectAsState()
     val cachedEngineVersion by settingsViewModel.cachedEngineVersion.collectAsState()
+    val isAgyaInstalled by settingsViewModel.isAgyaInstalled.collectAsState()
+    val isDownloadingAgya by settingsViewModel.isDownloadingAgya.collectAsState()
+    val agyaDownloadProgress by settingsViewModel.agyaDownloadProgress.collectAsState()
+    val agyaDownloadError by settingsViewModel.agyaDownloadError.collectAsState()
     val openCodeModel by settingsViewModel.openCodeModel.collectAsState()
     val openCodeInstallState by settingsViewModel.openCodeInstallState.collectAsState()
     val openCodeAuthEntries by settingsViewModel.openCodeAuthEntries.collectAsState()
@@ -250,6 +254,19 @@ fun MultiEngineScreen(
                 selectedEngine = selectedEngine,
                 hasGoogleCredentials = hasGoogleCredentials,
                 cachedEngineVersion = cachedEngineVersion,
+                isAgyaInstalled = isAgyaInstalled,
+                isDownloadingAgya = isDownloadingAgya,
+                agyaDownloadProgress = agyaDownloadProgress,
+                agyaDownloadError = agyaDownloadError,
+                onInstallAgya = {
+                    settingsViewModel.installAgya { success ->
+                        scope.launch {
+                            snackbarHostState.showSnackbar(
+                                if (success) "Agya engine installed" else "Agya installation failed"
+                            )
+                        }
+                    }
+                },
                 openCodeModel = openCodeModel,
                 openCodeInstallState = openCodeInstallState,
                 onSelectEngine = { settingsViewModel.selectEngine(it) },

@@ -163,6 +163,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val isRefreshingOpenCodeModels: StateFlow<Boolean> = openCodeModelRepo.isRefreshing
     val openCodeModelError: StateFlow<String?> = openCodeModelRepo.lastError
     val codexInstallState: StateFlow<CodexInstallState> = codexInstallManager.installState
+    private val _isAgyaInstalled = MutableStateFlow(false)
+    val isAgyaInstalled: StateFlow<Boolean> = _isAgyaInstalled.asStateFlow()
     val engineSwitchState: StateFlow<StreamJsonManager.EngineSwitchState> = streamManager.engineSwitchState
     val activeWorkspace: StateFlow<String> = appSettings.activeWorkspace
     val showLoggerButton: StateFlow<Boolean> = appSettings.showLoggerButton
@@ -352,6 +354,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             appSettings.setupCompleted.collect { completed ->
+                val agyaReady = withContext(Dispatchers.IO) { glibcManager.isEngineInstalled() }
+                _isAgyaInstalled.value = agyaReady
                 if (appSettings.selectedEngine.value.isExternalCli) {
                     _isOfflineMode.value = false
                     return@collect
@@ -359,7 +363,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 val hasCreds = checkSavedCredentials()
                 val hasActiveConv = !streamManager.conversationId.value.isNullOrBlank()
                 _isOfflineMode.value = !hasCreds && !hasActiveConv
-                if (completed && hasCreds) {
+                if (completed && hasCreds && agyaReady) {
                     streamManager.ensureSessionStarted()
                     // Auto-refresh dynamic models when session starts
                     dynamicModelRepo.refreshModelsAndQuota()
@@ -368,6 +372,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             appSettings.selectedEngine.collect { engine ->
+                _isAgyaInstalled.value = withContext(Dispatchers.IO) { glibcManager.isEngineInstalled() }
                 if (engine.isExternalCli) {
                     _isOfflineMode.value = false
                 } else {
@@ -494,7 +499,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private fun isExternalCliInstalled(engine: EngineType): Boolean = when (engine) {
         EngineType.OPENCODE -> openCodeInstallManager.isInstalled()
         EngineType.CODEX -> codexInstallManager.isInstalled()
-        EngineType.AGY -> true
+        EngineType.AGY -> glibcManager.isEngineInstalled()
     }
 
     /**

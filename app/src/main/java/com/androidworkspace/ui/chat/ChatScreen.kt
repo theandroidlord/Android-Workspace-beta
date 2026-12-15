@@ -400,6 +400,7 @@ fun ChatScreen(
     val isRefreshingOpenCodeModels by viewModel.isRefreshingOpenCodeModels.collectAsState()
     val openCodeModelError by viewModel.openCodeModelError.collectAsState()
     val codexInstallState by viewModel.codexInstallState.collectAsState()
+    val isAgyaInstalled by viewModel.isAgyaInstalled.collectAsState()
     val engineSwitchPill by viewModel.engineSwitchPill.collectAsState()
 
     LaunchedEffect(engineSwitchPill) {
@@ -1737,12 +1738,12 @@ fun ChatScreen(
             }
 
             val isSelectedCliReady = when (selectedEngine) {
-                EngineType.AGY -> true
+                EngineType.AGY -> isAgyaInstalled
                 EngineType.OPENCODE -> openCodeInstallState is OpenCodeInstallState.Ready
                 EngineType.CODEX -> codexInstallState is com.androidworkspace.runtime.CodexInstallState.Ready
             }
             AnimatedVisibility(
-                visible = selectedEngine.isExternalCli && !isSelectedCliReady,
+                visible = !isSelectedCliReady,
                 enter = fadeIn(AgyMotion.subtleFadeSpec()) + expandVertically(AgyMotion.cardMorphIntSize()),
                 exit = fadeOut(AgyMotion.subtleFadeSpec()) + shrinkVertically(AgyMotion.cardMorphIntSize())
             ) {
@@ -1803,7 +1804,7 @@ fun ChatScreen(
                                     "Codex runtime is not installed yet."
                                 is CodexInstallState.Ready -> ""
                             }
-                            EngineType.AGY -> ""
+                            EngineType.AGY -> "Agya runtime is not installed yet."
                         }
                         Text(
                             text = cliBannerText,

@@ -663,7 +663,7 @@ class StreamJsonManager private constructor(
     private fun isExternalCliInstalled(engine: EngineType): Boolean = when (engine) {
         EngineType.OPENCODE -> OpenCodeInstallManager.getInstance(context).isInstalled()
         EngineType.CODEX -> CodexInstallManager.getInstance(context).isInstalled()
-        EngineType.AGY -> true
+        EngineType.AGY -> GlibcSymlinkManager(context).isEngineInstalled()
     }
 
     private fun modelHasEffort(model: String): Boolean =
