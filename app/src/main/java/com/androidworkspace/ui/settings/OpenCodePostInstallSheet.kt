@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -229,13 +230,13 @@ fun OpenCodePostInstallSheet(
                     onClick = { showInAppBrowserAuth = true }
                 )
 
-                androidx.compose.foundation.layout.Box(
+                Box(
                     modifier = Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.Center
                 ) {
                     androidx.compose.material3.TextButton(
                         onClick = onChooseBrowserSignIn,
-                        modifier = androidx.compose.foundation.layout.defaultMinSize(minHeight = 44.dp)
+                        modifier = Modifier.defaultMinSize(minHeight = 44.dp)
                     ) {
                         Text(
                             text = "Terminal Login (Fallback)",

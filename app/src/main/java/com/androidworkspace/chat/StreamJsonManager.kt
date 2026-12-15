@@ -3247,12 +3247,6 @@ class StreamJsonManager private constructor(
                             },
                             onError = onErr
                         )
-                        res.threadId?.takeIf { it.isNotBlank() }?.let { tid ->
-                            knownCodexThreadIds.add(tid)
-                            if (sessionGeneration.get() == generation && activeEngineType == EngineType.CODEX) {
-                                activeCodexThreadId = tid
-                            }
-                        }
                         turnUsage = res.usage
                         turnFinalResponse = res.finalResponse
                         turnIsError = res.isError
