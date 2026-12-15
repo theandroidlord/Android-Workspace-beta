@@ -1394,7 +1394,7 @@ fun SettingsScreen(
                         },
                         supportingContent = {
                             Text(
-                                text = "Add, toggle, remove, and OAuth sign-in to MCP servers",
+                                text = "Configure MCP servers for Antigravity, OpenCode, and Codex",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1432,7 +1432,7 @@ fun SettingsScreen(
                         },
                         supportingContent = {
                             Text(
-                                text = "Install, enable, disable, and uninstall CLI plugins",
+                                text = "Antigravity CLI plugins & marketplaces",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1470,7 +1470,7 @@ fun SettingsScreen(
                         },
                         supportingContent = {
                             Text(
-                                text = "View and edit GEMINI.md, rules, skills, and hooks.json",
+                                text = "Shared Skills & AGENTS.md, plus Antigravity Rules & Hooks",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

@@ -33,6 +33,7 @@ import com.androidworkspace.service.EngineUpdateManager
 import com.androidworkspace.service.UpdateInfo
 import com.androidworkspace.ui.terminal.TerminalSessionManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -86,7 +87,8 @@ data class EcosystemConfigItem(
     val path: String,
     val scope: String,
     val category: EcosystemConfigCategory,
-    val isManaged: Boolean = false
+    val isManaged: Boolean = false,
+    val compatibilityLabel: String = "Antigravity"
 )
 
 internal fun isValidEcosystemName(name: String): Boolean {
@@ -464,6 +466,11 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     val isMaintenanceInProgress: StateFlow<Boolean> = _isMaintenanceInProgress.asStateFlow()
 
     // --- Ecosystem: MCP Servers ---
+    private val mcpConfigManager = com.androidworkspace.runtime.McpConfigManager(application)
+
+    private val _mcpTargetEngine = MutableStateFlow(appSettings.selectedEngine.value)
+    val mcpTargetEngine: StateFlow<EngineType> = _mcpTargetEngine.asStateFlow()
+
     private val _mcpServers = MutableStateFlow<List<McpServerItem>>(emptyList())
     val mcpServers: StateFlow<List<McpServerItem>> = _mcpServers.asStateFlow()
 
@@ -1043,23 +1050,65 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         _mcpStatusMessage.update { null }
     }
 
-    fun loadMcpServers() {
-        if (_isLoadingMcp.value) return
-        viewModelScope.launch {
+    private var mcpLoadJob: Job? = null
+    private val mcpLoadSeq = java.util.concurrent.atomic.AtomicLong(0L)
+
+    fun selectMcpTargetEngine(engine: EngineType) {
+        _mcpTargetEngine.value = engine
+        _mcpServers.value = emptyList()
+        _mcpStatusMessage.update { null }
+        loadMcpServers(engine)
+    }
+
+    fun loadMcpServers(targetEngine: EngineType = _mcpTargetEngine.value) {
+        mcpLoadJob?.cancel()
+        val seq = mcpLoadSeq.incrementAndGet()
+        mcpLoadJob = viewModelScope.launch {
             _isLoadingMcp.update { true }
             _mcpStatusMessage.update { null }
             try {
-                val result = processManager.executeWithTimeout(30_000L, "mcp", "list")
-                if (result.exitCode == 0) {
-                    _mcpServers.update { parseMcpListOutput(result.stdout) }
+                if (targetEngine.isExternalCli) {
+                    val result = withContext(Dispatchers.IO) {
+                        mcpConfigManager.listServers(targetEngine)
+                    }
+                    if (mcpLoadSeq.get() != seq) return@launch
+                    if (result.isSuccess) {
+                        _mcpServers.update { result.getOrDefault(emptyList()) }
+                    } else {
+                        _mcpServers.update { emptyList() }
+                        _mcpStatusMessage.update {
+                            result.exceptionOrNull()?.message ?: "Failed to read ${targetEngine.displayName} MCP config"
+                        }
+                    }
                 } else {
-                    val err = result.stderr.ifBlank { result.stdout }.ifBlank { "Failed to list MCP servers (exit ${result.exitCode})" }
-                    _mcpStatusMessage.update { err }
+                    val isAgyInstalled = withContext(Dispatchers.IO) { glibcManager.isEngineInstalled() }
+                    if (mcpLoadSeq.get() != seq) return@launch
+                    if (!isAgyInstalled) {
+                        _mcpServers.update { emptyList() }
+                        _mcpStatusMessage.update {
+                            "Antigravity runtime is not installed. Switch tabs above to configure OpenCode or Codex MCP servers."
+                        }
+                        return@launch
+                    }
+                    val result = processManager.executeWithTimeout(30_000L, "mcp", "list")
+                    if (mcpLoadSeq.get() != seq) return@launch
+                    if (result.exitCode == 0) {
+                        _mcpServers.update { parseMcpListOutput(result.stdout) }
+                    } else {
+                        val err = result.stderr.ifBlank { result.stdout }.ifBlank { "Failed to list MCP servers (exit ${result.exitCode})" }
+                        _mcpStatusMessage.update { err }
+                    }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                _mcpStatusMessage.update { e.message ?: "Failed to list MCP servers" }
+                if (mcpLoadSeq.get() == seq) {
+                    _mcpStatusMessage.update { e.message ?: "Failed to list MCP servers" }
+                }
             } finally {
-                _isLoadingMcp.update { false }
+                if (mcpLoadSeq.get() == seq) {
+                    _isLoadingMcp.update { false }
+                }
             }
         }
     }
@@ -1070,6 +1119,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         commandOrUrl: String,
         extraArgs: String,
         envOrHeaders: List<Pair<String, String>>,
+        targetEngine: EngineType = _mcpTargetEngine.value,
+        syncAllInstalled: Boolean = false,
         onComplete: (Boolean) -> Unit = {}
     ) {
         val trimmedName = name.trim()
@@ -1106,37 +1157,85 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             _mcpActionInProgress.update { true }
             _mcpStatusMessage.update { null }
-            var success = false
+            var anySuccess = false
             try {
-                val cmdArgs = mutableListOf("mcp", "add", "-t", normalizedTransport)
-                for ((k, v) in envOrHeaders) {
-                    val key = k.trim()
-                    val value = v.trim()
-                    if (key.isEmpty()) continue
-                    if (normalizedTransport == "http") {
-                        cmdArgs.add("-H")
-                        cmdArgs.add("$key: $value")
-                    } else {
-                        cmdArgs.add("-e")
-                        cmdArgs.add("$key=$value")
+                val targets = withContext(Dispatchers.IO) {
+                    val list = linkedSetOf(targetEngine)
+                    if (syncAllInstalled) {
+                        if (glibcManager.isEngineInstalled()) list.add(EngineType.AGY)
+                        if (openCodeInstallManager.isInstalled()) list.add(EngineType.OPENCODE)
+                        if (codexInstallManager.isInstalled()) list.add(EngineType.CODEX)
                     }
-                }
-                cmdArgs.add(trimmedName)
-                if (normalizedTransport == "stdio") {
-                    cmdArgs.add("--")
-                }
-                cmdArgs.add(trimmedTarget)
-                if (parsedExtraArgs.isNotEmpty()) {
-                    cmdArgs.addAll(parsedExtraArgs)
+                    list.toList()
                 }
 
-                val result = processManager.executeWithTimeout(30_000L, *cmdArgs.toTypedArray())
-                if (result.exitCode == 0) {
-                    success = true
-                    _mcpStatusMessage.update { "Saved MCP server '$trimmedName'" }
+                val errors = mutableListOf<String>()
+                val succeededEngines = mutableListOf<String>()
+
+                for (engine in targets) {
+                    if (engine.isExternalCli) {
+                        val res = withContext(Dispatchers.IO) {
+                            mcpConfigManager.addServer(
+                                engine = engine,
+                                name = trimmedName,
+                                transport = normalizedTransport,
+                                commandOrUrl = trimmedTarget,
+                                extraArgs = parsedExtraArgs,
+                                envOrHeaders = envOrHeaders
+                            )
+                        }
+                        if (res.isSuccess) {
+                            succeededEngines.add(engine.displayName)
+                        } else {
+                            errors.add("${engine.displayName}: ${res.exceptionOrNull()?.message ?: "failed"}")
+                        }
+                    } else {
+                        val isAgyInstalled = withContext(Dispatchers.IO) { glibcManager.isEngineInstalled() }
+                        if (!isAgyInstalled) {
+                            errors.add("Antigravity: runtime not installed")
+                            continue
+                        }
+                        val cmdArgs = mutableListOf("mcp", "add", "-t", normalizedTransport)
+                        for ((k, v) in envOrHeaders) {
+                            val key = k.trim()
+                            val value = v.trim()
+                            if (key.isEmpty()) continue
+                            if (normalizedTransport == "http") {
+                                cmdArgs.add("-H")
+                                cmdArgs.add("$key: $value")
+                            } else {
+                                cmdArgs.add("-e")
+                                cmdArgs.add("$key=$value")
+                            }
+                        }
+                        cmdArgs.add(trimmedName)
+                        if (normalizedTransport == "stdio") {
+                            cmdArgs.add("--")
+                        }
+                        cmdArgs.add(trimmedTarget)
+                        if (parsedExtraArgs.isNotEmpty()) {
+                            cmdArgs.addAll(parsedExtraArgs)
+                        }
+
+                        val result = processManager.executeWithTimeout(30_000L, *cmdArgs.toTypedArray())
+                        if (result.exitCode == 0) {
+                            succeededEngines.add(engine.displayName)
+                        } else {
+                            val err = result.stderr.ifBlank { result.stdout }.ifBlank { "exit ${result.exitCode}" }
+                            errors.add("Antigravity: $err")
+                        }
+                    }
+                }
+
+                anySuccess = succeededEngines.isNotEmpty()
+                if (anySuccess) {
+                    val base = "Saved '$trimmedName' (${succeededEngines.joinToString(", ")})"
+                    _mcpStatusMessage.update {
+                        if (errors.isEmpty()) base else "$base • Partial errors: ${errors.joinToString("; ")}"
+                    }
                 } else {
                     _mcpStatusMessage.update {
-                        result.stderr.ifBlank { result.stdout }.ifBlank { "Failed to add MCP server (exit ${result.exitCode})" }
+                        errors.joinToString("; ").ifBlank { "Failed to add MCP server" }
                     }
                 }
             } catch (e: Exception) {
@@ -1144,14 +1243,14 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             } finally {
                 _mcpActionInProgress.update { false }
             }
-            if (success) {
-                loadMcpServers()
+            if (anySuccess) {
+                loadMcpServers(targetEngine)
             }
-            onComplete(success)
+            onComplete(anySuccess)
         }
     }
 
-    fun toggleMcpServer(name: String, enable: Boolean) {
+    fun toggleMcpServer(name: String, enable: Boolean, targetEngine: EngineType = _mcpTargetEngine.value) {
         val trimmedName = name.trim()
         if (!isValidEcosystemName(trimmedName)) {
             _mcpStatusMessage.update { "Invalid server name" }
@@ -1162,16 +1261,30 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             _mcpStatusMessage.update { null }
             var success = false
             try {
-                val subcommand = if (enable) "enable" else "disable"
-                val result = processManager.executeWithTimeout(20_000L, "mcp", subcommand, trimmedName)
-                if (result.exitCode == 0) {
-                    success = true
-                    _mcpServers.update { list ->
-                        list.map { if (it.name == trimmedName) it.copy(enabled = enable) else it }
+                if (targetEngine.isExternalCli) {
+                    val res = withContext(Dispatchers.IO) {
+                        mcpConfigManager.toggleServer(targetEngine, trimmedName, enable)
+                    }
+                    if (res.isSuccess) {
+                        success = true
+                        _mcpServers.update { list ->
+                            list.map { if (it.name == trimmedName) it.copy(enabled = enable) else it }
+                        }
+                    } else {
+                        _mcpStatusMessage.update { res.exceptionOrNull()?.message ?: "Failed to update '$trimmedName'" }
                     }
                 } else {
-                    _mcpStatusMessage.update {
-                        result.stderr.ifBlank { result.stdout }.ifBlank { "Failed to $subcommand '$trimmedName'" }
+                    val subcommand = if (enable) "enable" else "disable"
+                    val result = processManager.executeWithTimeout(20_000L, "mcp", subcommand, trimmedName)
+                    if (result.exitCode == 0) {
+                        success = true
+                        _mcpServers.update { list ->
+                            list.map { if (it.name == trimmedName) it.copy(enabled = enable) else it }
+                        }
+                    } else {
+                        _mcpStatusMessage.update {
+                            result.stderr.ifBlank { result.stdout }.ifBlank { "Failed to $subcommand '$trimmedName'" }
+                        }
                     }
                 }
             } catch (e: Exception) {
@@ -1180,12 +1293,12 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 _mcpActionInProgress.update { false }
             }
             if (success) {
-                loadMcpServers()
+                loadMcpServers(targetEngine)
             }
         }
     }
 
-    fun removeMcpServer(name: String) {
+    fun removeMcpServer(name: String, targetEngine: EngineType = _mcpTargetEngine.value) {
         val trimmedName = name.trim()
         if (!isValidEcosystemName(trimmedName)) {
             _mcpStatusMessage.update { "Invalid server name" }
@@ -1196,13 +1309,25 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             _mcpStatusMessage.update { null }
             var success = false
             try {
-                val result = processManager.executeWithTimeout(20_000L, "mcp", "remove", trimmedName)
-                if (result.exitCode == 0) {
-                    success = true
-                    _mcpStatusMessage.update { "Removed MCP server '$trimmedName'" }
+                if (targetEngine.isExternalCli) {
+                    val res = withContext(Dispatchers.IO) {
+                        mcpConfigManager.removeServer(targetEngine, trimmedName)
+                    }
+                    if (res.isSuccess) {
+                        success = true
+                        _mcpStatusMessage.update { "Removed MCP server '$trimmedName' from ${targetEngine.displayName}" }
+                    } else {
+                        _mcpStatusMessage.update { res.exceptionOrNull()?.message ?: "Failed to remove '$trimmedName'" }
+                    }
                 } else {
-                    _mcpStatusMessage.update {
-                        result.stderr.ifBlank { result.stdout }.ifBlank { "Failed to remove '$trimmedName'" }
+                    val result = processManager.executeWithTimeout(20_000L, "mcp", "remove", trimmedName)
+                    if (result.exitCode == 0) {
+                        success = true
+                        _mcpStatusMessage.update { "Removed MCP server '$trimmedName'" }
+                    } else {
+                        _mcpStatusMessage.update {
+                            result.stderr.ifBlank { result.stdout }.ifBlank { "Failed to remove '$trimmedName'" }
+                        }
                     }
                 }
             } catch (e: Exception) {
@@ -1211,7 +1336,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 _mcpActionInProgress.update { false }
             }
             if (success) {
-                loadMcpServers()
+                loadMcpServers(targetEngine)
             }
         }
     }
@@ -1222,8 +1347,13 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             AuthManager(getApplication()).launchCustomTab(candidateUrl)
             _mcpStatusMessage.update { "Opened browser for '${server.name}'. If the server requires a Bearer token, add it via Authorization header." }
         } else {
+            val hint = when (_mcpTargetEngine.value) {
+                EngineType.CODEX -> "Add an Authorization header or run 'codex mcp login ${server.name}' in Terminal."
+                EngineType.OPENCODE -> "Edit the server in opencode.json to add an Authorization header."
+                EngineType.AGY -> "Edit the server to add an Authorization header, or run 'agy mcp' in Terminal."
+            }
             _mcpStatusMessage.update {
-                "No valid HTTPS/localhost OAuth URL found for '${server.name}'. Edit the server to add an Authorization header, or run 'agy mcp' in Terminal."
+                "No valid HTTPS/localhost OAuth URL found for '${server.name}'. $hint"
             }
         }
     }
@@ -1242,6 +1372,14 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             _isLoadingPlugins.update { true }
             _pluginStatusMessage.update { null }
             try {
+                val isAgyInstalled = withContext(Dispatchers.IO) { glibcManager.isEngineInstalled() }
+                if (!isAgyInstalled) {
+                    _plugins.update { emptyList() }
+                    _pluginStatusMessage.update {
+                        "Plugins & marketplaces are Antigravity-only. Install Antigravity in Engine Hub to manage plugins."
+                    }
+                    return@launch
+                }
                 val result = processManager.executeWithTimeout(30_000L, "plugin", "list", "--json")
                 if (result.exitCode == 0) {
                     _plugins.update { parsePluginListJson(result.stdout) }
@@ -1270,6 +1408,11 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             _pluginStatusMessage.update { null }
             var success = false
             try {
+                val isAgyInstalled = withContext(Dispatchers.IO) { glibcManager.isEngineInstalled() }
+                if (!isAgyInstalled) {
+                    _pluginStatusMessage.update { "Install Antigravity in Engine Hub to install CLI plugins." }
+                    return@launch
+                }
                 val result = processManager.executeWithTimeout(60_000L, "plugin", "install", trimmedTarget)
                 if (result.exitCode == 0) {
                     success = true
@@ -1382,6 +1525,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 val items = withContext(Dispatchers.IO) {
                     val app = getApplication<Application>()
                     val homeDir = File(app.filesDir, "home")
+                    val alpineDir = com.androidworkspace.runtime.AlpineManager.getInstance(app).alpineDir
+                    val alpineRoot = File(alpineDir, "root")
                     val workspacePath = activeWorkspace.value
                     val workspaceDir = if (workspacePath.isNotBlank()) File(workspacePath) else null
                     val homeCanonical = runCatching { homeDir.canonicalPath }.getOrElse { homeDir.absolutePath }
@@ -1393,11 +1538,34 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                     val seenPaths = HashSet<String>()
                     val collected = mutableListOf<EcosystemConfigItem>()
 
+                    fun resolveCompatibility(canonical: String, category: EcosystemConfigCategory, fileName: String): String {
+                        val norm = canonical.replace('\\', '/')
+                        return when (category) {
+                            EcosystemConfigCategory.SKILL -> when {
+                                norm.contains("/.agents/skills/") -> "All Engines"
+                                norm.contains("/.codex/skills/") -> "Codex"
+                                norm.contains("/.config/opencode/skills/") -> "OpenCode"
+                                else -> "Antigravity"
+                            }
+                            EcosystemConfigCategory.RULE -> when {
+                                fileName.equals("AGENTS.md", ignoreCase = true) -> when {
+                                    norm.contains("/.codex/") -> "Codex"
+                                    norm.contains("/.config/opencode/") -> "OpenCode"
+                                    norm.contains("/.gemini/") -> "Antigravity"
+                                    else -> "All Engines"
+                                }
+                                else -> "Antigravity"
+                            }
+                            EcosystemConfigCategory.HOOK -> "Antigravity"
+                        }
+                    }
+
                     fun addIfUnique(
                         file: File,
                         displayName: String,
                         scope: String,
-                        category: EcosystemConfigCategory
+                        category: EcosystemConfigCategory,
+                        compatibilityOverride: String? = null
                     ) {
                         if (!file.exists() || !file.isFile) return
                         val canonical = runCatching { file.canonicalPath }.getOrNull() ?: return
@@ -1409,18 +1577,21 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                             path = canonical,
                             scope = scope,
                             category = category,
-                            isManaged = isManaged
+                            isManaged = isManaged,
+                            compatibilityLabel = compatibilityOverride
+                                ?: resolveCompatibility(canonical, category, file.name)
                         )
                     }
 
-                    fun scanSkillsDir(dir: File, scope: String) {
+                    fun scanSkillsDir(dir: File, scope: String, compatibilityOverride: String? = null) {
                         if (!dir.exists() || !dir.isDirectory) return
                         dir.listFiles()?.sortedBy { it.name }?.forEach { child ->
+                            if (child.name == ".system") return@forEach
                             if (child.isDirectory) {
                                 val skillMd = File(child, "SKILL.md")
-                                addIfUnique(skillMd, "${child.name}/SKILL.md", scope, EcosystemConfigCategory.SKILL)
+                                addIfUnique(skillMd, "${child.name}/SKILL.md", scope, EcosystemConfigCategory.SKILL, compatibilityOverride)
                             } else if (child.isFile && child.name.endsWith(".md", ignoreCase = true)) {
-                                addIfUnique(child, child.name, scope, EcosystemConfigCategory.SKILL)
+                                addIfUnique(child, child.name, scope, EcosystemConfigCategory.SKILL, compatibilityOverride)
                             }
                         }
                     }
@@ -1435,21 +1606,27 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                     }
 
                     if (scanWorkspace && workspaceDir != null) {
-                        scanSkillsDir(File(workspaceDir, ".gemini/skills"), "Workspace")
                         scanSkillsDir(File(workspaceDir, ".agents/skills"), "Workspace")
-                        addIfUnique(File(workspaceDir, "GEMINI.md"), "GEMINI.md", "Workspace", EcosystemConfigCategory.RULE)
+                        scanSkillsDir(File(workspaceDir, ".gemini/skills"), "Workspace")
                         addIfUnique(File(workspaceDir, "AGENTS.md"), "AGENTS.md", "Workspace", EcosystemConfigCategory.RULE)
+                        addIfUnique(File(workspaceDir, "GEMINI.md"), "GEMINI.md", "Workspace", EcosystemConfigCategory.RULE)
                         scanRulesDir(File(workspaceDir, ".gemini/rules"), "Workspace")
                         scanRulesDir(File(workspaceDir, ".agents/rules"), "Workspace")
                         addIfUnique(File(workspaceDir, ".gemini/hooks.json"), ".gemini/hooks.json", "Workspace", EcosystemConfigCategory.HOOK)
                         addIfUnique(File(workspaceDir, ".agents/hooks.json"), ".agents/hooks.json", "Workspace", EcosystemConfigCategory.HOOK)
                     }
 
-                    // Global paths
+                    // Global shared & engine-specific paths
+                    scanSkillsDir(File(homeDir, ".agents/skills"), "Global")
                     scanSkillsDir(File(homeDir, ".gemini/config/skills"), "Global")
                     scanSkillsDir(File(homeDir, ".gemini/antigravity-cli/skills"), "Global")
                     scanSkillsDir(File(homeDir, ".gemini/skills"), "Global")
-                    scanSkillsDir(File(homeDir, ".agents/skills"), "Global")
+                    if (alpineRoot.isDirectory) {
+                        scanSkillsDir(File(alpineRoot, ".codex/skills"), "Global")
+                        scanSkillsDir(File(alpineRoot, ".config/opencode/skills"), "Global")
+                    }
+                    addIfUnique(File(homeDir, ".agents/AGENTS.md"), "AGENTS.md", "Global", EcosystemConfigCategory.RULE)
+                    addIfUnique(File(homeDir, "AGENTS.md"), "AGENTS.md", "Global", EcosystemConfigCategory.RULE)
                     addIfUnique(File(homeDir, ".gemini/config/GEMINI.md"), "GEMINI.md", "Global", EcosystemConfigCategory.RULE)
                     addIfUnique(File(homeDir, ".gemini/config/AGENTS.md"), "AGENTS.md", "Global", EcosystemConfigCategory.RULE)
                     addIfUnique(File(homeDir, ".gemini/GEMINI.md"), "GEMINI.md", "Global", EcosystemConfigCategory.RULE)
@@ -1512,6 +1689,13 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                     require(isAllowed) { "Path traversal rejected" }
                     file.parentFile?.mkdirs()
                     file.writeText(content)
+                    if (file.name.equals("AGENTS.md", ignoreCase = true)) {
+                        val app = getApplication<Application>()
+                        com.androidworkspace.runtime.PortableEcosystemBridge.syncGlobalAgentsMd(
+                            homeDir = File(app.filesDir, "home"),
+                            alpineDir = com.androidworkspace.runtime.AlpineManager.getInstance(app).alpineDir
+                        )
+                    }
                 }
             }
             if (result.isSuccess) {
@@ -1561,16 +1745,15 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                     val rootDir = if (effectiveWorkspaceScope) File(workspacePath) else homeDir
                     val scopeLabel = if (effectiveWorkspaceScope) "Workspace" else "Global"
 
+                    val alpineDir = com.androidworkspace.runtime.AlpineManager.getInstance(getApplication()).alpineDir
                     val targetFile: File
                     val displayName: String
+                    val compatibilityLabel: String
 
                     when (category) {
                         EcosystemConfigCategory.SKILL -> {
-                            val baseDir = if (effectiveWorkspaceScope) {
-                                File(rootDir, ".agents/skills")
-                            } else {
-                                File(rootDir, ".gemini/config/skills")
-                            }
+                            // Canonical portable path shared across Antigravity, OpenCode, and Codex
+                            val baseDir = File(rootDir, ".agents/skills")
                             baseDir.mkdirs()
                             val skillDir = resolveSafeChildFile(baseDir, rawName)
                                 ?: throw IllegalArgumentException("Invalid skill name")
@@ -1579,21 +1762,35 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                             skillFile.parentFile?.mkdirs()
                             targetFile = skillFile
                             displayName = "${skillDir.name}/SKILL.md"
+                            compatibilityLabel = "All Engines"
                         }
                         EcosystemConfigCategory.RULE -> {
-                            val baseDir = if (effectiveWorkspaceScope) {
-                                File(rootDir, ".agents/rules")
+                            val trimmedRuleName = rawName.trim()
+                            if (trimmedRuleName.equals("AGENTS.md", ignoreCase = true) ||
+                                trimmedRuleName.equals("AGENTS", ignoreCase = true)
+                            ) {
+                                val baseDir = if (effectiveWorkspaceScope) rootDir else File(rootDir, ".agents")
+                                baseDir.mkdirs()
+                                targetFile = resolveSafeChildFile(baseDir, "AGENTS.md")
+                                    ?: throw IllegalArgumentException("Invalid AGENTS.md path")
+                                displayName = "AGENTS.md"
+                                compatibilityLabel = "All Engines"
                             } else {
-                                File(rootDir, ".gemini/config/rules")
+                                val baseDir = if (effectiveWorkspaceScope) {
+                                    File(rootDir, ".agents/rules")
+                                } else {
+                                    File(rootDir, ".gemini/config/rules")
+                                }
+                                baseDir.mkdirs()
+                                val fileName = trimmedRuleName.let {
+                                    if (it.endsWith(".md", ignoreCase = true)) it else "$it.md"
+                                }
+                                targetFile = resolveSafeChildFile(baseDir, fileName)
+                                    ?: throw IllegalArgumentException("Invalid rule name")
+                                targetFile.parentFile?.mkdirs()
+                                displayName = targetFile.name
+                                compatibilityLabel = "Antigravity"
                             }
-                            baseDir.mkdirs()
-                            val fileName = rawName.trim().let {
-                                if (it.endsWith(".md", ignoreCase = true)) it else "$it.md"
-                            }
-                            targetFile = resolveSafeChildFile(baseDir, fileName)
-                                ?: throw IllegalArgumentException("Invalid rule name")
-                            targetFile.parentFile?.mkdirs()
-                            displayName = targetFile.name
                         }
                         EcosystemConfigCategory.HOOK -> {
                             val baseDir = if (effectiveWorkspaceScope) {
@@ -1606,10 +1803,14 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                                 ?: throw IllegalArgumentException("Invalid hooks file path")
                             targetFile.parentFile?.mkdirs()
                             displayName = if (effectiveWorkspaceScope) ".agents/hooks.json" else ".gemini/config/hooks.json"
+                            compatibilityLabel = "Antigravity"
                         }
                     }
 
                     targetFile.writeText(initialContent)
+                    if (targetFile.name.equals("AGENTS.md", ignoreCase = true) && !effectiveWorkspaceScope) {
+                        com.androidworkspace.runtime.PortableEcosystemBridge.syncGlobalAgentsMd(homeDir, alpineDir)
+                    }
                     val isManaged = category == EcosystemConfigCategory.RULE &&
                         (targetFile.name == "progress-narration.md" || targetFile.name == "alpine-environment.md")
                     EcosystemConfigItem(
@@ -1617,7 +1818,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                         path = targetFile.canonicalPath,
                         scope = scopeLabel,
                         category = category,
-                        isManaged = isManaged
+                        isManaged = isManaged,
+                        compatibilityLabel = compatibilityLabel
                     )
                 }
             }
@@ -1659,6 +1861,13 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                             parent.delete()
                         }
                     }
+                    if (file.name.equals("AGENTS.md", ignoreCase = true)) {
+                        val app = getApplication<Application>()
+                        com.androidworkspace.runtime.PortableEcosystemBridge.syncGlobalAgentsMd(
+                            homeDir = File(app.filesDir, "home"),
+                            alpineDir = com.androidworkspace.runtime.AlpineManager.getInstance(app).alpineDir
+                        )
+                    }
                 }
             }
             if (result.isSuccess) {
@@ -1674,7 +1883,14 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun allowedConfigRoots(): List<File> {
-        val roots = mutableListOf(File(getApplication<Application>().filesDir, "home"))
+        val app = getApplication<Application>()
+        val alpineDir = com.androidworkspace.runtime.AlpineManager.getInstance(app).alpineDir
+        val roots = mutableListOf(
+            File(app.filesDir, "home"),
+            File(alpineDir, "root/.agents"),
+            File(alpineDir, "root/.codex"),
+            File(alpineDir, "root/.config/opencode")
+        )
         val ws = activeWorkspace.value
         if (ws.isNotBlank()) {
             roots.add(File(ws))
