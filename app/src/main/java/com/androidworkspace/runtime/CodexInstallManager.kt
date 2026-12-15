@@ -113,7 +113,17 @@ class CodexInstallManager private constructor(private val context: Context) {
         refreshStatusSync()
     }
 
-    fun getGuestBinaryPath(): String = "/usr/local/bin/codex"
+    fun getGuestBinaryPath(): String {
+        val bin = getHostBinaryFile()
+        if (bin.exists() && bin.isFile && bin.length() > 0L) {
+            return "/usr/local/bin/codex"
+        }
+        val npmBin = File(alpineManager.alpineDir, "usr/local/lib/node_modules/@openai/codex/bin/codex.js")
+        if (npmBin.exists() && npmBin.isFile) {
+            return "/usr/local/lib/node_modules/@openai/codex/bin/codex.js"
+        }
+        return "/usr/local/bin/codex"
+    }
 
     fun getHostBinaryFile(): File = File(alpineManager.alpineDir, "usr/local/bin/codex")
 

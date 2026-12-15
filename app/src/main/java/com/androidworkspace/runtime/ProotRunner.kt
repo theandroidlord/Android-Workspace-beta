@@ -112,6 +112,9 @@ object ProotRunner {
     ): List<String> {
         val bootstrapper = EnvironmentBootstrapper(context)
         val resolvFile = File(bootstrapper.glibcEtcDir, "resolv.conf")
+        val hostsFile = File(bootstrapper.glibcEtcDir, "hosts")
+        val nsswitchFile = File(bootstrapper.glibcEtcDir, "nsswitch.conf")
+        val certFile = bootstrapper.certFile
         val homeDir = bootstrapper.homeDir
 
         val canonicalWork: File? = if (workingDir.isNotBlank() && workingDir != "/root") {
@@ -240,6 +243,22 @@ object ProotRunner {
             args.add("-b")
             args.add("${resolvFile.absolutePath}:/etc/resolv.conf")
         }
+        if (hostsFile.exists()) {
+            args.add("-b")
+            args.add("${hostsFile.absolutePath}:/etc/hosts")
+        }
+        if (nsswitchFile.exists()) {
+            args.add("-b")
+            args.add("${nsswitchFile.absolutePath}:/etc/nsswitch.conf")
+        }
+        if (certFile.exists()) {
+            args.add("-b")
+            args.add("${certFile.absolutePath}:/etc/ssl/cert.pem")
+            args.add("-b")
+            args.add("${certFile.absolutePath}:/etc/ssl/certs/ca-certificates.crt")
+            args.add("-b")
+            args.add("${certFile.absolutePath}:/etc/pki/tls/certs/ca-bundle.crt")
+        }
 
         if (homeDir.exists()) {
             args.add("-b")
@@ -292,13 +311,15 @@ object ProotRunner {
             "PROOT_NO_SECCOMP" to "1",
             "PROOT_L2S_DIR" to l2sDir.absolutePath,
             "AGYA_IN_PROOT" to "1",
+            "GODEBUG" to "netdns=go",
             "HOME" to "/root",
             "TMPDIR" to "/tmp",
-            "PATH" to "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/system/bin",
+            "PATH" to "/usr/local/sbin:/usr/local/bin:/root/.local/bin:/root/.npm-global/bin:/root/.cargo/bin:/usr/sbin:/usr/bin:/sbin:/bin:/system/bin",
             "TERM" to "xterm-256color",
             "COLORTERM" to "truecolor",
             "LANG" to "C.UTF-8",
             "SSL_CERT_FILE" to "/etc/ssl/cert.pem",
+            "SSL_CERT_DIR" to "/etc/ssl/certs",
             "NODE_EXTRA_CA_CERTS" to "/etc/ssl/cert.pem"
         )
 

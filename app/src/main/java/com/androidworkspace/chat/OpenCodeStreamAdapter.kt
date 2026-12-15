@@ -415,6 +415,12 @@ class OpenCodeStreamAdapter(private val context: Context) {
         model: String,
         workingDir: String
     ): ProcessBuilder {
+        val prootBin = ProotRunner.getProotBinary(context)
+        if (!prootBin.exists() || !prootBin.canExecute()) {
+            error("PRoot runtime binary is missing or not executable.")
+        }
+        val bootstrapper = EnvironmentBootstrapper(context)
+        bootstrapper.setupFilesystem().getOrThrow()
         val alpineManager = AlpineManager.getInstance(context)
         alpineManager.ensureRootfsConfigured()
 
@@ -432,8 +438,14 @@ class OpenCodeStreamAdapter(private val context: Context) {
 
         val pb = ProcessBuilder(fullCommand)
         pb.directory(ProotRunner.getProotTmpDir(context))
+        runCatching {
+            val devNull = File("/dev/null")
+            if (devNull.exists()) {
+                pb.redirectInput(devNull)
+            }
+        }
         val env = pb.environment()
-        EnvironmentBootstrapper(context).clearedVars.forEach { env.remove(it) }
+        bootstrapper.clearedVars.forEach { env.remove(it) }
         env.remove("LD_LIBRARY_PATH")
         for ((k, v) in prootEnv) {
             env[k] = v

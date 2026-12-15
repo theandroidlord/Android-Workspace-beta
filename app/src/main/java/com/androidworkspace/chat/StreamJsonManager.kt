@@ -25,6 +25,7 @@ import com.androidworkspace.service.AppSettings
 import com.androidworkspace.service.ChatLogger
 import com.androidworkspace.service.ConversationManager
 import com.androidworkspace.service.EngineType
+import com.androidworkspace.service.SafUriUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -3156,6 +3157,15 @@ class StreamJsonManager private constructor(
             val appSettings = AppSettings.getInstance(context)
             val model = appSettings.modelForEngine(engine)
             val workspacePath = appSettings.activeWorkspace.value
+            val isExternalStorageWorkspace = workspacePath.startsWith("/storage/") ||
+                workspacePath.startsWith("/sdcard") ||
+                workspacePath.startsWith("/mnt/sdcard")
+            if (isExternalStorageWorkspace && !SafUriUtils.hasAllFilesAccess(context)) {
+                val msg = "All Files Access is required for ${engine.displayName} to read/write files in $workspacePath. Grant permission in Workspaces or Android Settings."
+                addSystemNotice(msg, isError = true)
+                setGeneratingState(false, "Storage permission required")
+                return Result.failure(IllegalStateException(msg))
+            }
             val workingDir = File(workspacePath).let { dir ->
                 if (!dir.exists()) runCatching { dir.mkdirs() }
                 if (dir.exists() && dir.isDirectory) dir else bootstrapper.homeDir
