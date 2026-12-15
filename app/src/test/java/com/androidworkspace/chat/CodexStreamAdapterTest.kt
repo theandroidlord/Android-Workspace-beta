@@ -12,13 +12,33 @@ class CodexStreamAdapterTest {
     fun testBuildExecArgs_newAndResume() {
         val newArgs = CodexStreamAdapter.buildExecArgs("fix bug", threadId = null, model = "o3")
         assertEquals(
-            listOf("/usr/local/bin/codex", "exec", "--json", "--full-auto", "--model", "o3", "fix bug"),
+            listOf(
+                "/usr/local/bin/codex",
+                "exec",
+                "--json",
+                "--dangerously-bypass-approvals-and-sandbox",
+                "--skip-git-repo-check",
+                "--model",
+                "o3",
+                "--",
+                "fix bug"
+            ),
             newArgs
         )
 
-        val resumeArgs = CodexStreamAdapter.buildExecArgs("continue", threadId = "0199a213", model = "")
+        val resumeArgs = CodexStreamAdapter.buildExecArgs("-continue", threadId = "0199a213", model = "")
         assertEquals(
-            listOf("/usr/local/bin/codex", "exec", "resume", "0199a213", "--json", "--full-auto", "continue"),
+            listOf(
+                "/usr/local/bin/codex",
+                "exec",
+                "--json",
+                "--dangerously-bypass-approvals-and-sandbox",
+                "--skip-git-repo-check",
+                "resume",
+                "0199a213",
+                "--",
+                "-continue"
+            ),
             resumeArgs
         )
     }

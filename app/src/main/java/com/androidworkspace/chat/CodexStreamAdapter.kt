@@ -67,7 +67,7 @@ data class CodexTurnResult(
 )
 
 /**
- * Streams and parses `codex exec --json --full-auto` inside Alpine PRoot.
+ * Streams and parses `codex exec --json` inside Alpine PRoot.
  * Stderr is read separately so diagnostic lines never corrupt the stdout JSONL stream.
  */
 class CodexStreamAdapter(private val context: Context) {
@@ -81,18 +81,23 @@ class CodexStreamAdapter(private val context: Context) {
             threadId: String? = null,
             model: String = ""
         ): List<String> {
-            val args = mutableListOf("/usr/local/bin/codex", "exec")
-            if (!threadId.isNullOrBlank()) {
-                args.add("resume")
-                args.add(threadId.trim())
-            }
-            args.add("--json")
-            args.add("--full-auto")
+            val args = mutableListOf(
+                "/usr/local/bin/codex",
+                "exec",
+                "--json",
+                "--dangerously-bypass-approvals-and-sandbox",
+                "--skip-git-repo-check"
+            )
             val trimmedModel = model.trim()
             if (trimmedModel.isNotEmpty()) {
                 args.add("--model")
                 args.add(trimmedModel)
             }
+            if (!threadId.isNullOrBlank()) {
+                args.add("resume")
+                args.add(threadId.trim())
+            }
+            args.add("--")
             args.add(prompt)
             return args
         }
