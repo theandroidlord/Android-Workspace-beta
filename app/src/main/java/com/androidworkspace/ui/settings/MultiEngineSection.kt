@@ -99,8 +99,8 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 private val FirstGroupShape = RoundedCornerShape(
-    topStart = 20.dp,
-    topEnd = 20.dp,
+    topStart = 24.dp,
+    topEnd = 24.dp,
     bottomStart = 6.dp,
     bottomEnd = 6.dp
 )
@@ -108,8 +108,8 @@ private val MiddleGroupShape = RoundedCornerShape(6.dp)
 private val LastGroupShape = RoundedCornerShape(
     topStart = 6.dp,
     topEnd = 6.dp,
-    bottomStart = 20.dp,
-    bottomEnd = 20.dp
+    bottomStart = 24.dp,
+    bottomEnd = 24.dp
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -212,6 +212,7 @@ fun MultiEngineSection(
 
         // 3. OpenCode CLI runtime card
         OpenCodeRuntimeCard(
+            isActive = selectedEngine == EngineType.OPENCODE,
             openCodeInstallState = openCodeInstallState,
             openCodeModel = openCodeModel,
             isDark = isDark,
@@ -225,6 +226,7 @@ fun MultiEngineSection(
 
         // 4. Codex CLI runtime card
         SimpleCliRuntimeCard(
+            isActive = selectedEngine == EngineType.CODEX,
             icon = Icons.Default.Terminal,
             title = "Codex",
             subtitle = "OpenAI coding agent (codex exec --json)",
@@ -377,7 +379,8 @@ private fun ActiveEngineSelectorCard(
                         icon = {
                             com.androidworkspace.ui.components.EngineLogo(
                                 engine = engine,
-                                size = 16.dp
+                                size = 16.dp,
+                                contentDescription = null
                             )
                         },
                         modifier = Modifier.defaultMinSize(minHeight = 48.dp)
@@ -607,25 +610,48 @@ private fun AgyaEngineCard(
             }
 
             if (!isInstalled) {
-                Button(
-                    onClick = onInstall,
-                    enabled = !isDownloading,
-                    shape = CircleShape,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.CloudDownload,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = if (isDownloading) "Installing Antigravity..." else "Install Antigravity",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                if (isActive) {
+                    Button(
+                        onClick = onInstall,
+                        enabled = !isDownloading,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CloudDownload,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (isDownloading) "Installing Antigravity..." else "Install Antigravity",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                } else {
+                    FilledTonalButton(
+                        onClick = onInstall,
+                        enabled = !isDownloading,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CloudDownload,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (isDownloading) "Installing Antigravity..." else "Install Antigravity",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             } else {
                 Row(
@@ -676,6 +702,7 @@ private fun AgyaEngineCard(
 
 @Composable
 private fun OpenCodeRuntimeCard(
+    isActive: Boolean,
     openCodeInstallState: OpenCodeInstallState,
     openCodeModel: String,
     isDark: Boolean,
@@ -705,15 +732,35 @@ private fun OpenCodeRuntimeCard(
             ) {
                 com.androidworkspace.ui.components.EngineLogo(
                     engine = EngineType.OPENCODE,
-                    size = 26.dp
+                    size = 26.dp,
+                    contentDescription = null
                 )
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "OpenCode CLI runtime",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "OpenCode CLI runtime",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (isActive) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Text(
+                                    text = "Active",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
                     Text(
                         text = "Local coding agent executed inside Alpine Linux",
                         style = MaterialTheme.typography.bodySmall,
@@ -729,23 +776,44 @@ private fun OpenCodeRuntimeCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Button(
-                        onClick = onInstallOpenCode,
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = 48.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.CloudDownload,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Install OpenCode",
-                            style = MaterialTheme.typography.labelLarge
-                        )
+                    if (isActive) {
+                        Button(
+                            onClick = onInstallOpenCode,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CloudDownload,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Install OpenCode",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    } else {
+                        FilledTonalButton(
+                            onClick = onInstallOpenCode,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CloudDownload,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Install OpenCode",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
                     }
                 }
 
@@ -1115,23 +1183,44 @@ private fun OpenCodeRuntimeCard(
                         }
                     }
 
-                    Button(
-                        onClick = onInstallOpenCode,
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = 48.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Retry install",
-                            style = MaterialTheme.typography.labelLarge
-                        )
+                    if (isActive) {
+                        Button(
+                            onClick = onInstallOpenCode,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Retry install",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    } else {
+                        FilledTonalButton(
+                            onClick = onInstallOpenCode,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Retry install",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
                     }
                 }
             }
@@ -1141,6 +1230,7 @@ private fun OpenCodeRuntimeCard(
 
 @Composable
 private fun SimpleCliRuntimeCard(
+    isActive: Boolean,
     icon: ImageVector,
     title: String,
     subtitle: String,
@@ -1187,15 +1277,35 @@ private fun SimpleCliRuntimeCard(
             ) {
                 com.androidworkspace.ui.components.EngineLogo(
                     engine = EngineType.CODEX,
-                    size = 26.dp
+                    size = 26.dp,
+                    contentDescription = null
                 )
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (isActive) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Text(
+                                    text = "Active",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.bodySmall,
@@ -1248,20 +1358,38 @@ private fun SimpleCliRuntimeCard(
                         color = MaterialTheme.colorScheme.error
                     )
                 }
-                Button(
-                    onClick = onInstall,
-                    shape = CircleShape,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.CloudDownload,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(if (errorMessage != null) "Retry install" else "Install $title")
+                if (isActive) {
+                    Button(
+                        onClick = onInstall,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CloudDownload,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(if (errorMessage != null) "Retry install" else "Install $title")
+                    }
+                } else {
+                    FilledTonalButton(
+                        onClick = onInstall,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CloudDownload,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(if (errorMessage != null) "Retry install" else "Install $title")
+                    }
                 }
             } else {
                 OutlinedTextField(
@@ -1270,6 +1398,7 @@ private fun SimpleCliRuntimeCard(
                     label = { Text("Default model (optional)") },
                     placeholder = { Text(modelPlaceholder) },
                     singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(
                         onDone = {

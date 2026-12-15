@@ -45,6 +45,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -109,6 +110,9 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -117,6 +121,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -312,14 +317,19 @@ fun SetupScreen(
             Spacer(modifier = Modifier.height(if (isLandscape) 8.dp else 16.dp))
 
             val reducedMotion = LocalReducedMotion.current
+            val stageSpatialSpec = AgyMotion.spatialDefaultSpec<IntOffset>(reducedMotion)
+            val stageEffectsSpec = AgyMotion.effectsDefaultSpec<Float>(reducedMotion)
             AnimatedContent(
                 targetState = stage,
                 transitionSpec = {
                     if (reducedMotion) {
                         EnterTransition.None togetherWith ExitTransition.None
                     } else {
-                        (slideInHorizontally { width -> width / 2 } + fadeIn()) togetherWith
-                            (slideOutHorizontally { width -> -width / 2 } + fadeOut())
+                        val direction = if (targetState.ordinal >= initialState.ordinal) 1 else -1
+                        (slideInHorizontally(animationSpec = stageSpatialSpec) { width -> (width / 2) * direction } +
+                            fadeIn(stageEffectsSpec)) togetherWith
+                            (slideOutHorizontally(animationSpec = stageSpatialSpec) { width -> (-width / 2) * direction } +
+                                fadeOut(stageEffectsSpec))
                     }
                 },
                 label = "setup_stage_transition"
@@ -435,6 +445,7 @@ fun SetupScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AlpineSetupCard(
     state: AlpineInstallState,
@@ -443,9 +454,9 @@ private fun AlpineSetupCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(28.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(
             modifier = Modifier
@@ -477,9 +488,12 @@ private fun AlpineSetupCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.height(14.dp))
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(bottom = 18.dp)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 18.dp)
                     ) {
                         SetupInfoChip("Rootless")
                         SetupInfoChip("~3.8 MB")
@@ -733,9 +747,9 @@ private fun EngineSelectionCard(
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(28.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(
             modifier = Modifier
@@ -950,7 +964,18 @@ private fun SetupEngineOptionTile(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
-            .clickable(enabled = !isInstalling, onClick = onClick)
+            .selectable(
+                selected = isSelected,
+                enabled = !isInstalling,
+                role = Role.RadioButton,
+                onClick = onClick
+            )
+            .semantics {
+                stateDescription = buildString {
+                    append(if (isSelected) "Selected" else "Not selected")
+                    if (isInstalled) append(", Installed")
+                }
+            }
     ) {
         Column(
             modifier = Modifier
@@ -1050,6 +1075,7 @@ private fun SetupEngineOptionTile(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CodexSetupAuthCard(
     authPreview: String?,
@@ -1107,9 +1133,9 @@ private fun CodexSetupAuthCard(
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(28.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(
             modifier = Modifier
@@ -1301,10 +1327,10 @@ private fun CodexSetupAuthCard(
                 }
             }
 
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 TextButton(
                     onClick = onChangeEngine,
@@ -1316,7 +1342,10 @@ private fun CodexSetupAuthCard(
                     Text("Change Engine")
                 }
                 if (authPreview.isNullOrBlank()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         TextButton(
                             onClick = onStartBrowserSignIn,
                             enabled = !isSaving,
@@ -1433,9 +1462,9 @@ private fun OpenCodeSetupAuthCard(
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(28.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(
             modifier = Modifier
@@ -1678,7 +1707,7 @@ private fun OpenCodeSetupAuthCard(
                     TextButton(
                         onClick = onOpenTerminalAuth,
                         enabled = !isSaving,
-                        modifier = Modifier.align(Alignment.CenterHorizontally).defaultMinSize(minHeight = 44.dp)
+                        modifier = Modifier.align(Alignment.CenterHorizontally).defaultMinSize(minHeight = 48.dp)
                     ) {
                         Icon(
                             Icons.Default.Terminal,
@@ -1714,6 +1743,7 @@ private fun OpenCodeSetupAuthCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AuthLoginCard(
     authUrl: String?,
@@ -1762,9 +1792,9 @@ private fun AuthLoginCard(
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(28.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(
             modifier = Modifier
@@ -1916,21 +1946,36 @@ private fun AuthLoginCard(
 
                         Spacer(modifier = Modifier.height(12.dp))
 
-                        Row(
+                        FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Button(
-                                onClick = { onOpenBrowser(authUrl) },
-                                enabled = !isSubmitting,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .weight(1.3f)
-                                    .heightIn(min = 48.dp)
-                            ) {
-                                Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Open Sign-In", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            val openButtonModifier = Modifier
+                                .weight(1.3f)
+                                .heightIn(min = 48.dp)
+                            if (codeInput.isBlank()) {
+                                Button(
+                                    onClick = { onOpenBrowser(authUrl) },
+                                    enabled = !isSubmitting,
+                                    shape = CircleShape,
+                                    modifier = openButtonModifier
+                                ) {
+                                    Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Open Sign-In", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                                }
+                            } else {
+                                FilledTonalButton(
+                                    onClick = { onOpenBrowser(authUrl) },
+                                    enabled = !isSubmitting,
+                                    shape = CircleShape,
+                                    modifier = openButtonModifier
+                                ) {
+                                    Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Open Sign-In", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                                }
                             }
 
                             FilledTonalButton(
@@ -1947,14 +1992,14 @@ private fun AuthLoginCard(
                                     Toast.makeText(context, "URL copied to clipboard!", Toast.LENGTH_SHORT).show()
                                 },
                                 enabled = !isSubmitting,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = CircleShape,
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
                             ) {
                                 Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Copy", fontSize = 14.sp)
+                                Text("Copy", style = MaterialTheme.typography.labelLarge)
                             }
                         }
 
@@ -2140,7 +2185,7 @@ private fun AuthLoginCard(
             TextButton(
                 onClick = onOpenTerminal,
                 enabled = !isSubmitting,
-                modifier = Modifier.defaultMinSize(minHeight = 44.dp)
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.Terminal,
@@ -2167,9 +2212,9 @@ private fun SetupCompletedCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(28.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(
             modifier = Modifier
@@ -2225,9 +2270,9 @@ private fun BatteryOptimizationCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(28.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(
             modifier = Modifier

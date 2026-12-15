@@ -9,15 +9,21 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -350,7 +356,10 @@ fun CodeSearchSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
+                .windowInsetsPadding(
+                    WindowInsets.displayCutout.union(WindowInsets.navigationBars)
+                        .only(WindowInsetsSides.Horizontal)
+                )
                 .imePadding()
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 16.dp),
@@ -486,7 +495,8 @@ fun CodeSearchSheet(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 180.dp, max = 420.dp)
+                    .weight(1f, fill = false)
+                    .heightIn(max = 420.dp)
             ) {
                 when {
                     regexError != null -> {
@@ -514,7 +524,7 @@ fun CodeSearchSheet(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                CircularProgressIndicator()
+                                com.androidworkspace.ui.components.LoadingMorphIndicator(size = 28.dp, contentDescription = null)
                                 Text(
                                     text = "Searching workspace…",
                                     style = MaterialTheme.typography.bodyMedium,
@@ -546,9 +556,6 @@ fun CodeSearchSheet(
                                         onInsertMention("@${match.relativePath}:${match.lineNumber}")
                                         onDismiss()
                                     }
-                                )
-                                HorizontalDivider(
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                                 )
                             }
                         }
@@ -601,15 +608,20 @@ private fun CodeSearchResultRow(
     match: CodeSearchMatch,
     onInsertMention: () -> Unit
 ) {
-    Row(
+    Surface(
+        onClick = onInsertMention,
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 48.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onInsertMention)
-            .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
     ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -657,17 +669,14 @@ private fun CodeSearchResultRow(
             )
         }
 
-        Spacer(modifier = Modifier.width(4.dp))
+        Spacer(modifier = Modifier.width(8.dp))
 
-        IconButton(
-            onClick = onInsertMention,
-            modifier = Modifier.size(48.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Filled.Add,
-                contentDescription = "Insert @${match.relativePath}:${match.lineNumber}",
-                tint = MaterialTheme.colorScheme.primary
-            )
-        }
+        Icon(
+            imageVector = Icons.Filled.Add,
+            contentDescription = "Insert @${match.relativePath}:${match.lineNumber}",
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(20.dp)
+        )
+    }
     }
 }

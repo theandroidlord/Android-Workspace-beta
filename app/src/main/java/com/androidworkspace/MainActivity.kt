@@ -10,7 +10,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -27,10 +26,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -59,7 +61,6 @@ import androidx.compose.material3.DrawerDefaults
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -94,7 +95,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.androidworkspace.service.AgySessionService
 import com.androidworkspace.service.AppSettings
@@ -115,6 +118,7 @@ import com.androidworkspace.ui.terminal.TerminalViewModel
 import com.androidworkspace.ui.workspaces.WorkspacesScreen
 import com.androidworkspace.ui.workspaces.WorkspacesViewModel
 import com.androidworkspace.ui.theme.AgyConsoleTheme
+import com.androidworkspace.ui.theme.AgyMotion
 import com.androidworkspace.ui.theme.AppThemePalette
 import com.androidworkspace.ui.theme.LocalReducedMotion
 import com.androidworkspace.ui.todo.TodoAiParsers
@@ -657,7 +661,8 @@ fun MainAppScaffold(
                             label = {
                                 Text(
                                     text = tab.title,
-                                    maxLines = 1,
+                                    maxLines = 2,
+                                    textAlign = TextAlign.Center,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
@@ -778,13 +783,25 @@ fun MainAppScaffold(
             AboutDialog(onDismiss = { showAboutDialog = false })
         }
 
+        val overlayReducedMotion = LocalReducedMotion.current
+        val overlayFadeSpec = AgyMotion.effectsDefaultSpec<Float>(overlayReducedMotion)
+        val overlaySlideSpec = AgyMotion.spatialDefaultSpec<IntOffset>(overlayReducedMotion)
+
         AnimatedVisibility(
             visible = liveVoiceState.isActive && liveVoiceState.isMinimized && (showEngineHub || selectedTabIndex != AppTab.CHAT.ordinal),
-            enter = fadeIn() + slideInVertically { it / 4 },
-            exit = fadeOut() + slideOutVertically { it / 4 },
+            enter = if (overlayReducedMotion) EnterTransition.None else {
+                fadeIn(overlayFadeSpec) + slideInVertically(animationSpec = overlaySlideSpec) { it / 4 }
+            },
+            exit = if (overlayReducedMotion) ExitTransition.None else {
+                fadeOut(overlayFadeSpec) + slideOutVertically(animationSpec = overlaySlideSpec) { it / 4 }
+            },
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.displayCutout))
+                .windowInsetsPadding(
+                    WindowInsets.navigationBars
+                        .union(WindowInsets.displayCutout)
+                        .union(WindowInsets.ime)
+                )
                 .padding(end = 16.dp, bottom = 16.dp)
         ) {
             MinimizedVoiceFloatingPill(
@@ -797,8 +814,12 @@ fun MainAppScaffold(
 
         AnimatedVisibility(
             visible = liveVoiceState.isActive && !liveVoiceState.isMinimized,
-            enter = fadeIn() + slideInVertically { it / 12 },
-            exit = fadeOut() + slideOutVertically { it / 12 }
+            enter = if (overlayReducedMotion) EnterTransition.None else {
+                fadeIn(overlayFadeSpec) + slideInVertically(animationSpec = overlaySlideSpec) { it / 12 }
+            },
+            exit = if (overlayReducedMotion) ExitTransition.None else {
+                fadeOut(overlayFadeSpec) + slideOutVertically(animationSpec = overlaySlideSpec) { it / 12 }
+            }
         ) {
             LiveVoiceOverlay(
                 state = liveVoiceState,
@@ -835,17 +856,22 @@ private fun ColumnScope.DrawerContentBody(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.weight(1f)
+        ) {
             com.androidworkspace.ui.theme.AntigravityLogo(
                 size = 36.dp,
-                contentDescription = "Android Workspace Logo"
+                contentDescription = null
             )
             Spacer(modifier = Modifier.width(12.dp))
             Text(
                 text = "Android Workspace",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
         }
 
@@ -865,8 +891,9 @@ private fun ColumnScope.DrawerContentBody(
         onClick = onNewChat,
         modifier = Modifier
             .fillMaxWidth()
+            .defaultMinSize(minHeight = 48.dp)
             .padding(horizontal = 16.dp, vertical = 8.dp),
-        shape = RoundedCornerShape(28.dp)
+        shape = CircleShape
     ) {
         Icon(
             imageVector = Icons.Default.Add,
@@ -880,10 +907,7 @@ private fun ColumnScope.DrawerContentBody(
         )
     }
 
-    HorizontalDivider(
-        color = MaterialTheme.colorScheme.outlineVariant,
-        modifier = Modifier.padding(horizontal = 16.dp)
-    )
+    Spacer(modifier = Modifier.height(6.dp))
 
     // Navigation destinations
     Column(
@@ -921,7 +945,7 @@ private fun ColumnScope.DrawerContentBody(
             NavigationDrawerItem(
                 icon = { Icon(tab.icon, contentDescription = null) },
                 label = { Text(tab.title, style = MaterialTheme.typography.labelLarge) },
-                shape = RoundedCornerShape(28.dp),
+                shape = CircleShape,
                 selected = currentTab == tab,
                 onClick = { onSelectTab(tab) },
                 colors = drawerItemColors
@@ -929,10 +953,7 @@ private fun ColumnScope.DrawerContentBody(
         }
     }
 
-    HorizontalDivider(
-        color = MaterialTheme.colorScheme.outlineVariant,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-    )
+    Spacer(modifier = Modifier.height(8.dp))
 
     // Recent Chats Section
     Row(
@@ -1029,7 +1050,7 @@ private fun ColumnScope.DrawerContentBody(
                                     text = conv.relativeTime,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = if (isActiveConv) {
-                                        MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
+                                        MaterialTheme.colorScheme.onSecondaryContainer
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant
                                     }
@@ -1039,22 +1060,19 @@ private fun ColumnScope.DrawerContentBody(
                     },
                     selected = isActiveConv,
                     onClick = { onResumeConversation(conv.id) },
-                    shape = RoundedCornerShape(28.dp),
+                    shape = CircleShape,
                     colors = recentItemColors
                 )
             }
         }
     }
 
-    HorizontalDivider(
-        color = MaterialTheme.colorScheme.outlineVariant,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-    )
+    Spacer(modifier = Modifier.height(6.dp))
 
     NavigationDrawerItem(
         icon = { Icon(Icons.Default.Info, contentDescription = null) },
         label = { Text("About", style = MaterialTheme.typography.labelLarge) },
-        shape = RoundedCornerShape(28.dp),
+        shape = CircleShape,
         selected = false,
         onClick = onOpenAbout,
         colors = NavigationDrawerItemDefaults.colors(
@@ -1098,6 +1116,8 @@ private fun MainTabContent(
             onCloseEngineHub()
         }
         val reducedMotion = LocalReducedMotion.current
+        val tabSpatialSpec = AgyMotion.spatialDefaultSpec<IntOffset>(reducedMotion)
+        val tabEffectsSpec = AgyMotion.effectsDefaultSpec<Float>(reducedMotion)
         AnimatedContent(
             targetState = currentTab,
             transitionSpec = {
@@ -1107,12 +1127,12 @@ private fun MainTabContent(
                     val direction = if (targetState.ordinal > initialState.ordinal) 1 else -1
                     (slideInHorizontally(
                         initialOffsetX = { fullWidth -> (fullWidth * 0.25f * direction).toInt() },
-                        animationSpec = spring(stiffness = 500f)
-                    ) + fadeIn(animationSpec = spring(stiffness = 500f))) togetherWith
+                        animationSpec = tabSpatialSpec
+                    ) + fadeIn(animationSpec = tabEffectsSpec)) togetherWith
                     (slideOutHorizontally(
                         targetOffsetX = { fullWidth -> (-fullWidth * 0.25f * direction).toInt() },
-                        animationSpec = spring(stiffness = 500f)
-                    ) + fadeOut(animationSpec = spring(stiffness = 500f)))
+                        animationSpec = tabSpatialSpec
+                    ) + fadeOut(animationSpec = tabEffectsSpec))
                 }
             },
             label = "tab_transition"
@@ -1226,14 +1246,14 @@ private fun MainTabContent(
             enter = if (reducedMotion) EnterTransition.None else {
                 slideInHorizontally(
                     initialOffsetX = { fullWidth -> fullWidth / 4 },
-                    animationSpec = spring(stiffness = 500f)
-                ) + fadeIn(animationSpec = spring(stiffness = 500f))
+                    animationSpec = tabSpatialSpec
+                ) + fadeIn(animationSpec = tabEffectsSpec)
             },
             exit = if (reducedMotion) ExitTransition.None else {
                 slideOutHorizontally(
                     targetOffsetX = { fullWidth -> fullWidth / 4 },
-                    animationSpec = spring(stiffness = 500f)
-                ) + fadeOut(animationSpec = spring(stiffness = 500f))
+                    animationSpec = tabSpatialSpec
+                ) + fadeOut(animationSpec = tabEffectsSpec)
             }
         ) {
             MultiEngineScreen(

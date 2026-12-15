@@ -56,7 +56,7 @@ enum class AppThemePalette(
             surfaceContainerHigh = Color(0xFFE5EAF2),
             surfaceContainerHighest = Color(0xFFDEE4EE),
 
-            outline = Color(0xFF7B8492),
+            outline = Color(0xFF77808E),
             outlineVariant = Color(0xFFC8D0DC),
 
             error = Color(0xFFA84A4A),
@@ -147,7 +147,7 @@ enum class AppThemePalette(
             surfaceContainerHigh = Color(0xFFE3ECE6),
             surfaceContainerHighest = Color(0xFFDCE6E0),
 
-            outline = Color(0xFF78867E),
+            outline = Color(0xFF75837B),
             outlineVariant = Color(0xFFC4D1C9),
 
             error = Color(0xFFA84A4A),

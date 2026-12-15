@@ -29,7 +29,8 @@ import com.androidworkspace.ui.theme.LocalIsDarkTheme
 fun EngineLogo(
     engine: EngineType,
     modifier: Modifier = Modifier,
-    size: Dp = 28.dp
+    size: Dp = 28.dp,
+    contentDescription: String? = engine.displayName
 ) {
     val isDark = LocalIsDarkTheme.current
     val cornerRadius = (size * 0.27f).coerceAtLeast(4.dp)
@@ -39,7 +40,7 @@ fun EngineLogo(
             val resId = if (isDark) R.drawable.ic_logo else R.drawable.ic_antigravity_a
             Image(
                 painter = painterResource(id = resId),
-                contentDescription = engine.displayName,
+                contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
                 modifier = modifier
                     .size(size)
@@ -58,7 +59,7 @@ fun EngineLogo(
             ) {
                 Icon(
                     painter = painterResource(id = R.drawable.ic_engine_opencode),
-                    contentDescription = engine.displayName,
+                    contentDescription = contentDescription,
                     tint = Color(0xFFF5F3F0),
                     modifier = Modifier.size(size * 0.64f)
                 )
@@ -76,7 +77,7 @@ fun EngineLogo(
             ) {
                 Icon(
                     painter = painterResource(id = R.drawable.ic_engine_codex),
-                    contentDescription = engine.displayName,
+                    contentDescription = contentDescription,
                     tint = if (isDark) Color(0xFF34D399) else Color.White,
                     modifier = Modifier.size(size * 0.64f)
                 )

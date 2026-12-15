@@ -35,17 +35,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -164,6 +167,7 @@ import com.androidworkspace.service.SafUriUtils
 import com.androidworkspace.ui.chat.MarkdownContent
 import com.androidworkspace.ui.components.highlightCodeLine
 import com.androidworkspace.ui.components.rememberCodeHighlightColors
+import com.androidworkspace.ui.theme.AgyMotion
 import com.androidworkspace.ui.theme.LocalReducedMotion
 import com.androidworkspace.ui.theme.MonospaceFontFamily
 import kotlinx.coroutines.launch
@@ -474,8 +478,16 @@ fun WorkspacesScreen(
             }
 
             // Workspace Folders List
+            val wsReducedMotion = LocalReducedMotion.current
             items(workspaces, key = { it.id }) { ws ->
                 WorkspaceItemCard(
+                    modifier = Modifier
+                        .padding(vertical = 2.dp)
+                        .animateItem(
+                            fadeInSpec = AgyMotion.effectsDefaultSpec(wsReducedMotion),
+                            fadeOutSpec = AgyMotion.effectsDefaultSpec(wsReducedMotion),
+                            placementSpec = AgyMotion.spatialDefaultSpec(wsReducedMotion)
+                        ),
                     workspace = ws,
                     isActive = ws.path == activeWorkspacePath,
                     onSelect = {
@@ -570,8 +582,16 @@ fun WorkspacesScreen(
                     }
                 }
             } else {
+                val convReducedMotion = LocalReducedMotion.current
                 items(conversations, key = { it.id }) { conv ->
                     ConversationCard(
+                        modifier = Modifier
+                            .padding(vertical = 2.dp)
+                            .animateItem(
+                                fadeInSpec = AgyMotion.effectsDefaultSpec(convReducedMotion),
+                                fadeOutSpec = AgyMotion.effectsDefaultSpec(convReducedMotion),
+                                placementSpec = AgyMotion.spatialDefaultSpec(convReducedMotion)
+                            ),
                         conversation = conv,
                         onResume = { onResumeConversation(conv.id) },
                         onShare = {
@@ -1575,18 +1595,20 @@ fun WorkspaceItemCard(
         else -> Icons.Default.Folder
     }
 
-    Column(modifier = modifier.fillMaxWidth()) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = if (isActive) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        }
+    ) {
         ListItem(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable(enabled = workspace.exists) { onSelect() },
-            colors = ListItemDefaults.colors(
-                containerColor = if (isActive) {
-                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
-                } else {
-                    Color.Transparent
-                }
-            ),
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
             leadingContent = {
                 Box(
                     modifier = Modifier
@@ -1722,10 +1744,10 @@ fun WorkspaceItemCard(
                 }
             }
         )
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WorkspaceFileBrowserSheet(
     workspace: WorkspaceFolder,
@@ -1800,6 +1822,10 @@ fun WorkspaceFileBrowserSheet(
         modifier = modifier
             .fillMaxWidth()
             .fillMaxHeight(0.85f)
+            .windowInsetsPadding(
+                WindowInsets.displayCutout.union(WindowInsets.navigationBars)
+                    .only(WindowInsetsSides.Horizontal)
+            )
             .imePadding()
             .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
@@ -2153,7 +2179,10 @@ fun WorkspaceFileBrowserSheet(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     if (trimmedQuery.isEmpty()) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             FilledTonalButton(onClick = { onNewFileClick(null) }) {
                                 Icon(
                                     imageVector = Icons.Default.NoteAdd,
@@ -2660,7 +2689,7 @@ private enum class PreviewDiscardTarget {
     SWITCH_TO_RENDERED
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun FilePreviewDialog(
     fileItem: WorkspaceFileItem,
@@ -2802,7 +2831,10 @@ fun FilePreviewDialog(
 
     Dialog(
         onDismissRequest = { requestLeaveOrRun(PreviewDiscardTarget.DISMISS) },
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         BackHandler(enabled = isEditing) {
             if (hasUnsavedChanges) {
@@ -3217,7 +3249,10 @@ fun FilePreviewDialog(
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
-                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
                                             Button(onClick = {
                                                 FileOpener.openFile(
                                                     context,
@@ -3456,6 +3491,10 @@ fun FilePreviewDialog(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .windowInsetsPadding(
+                                WindowInsets.displayCutout.union(WindowInsets.navigationBars)
+                                    .only(WindowInsetsSides.Horizontal)
+                            )
                             .padding(horizontal = 20.dp, vertical = 8.dp)
                     ) {
                         Text(
@@ -3611,7 +3650,11 @@ fun ConversationCard(
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
 
-    Column(modifier = modifier.fillMaxWidth()) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow
+    ) {
         ListItem(
             modifier = Modifier
                 .fillMaxWidth()
@@ -3695,6 +3738,5 @@ fun ConversationCard(
                 }
             }
         )
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
 }

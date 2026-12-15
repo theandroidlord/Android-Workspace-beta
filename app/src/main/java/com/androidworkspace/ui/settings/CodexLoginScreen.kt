@@ -7,18 +7,25 @@ import android.content.ContextWrapper
 import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
@@ -87,6 +94,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.androidworkspace.runtime.CodexAuthManager
 import com.androidworkspace.runtime.CodexInstallState
+import com.androidworkspace.ui.theme.AgyMotion
 import com.androidworkspace.ui.theme.LocalIsDarkTheme
 import com.androidworkspace.ui.theme.semanticSuccessColor
 import kotlinx.coroutines.launch
@@ -193,6 +201,9 @@ fun CodexLoginScreen(
         contentWindowInsets = ScaffoldDefaults.contentWindowInsets.union(WindowInsets.displayCutout),
         topBar = {
             TopAppBar(
+                windowInsets = TopAppBarDefaults.windowInsets.union(
+                    WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
+                ),
                 title = {
                     Text(
                         text = "Codex Sign In",
@@ -226,14 +237,19 @@ fun CodexLoginScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
                 .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 12.dp)
-                .animateContentSize(),
+                .animateContentSize(animationSpec = AgyMotion.cardMorphIntSize()),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // 1. Codex binary check banner
-            AnimatedVisibility(visible = !isCodexReady) {
+            AnimatedVisibility(
+                visible = !isCodexReady,
+                enter = fadeIn(AgyMotion.subtleFadeSpec()) + expandVertically(AgyMotion.cardMorphIntSize()),
+                exit = fadeOut(AgyMotion.subtleFadeSpec()) + shrinkVertically(AgyMotion.cardMorphIntSize())
+            ) {
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = MaterialTheme.colorScheme.secondaryContainer,
@@ -290,7 +306,7 @@ fun CodexLoginScreen(
                                 )
                             }
                             else -> {
-                                FilledTonalButton(
+                                Button(
                                     onClick = onInstallCodex,
                                     shape = CircleShape,
                                     modifier = Modifier.defaultMinSize(minHeight = 48.dp)
@@ -389,7 +405,8 @@ fun CodexLoginScreen(
                     ) {
                         com.androidworkspace.ui.components.EngineLogo(
                             engine = com.androidworkspace.service.EngineType.CODEX,
-                            size = 24.dp
+                            size = 24.dp,
+                            contentDescription = null
                         )
                         Text(
                             text = "Sign In with ChatGPT",
@@ -402,21 +419,40 @@ fun CodexLoginScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Button(
-                        onClick = { showInAppBrowserAuth = true },
-                        enabled = isCodexReady && !isSaving,
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = 48.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.OpenInBrowser,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(if (isCodexReady) "Sign In via Browser" else "Install Codex first")
+                    if (isCodexReady) {
+                        Button(
+                            onClick = { showInAppBrowserAuth = true },
+                            enabled = !isSaving,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.OpenInBrowser,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Sign In via Browser")
+                        }
+                    } else {
+                        FilledTonalButton(
+                            onClick = { showInAppBrowserAuth = true },
+                            enabled = false,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.OpenInBrowser,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Install Codex first")
+                        }
                     }
                 }
             }
@@ -569,7 +605,7 @@ fun CodexLoginScreen(
                     TextButton(
                         onClick = onStartBrowserSignIn,
                         enabled = !isSaving,
-                        modifier = Modifier.defaultMinSize(minHeight = 44.dp)
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Terminal,

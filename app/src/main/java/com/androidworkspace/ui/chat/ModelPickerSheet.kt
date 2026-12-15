@@ -187,9 +187,7 @@ fun ModelPickerSheet(
                 )
                 .padding(horizontal = 20.dp)
                 .animateContentSize(animationSpec = AgyMotion.cardMorphIntSize()),
-            contentPadding = PaddingValues(
-                bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 20.dp
-            ),
+            contentPadding = PaddingValues(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             // Header
@@ -588,7 +586,24 @@ fun ModelPickerSheet(
                 }
 
                 val displayedOpenCodeModels = if (showAllOpenCodeModels) openCodeAllModels else openCodeFreeModels
-                if (displayedOpenCodeModels.isEmpty() && !isRefreshingOpenCodeModels) {
+                if (displayedOpenCodeModels.isEmpty() && isRefreshingOpenCodeModels) {
+                    item(key = "opencode_models_loading") {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 12.dp)
+                        ) {
+                            LoadingMorphIndicator(size = 22.dp, contentDescription = null)
+                            Text(
+                                text = "Loading OpenCode models...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                } else if (displayedOpenCodeModels.isEmpty()) {
                     item(key = "opencode_models_empty") {
                         Text(
                             text = "No models loaded yet. Tap refresh to fetch live OpenCode models.",
@@ -909,26 +924,27 @@ fun ModelPickerSheet(
                         "auto" to "Auto",
                         "plan" to "Plan"
                     )
-                    SingleChoiceSegmentedButtonRow(
-                        modifier = Modifier.fillMaxWidth()
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        modes.forEachIndexed { index, (modeId, modeLabel) ->
-                            SegmentedButton(
-                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                                shape = SegmentedButtonDefaults.itemShape(
-                                    index = index,
-                                    count = modes.size
-                                ),
+                        modes.forEach { (modeId, modeLabel) ->
+                            val isSelected = executionMode == modeId
+                            FilterChip(
+                                selected = isSelected,
                                 onClick = { onSelectExecutionMode(modeId) },
-                                selected = executionMode == modeId,
                                 label = {
                                     Text(
                                         text = modeLabel,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        style = MaterialTheme.typography.labelMedium
                                     )
-                                }
+                                },
+                                leadingIcon = if (isSelected) {
+                                    { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                } else null,
+                                shape = CircleShape,
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                             )
                         }
                     }

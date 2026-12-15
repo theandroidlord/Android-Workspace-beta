@@ -7,6 +7,10 @@ import android.content.ContextWrapper
 import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -14,12 +18,15 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
@@ -263,6 +270,9 @@ fun OpenCodeLoginScreen(
         contentWindowInsets = ScaffoldDefaults.contentWindowInsets.union(WindowInsets.displayCutout),
         topBar = {
             TopAppBar(
+                windowInsets = TopAppBarDefaults.windowInsets.union(
+                    WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
+                ),
                 title = {
                     Text(
                         text = "OpenCode Sign In",
@@ -296,14 +306,21 @@ fun OpenCodeLoginScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
                 .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 12.dp)
-                .animateContentSize(),
+                .animateContentSize(animationSpec = com.androidworkspace.ui.theme.AgyMotion.cardMorphIntSize()),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // 1. OpenCode binary check banner (AC1)
-            AnimatedVisibility(visible = !isOpenCodeReady) {
+            AnimatedVisibility(
+                visible = !isOpenCodeReady,
+                enter = fadeIn(com.androidworkspace.ui.theme.AgyMotion.subtleFadeSpec()) +
+                    expandVertically(com.androidworkspace.ui.theme.AgyMotion.cardMorphIntSize()),
+                exit = fadeOut(com.androidworkspace.ui.theme.AgyMotion.subtleFadeSpec()) +
+                    shrinkVertically(com.androidworkspace.ui.theme.AgyMotion.cardMorphIntSize())
+            ) {
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = MaterialTheme.colorScheme.secondaryContainer,
@@ -413,7 +430,7 @@ fun OpenCodeLoginScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Button(
+                        FilledTonalButton(
                             onClick = onContinueAsGuest,
                             enabled = !isSaving,
                             shape = CircleShape,
@@ -423,7 +440,7 @@ fun OpenCodeLoginScreen(
                         ) {
                             Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Continue as Guest", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("Continue as Guest", maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                         FilledTonalButton(
                             onClick = { showInAppBrowserAuth = true },
@@ -435,7 +452,7 @@ fun OpenCodeLoginScreen(
                         ) {
                             Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Sign In", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("Sign In", maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -616,7 +633,7 @@ fun OpenCodeLoginScreen(
 
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OpenCodeAuthManager.PRESET_PROVIDERS.forEach { preset ->
                             val selected = selectedPresetId == preset.id
@@ -803,7 +820,7 @@ fun OpenCodeLoginScreen(
                             TextButton(
                                 onClick = onOpenTerminalAuth,
                                 enabled = !isSaving,
-                                modifier = Modifier.defaultMinSize(minHeight = 44.dp)
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Terminal,

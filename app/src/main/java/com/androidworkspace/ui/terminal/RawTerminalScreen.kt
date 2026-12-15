@@ -405,7 +405,13 @@ fun RawTerminalScreen(
                     } else {
                         1f
                     }
-                    val statusColor = if (isCurrentSessionRunning) TerminalRunningColor else TerminalExitedColor
+                    val isDarkTheme = com.androidworkspace.ui.theme.LocalIsDarkTheme.current
+                    val statusColor = if (isCurrentSessionRunning) {
+                        com.androidworkspace.ui.theme.semanticSuccessColor(isDarkTheme)
+                    } else {
+                        MaterialTheme.colorScheme.error
+                    }
+                    val statusSuffix = if (isCurrentSessionRunning) "Running" else "Stopped"
                     Column {
                         Text(
                             text = "Terminal",
@@ -428,9 +434,9 @@ fun RawTerminalScreen(
                             )
                             Text(
                                 text = if (isAlpine) {
-                                    "Alpine Shell"
+                                    "Alpine Shell • $statusSuffix"
                                 } else {
-                                    "Current Engine (${selectedEngine.displayName})"
+                                    "Current Engine (${selectedEngine.displayName}) • $statusSuffix"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -659,7 +665,7 @@ fun RawTerminalScreen(
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .defaultMinSize(minHeight = 40.dp),
+                                            .defaultMinSize(minHeight = 48.dp),
                                         contentAlignment = Alignment.CenterStart
                                     ) {
                                         if (commandInput.isEmpty()) {
@@ -685,7 +691,7 @@ fun RawTerminalScreen(
                                 Box {
                                     IconButton(
                                         onClick = { showHistoryMenu = true },
-                                        modifier = Modifier.size(40.dp)
+                                        modifier = Modifier.size(48.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.History,
@@ -722,7 +728,7 @@ fun RawTerminalScreen(
                             if (commandInput.isNotEmpty()) {
                                 IconButton(
                                     onClick = { commandInput = "" },
-                                    modifier = Modifier.size(36.dp)
+                                    modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Close,
@@ -748,7 +754,7 @@ fun RawTerminalScreen(
                                     disabledContainerColor = runButtonColor,
                                     disabledContentColor = runIconColor
                                 ),
-                                modifier = Modifier.size(40.dp)
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.ArrowUpward,
@@ -814,12 +820,12 @@ fun RawTerminalScreen(
                             .union(WindowInsets.displayCutout)
                             .only(WindowInsetsSides.Horizontal)
                     )
-                    .padding(horizontal = 12.dp, vertical = 2.dp)
-                    .height(36.dp)
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
             ) {
                 SegmentedButton(
                     selected = !isAlpine,
                     onClick = { viewModel.switchSession(TerminalSessionType.AGY_CLI) },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                     shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
                     icon = {
                         SegmentedButtonDefaults.Icon(active = !isAlpine) {
@@ -842,6 +848,7 @@ fun RawTerminalScreen(
                 SegmentedButton(
                     selected = isAlpine,
                     onClick = { viewModel.switchSession(TerminalSessionType.ALPINE_SHELL) },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                     shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
                     icon = {
                         SegmentedButtonDefaults.Icon(active = isAlpine) {
@@ -1122,10 +1129,12 @@ fun RawTerminalScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 620.dp)
+                    .windowInsetsPadding(
+                        WindowInsets.displayCutout.union(WindowInsets.navigationBars)
+                            .only(WindowInsetsSides.Horizontal)
+                    )
                     .padding(horizontal = 20.dp),
-                contentPadding = PaddingValues(
-                    bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 20.dp
-                ),
+                contentPadding = PaddingValues(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 item(key = "sheet_header") {
@@ -1213,7 +1222,7 @@ fun RawTerminalScreen(
                                         shape = CircleShape,
                                         modifier = Modifier
                                             .weight(1f)
-                                            .defaultMinSize(minHeight = 44.dp)
+                                            .defaultMinSize(minHeight = 48.dp)
                                     ) {
                                         Text("Insert", style = MaterialTheme.typography.labelMedium)
                                     }
@@ -1227,7 +1236,7 @@ fun RawTerminalScreen(
                                             shape = CircleShape,
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .defaultMinSize(minHeight = 44.dp)
+                                                .defaultMinSize(minHeight = 48.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.PlayArrow,

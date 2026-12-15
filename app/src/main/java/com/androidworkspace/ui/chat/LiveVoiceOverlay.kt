@@ -27,10 +27,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -47,6 +49,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BluetoothAudio
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FrontHand
@@ -88,10 +91,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import com.androidworkspace.ui.theme.LocalIsDarkTheme
@@ -138,11 +143,13 @@ fun LiveVoiceOverlay(
         contentColor = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier
             .fillMaxSize()
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {}
-            )
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent()
+                    }
+                }
+            }
     ) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.surface,
@@ -278,12 +285,25 @@ fun LiveVoiceOverlay(
                                     onDismissRequest = { showRouteMenu = false }
                                 ) {
                                     state.availableRoutes.forEach { route ->
+                                        val isRouteSelected = route == state.selectedRoute
                                         DropdownMenuItem(
                                             text = {
                                                 Text(
                                                     text = route.label,
-                                                    fontWeight = if (route == state.selectedRoute) FontWeight.Bold else FontWeight.Normal
+                                                    fontWeight = if (isRouteSelected) FontWeight.Bold else FontWeight.Normal
                                                 )
+                                            },
+                                            trailingIcon = if (isRouteSelected) {
+                                                {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Check,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            } else null,
+                                            modifier = Modifier.semantics {
+                                                selected = isRouteSelected
                                             },
                                             onClick = {
                                                 onSelectRoute(route)
@@ -545,16 +565,20 @@ private fun LiveVoiceOrb(
         label = "orb_mic_level"
     )
 
-    val infiniteTransition = rememberInfiniteTransition(label = "orb_idle_pulse")
-    val pulse by infiniteTransition.animateFloat(
-        initialValue = 0.96f,
-        targetValue = 1.06f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(900, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "orb_pulse"
-    )
+    val pulse = if (reducedMotion) {
+        1f
+    } else {
+        val infiniteTransition = rememberInfiniteTransition(label = "orb_idle_pulse")
+        infiniteTransition.animateFloat(
+            initialValue = 0.96f,
+            targetValue = 1.06f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(900, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "orb_pulse"
+        ).value
+    }
 
     val scale = when {
         reducedMotion -> 1f
@@ -685,16 +709,16 @@ private fun LiveVoiceOrb(
 @Composable
 fun MinimizedVoiceLogoOrb(
     state: LiveVoiceUiState,
-    onExpand: () -> Unit,
+    onExpand: (() -> Unit)?,
     orbSize: androidx.compose.ui.unit.Dp = 56.dp,
     modifier: Modifier = Modifier
 ) {
     val reducedMotion = LocalReducedMotion.current
     val normalizedMic = ((state.micRmsDb + 55f) / 45f).coerceIn(0f, 1f)
-    val infiniteTransition = rememberInfiniteTransition(label = "mini_voice_orb")
-    val ambientPulse by if (reducedMotion) {
-        remember { mutableStateOf(0f) }
+    val ambientPulse = if (reducedMotion) {
+        0f
     } else {
+        val infiniteTransition = rememberInfiniteTransition(label = "mini_voice_orb")
         infiniteTransition.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
@@ -710,7 +734,7 @@ fun MinimizedVoiceLogoOrb(
                 repeatMode = RepeatMode.Reverse
             ),
             label = "mini_orb_pulse"
-        )
+        ).value
     }
 
     val scaleTarget = when {
@@ -735,7 +759,7 @@ fun MinimizedVoiceLogoOrb(
             LiveVoiceState.ERROR -> MaterialTheme.colorScheme.errorContainer
             LiveVoiceState.IDLE -> MaterialTheme.colorScheme.surfaceContainerHigh
         },
-        animationSpec = tween(220),
+        animationSpec = AgyMotion.effectsDefault(),
         label = "mini_orb_color"
     )
 
@@ -757,11 +781,18 @@ fun MinimizedVoiceLogoOrb(
                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.35f else 0.7f),
                 shape = RoundedCornerShape(cornerRadius)
             )
-            .clickable(onClick = onExpand)
-            .semantics {
-                contentDescription = "Live Voice ${state.statusLabel}. Tap to expand"
-                role = Role.Button
-            }
+            .then(
+                if (onExpand != null) {
+                    Modifier
+                        .clickable(onClick = onExpand)
+                        .semantics {
+                            contentDescription = "Live Voice ${state.statusLabel}. Tap to expand"
+                            role = Role.Button
+                        }
+                } else {
+                    Modifier
+                }
+            )
     ) {
         AntigravityLogo(
             size = (orbSize.value * 0.62f).dp,
@@ -817,6 +848,7 @@ fun MinimizedVoiceComposerDock(
     }
 
     val isDark = LocalIsDarkTheme.current
+    val colorEffectsSpec = AgyMotion.effectsDefault<androidx.compose.ui.graphics.Color>()
     val muteContainerColor by animateColorAsState(
         targetValue = if (state.isMuted) {
             MaterialTheme.colorScheme.errorContainer
@@ -825,7 +857,7 @@ fun MinimizedVoiceComposerDock(
         } else {
             MaterialTheme.colorScheme.surfaceContainerLowest
         },
-        animationSpec = tween(180),
+        animationSpec = colorEffectsSpec,
         label = "dock_mute_bg"
     )
     val muteContentColor by animateColorAsState(
@@ -834,14 +866,14 @@ fun MinimizedVoiceComposerDock(
         } else {
             MaterialTheme.colorScheme.onSurface
         },
-        animationSpec = tween(180),
+        animationSpec = colorEffectsSpec,
         label = "dock_mute_fg"
     )
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Surface(
@@ -860,6 +892,10 @@ fun MinimizedVoiceComposerDock(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(22.dp))
                 .clickable(onClick = onExpand)
+                .semantics(mergeDescendants = true) {
+                    role = Role.Button
+                    contentDescription = "Expand Live Voice: ${state.statusLabel}"
+                }
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -869,7 +905,7 @@ fun MinimizedVoiceComposerDock(
             ) {
                 MinimizedVoiceLogoOrb(
                     state = state,
-                    onExpand = onExpand,
+                    onExpand = null,
                     orbSize = 46.dp
                 )
                 Spacer(modifier = Modifier.width(12.dp))
@@ -921,27 +957,33 @@ fun MinimizedVoiceComposerDock(
                     }
                 }
                 Spacer(modifier = Modifier.width(6.dp))
-                FilledTonalIconButton(
-                    onClick = onExpand,
-                    colors = IconButtonDefaults.filledTonalIconButtonColors(
-                        containerColor = if (isDark) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(48.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = if (isDark) {
                             MaterialTheme.colorScheme.surfaceContainerHigh
                         } else {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                            MaterialTheme.colorScheme.primaryContainer
                         },
                         contentColor = if (isDark) {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         } else {
                             MaterialTheme.colorScheme.onPrimaryContainer
+                        },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.OpenInFull,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
-                    ),
-                    modifier = Modifier.size(38.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.OpenInFull,
-                        contentDescription = "Expand Live Voice",
-                        modifier = Modifier.size(18.dp)
-                    )
+                    }
                 }
             }
         }
@@ -967,7 +1009,7 @@ fun MinimizedVoiceComposerDock(
                 elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
                 modifier = Modifier
                     .weight(1f)
-                    .height(44.dp)
+                    .heightIn(min = 48.dp)
             ) {
                 Icon(
                     imageVector = if (state.isMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
@@ -993,7 +1035,7 @@ fun MinimizedVoiceComposerDock(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                 modifier = Modifier
                     .weight(1f)
-                    .height(44.dp)
+                    .heightIn(min = 48.dp)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.AddPhotoAlternate,
@@ -1018,7 +1060,7 @@ fun MinimizedVoiceComposerDock(
                 ),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
                 elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
-                modifier = Modifier.height(44.dp)
+                modifier = Modifier.heightIn(min = 48.dp)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
@@ -1122,30 +1164,42 @@ fun MinimizedVoiceFloatingPill(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.padding(start = 6.dp, end = 8.dp, top = 6.dp, bottom = 6.dp)
         ) {
-            MinimizedVoiceLogoOrb(
-                state = state,
-                onExpand = onExpand,
-                orbSize = 40.dp
-            )
-            Column(
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
-                    .widthIn(max = 120.dp)
+                    .clip(CircleShape)
+                    .defaultMinSize(minHeight = 48.dp)
                     .clickable(onClick = onExpand)
+                    .semantics(mergeDescendants = true) {
+                        role = Role.Button
+                        contentDescription = "Expand Live Voice: ${state.statusLabel}"
+                    }
+                    .padding(end = 4.dp)
             ) {
-                Text(
-                    text = state.statusLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                MinimizedVoiceLogoOrb(
+                    state = state,
+                    onExpand = null,
+                    orbSize = 40.dp
                 )
-                Text(
-                    text = "Tap to expand",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
-                )
+                Column(
+                    modifier = Modifier.widthIn(max = 120.dp)
+                ) {
+                    Text(
+                        text = state.statusLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Tap to expand",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
             }
             FilledIconToggleButton(
                 checked = state.isMuted,
@@ -1160,7 +1214,7 @@ fun MinimizedVoiceFloatingPill(
                     checkedContainerColor = MaterialTheme.colorScheme.errorContainer,
                     checkedContentColor = MaterialTheme.colorScheme.onErrorContainer
                 ),
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.size(48.dp)
             ) {
                 Icon(
                     imageVector = if (state.isMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
@@ -1174,7 +1228,7 @@ fun MinimizedVoiceFloatingPill(
                     containerColor = MaterialTheme.colorScheme.error,
                     contentColor = MaterialTheme.colorScheme.onError
                 ),
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.size(48.dp)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,

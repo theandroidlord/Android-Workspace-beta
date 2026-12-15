@@ -14,17 +14,26 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
@@ -35,11 +44,9 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -162,7 +169,12 @@ fun InAppCliAuthSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
+                .windowInsetsPadding(
+                    WindowInsets.displayCutout.union(WindowInsets.navigationBars)
+                        .only(WindowInsetsSides.Horizontal)
+                )
+                .verticalScroll(rememberScrollState())
+                .imePadding()
                 .padding(horizontal = 20.dp, vertical = 12.dp)
                 .animateContentSize(animationSpec = AgyMotion.cardMorphIntSize()),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -172,7 +184,7 @@ fun InAppCliAuthSheet(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                EngineLogo(engine = engine, size = 36.dp)
+                EngineLogo(engine = engine, size = 36.dp, contentDescription = null)
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = if (engine == EngineType.CODEX) "Sign In with ChatGPT" else "Sign In to OpenCode",
@@ -200,7 +212,7 @@ fun InAppCliAuthSheet(
                     )
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OPENCODE_OAUTH_OPTIONS.forEach { option ->
                             val selected = selectedOpenCodeProvider.id == option.id
@@ -208,6 +220,7 @@ fun InAppCliAuthSheet(
                                 selected = selected,
                                 onClick = { selectedOpenCodeProvider = option },
                                 label = { Text(option.label) },
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                                 leadingIcon = if (selected) {
                                     { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
                                 } else null
@@ -240,7 +253,7 @@ fun InAppCliAuthSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            LoadingMorphIndicator(size = 24.dp)
+                            LoadingMorphIndicator(size = 24.dp, contentDescription = null)
                             Text(
                                 text = current.statusLabel,
                                 style = MaterialTheme.typography.bodyMedium,
@@ -262,13 +275,13 @@ fun InAppCliAuthSheet(
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Column {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = "One-Time Verification Code",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
                                     )
                                     Text(
                                         text = current.deviceCode,
@@ -284,7 +297,8 @@ fun InAppCliAuthSheet(
                                         cm?.setPrimaryClip(ClipData.newPlainText("Device Code", current.deviceCode))
                                         Toast.makeText(context, "Code copied: ${current.deviceCode}", Toast.LENGTH_SHORT).show()
                                     },
-                                    shape = CircleShape
+                                    shape = CircleShape,
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                                 ) {
                                     Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
@@ -364,7 +378,7 @@ fun InAppCliAuthSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                        LoadingMorphIndicator(size = 16.dp, contentDescription = null)
                         Text(
                             text = "Waiting for browser verification...",
                             style = MaterialTheme.typography.labelSmall,
@@ -452,20 +466,18 @@ fun InAppCliAuthSheet(
                 )
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-
             // Strictly secondary fallback: Terminal login
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 TextButton(
                     onClick = {
                         manager.terminate()
                         onOpenTerminalFallback()
                     },
-                    modifier = Modifier.defaultMinSize(minHeight = 44.dp)
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Terminal,
@@ -486,7 +498,7 @@ fun InAppCliAuthSheet(
                         manager.terminate()
                         onDismiss()
                     },
-                    modifier = Modifier.defaultMinSize(minHeight = 44.dp)
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                 ) {
                     Text("Close")
                 }

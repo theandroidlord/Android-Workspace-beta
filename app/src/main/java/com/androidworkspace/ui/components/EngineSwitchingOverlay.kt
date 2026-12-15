@@ -32,11 +32,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.androidworkspace.R
 import com.androidworkspace.chat.StreamJsonManager
+import com.androidworkspace.ui.theme.AgyMotion
 import com.androidworkspace.ui.theme.LocalReducedMotion
 
 /**
@@ -49,23 +53,29 @@ fun EngineSwitchingOverlay(
     modifier: Modifier = Modifier
 ) {
     val reducedMotion = LocalReducedMotion.current
-    val infiniteTransition = rememberInfiniteTransition(label = "aw_engine_switch_pulse")
-    val logoScale by infiniteTransition.animateFloat(
-        initialValue = 0.96f,
-        targetValue = 1.05f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 700, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "aw_logo_scale"
-    )
+    val fadeSpec = AgyMotion.effectsDefaultSpec<Float>(reducedMotion)
 
     AnimatedVisibility(
         visible = switchState.isSwitching,
-        enter = fadeIn(animationSpec = tween(durationMillis = if (reducedMotion) 0 else 180)),
-        exit = fadeOut(animationSpec = tween(durationMillis = if (reducedMotion) 0 else 220)),
+        enter = fadeIn(animationSpec = fadeSpec),
+        exit = fadeOut(animationSpec = fadeSpec),
         modifier = modifier.fillMaxSize()
     ) {
+        val logoScale = if (reducedMotion) {
+            1f
+        } else {
+            val infiniteTransition = rememberInfiniteTransition(label = "aw_engine_switch_pulse")
+            infiniteTransition.animateFloat(
+                initialValue = 0.96f,
+                targetValue = 1.05f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 700, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "aw_logo_scale"
+            ).value
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -85,7 +95,9 @@ fun EngineSwitchingOverlay(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 tonalElevation = 8.dp,
                 shadowElevation = 12.dp,
-                modifier = Modifier.padding(horizontal = 32.dp)
+                modifier = Modifier
+                    .padding(horizontal = 32.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite }
             ) {
                 Column(
                     modifier = Modifier.padding(horizontal = 32.dp, vertical = 28.dp),
@@ -107,11 +119,11 @@ fun EngineSwitchingOverlay(
                         Box(contentAlignment = Alignment.Center) {
                             val target = switchState.targetEngine
                             if (target != null) {
-                                EngineLogo(engine = target, size = 56.dp)
+                                EngineLogo(engine = target, size = 56.dp, contentDescription = null)
                             } else {
                                 Image(
                                     painter = painterResource(id = R.drawable.ic_agya_logo),
-                                    contentDescription = "Android Workspace Aw Logo",
+                                    contentDescription = null,
                                     modifier = Modifier.size(56.dp)
                                 )
                             }
@@ -146,7 +158,7 @@ fun EngineSwitchingOverlay(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        LoadingMorphIndicator(size = 20.dp)
+                        LoadingMorphIndicator(size = 20.dp, contentDescription = null)
                         Text(
                             text = switchState.statusLabel.ifBlank { "Preparing runtime..." },
                             style = MaterialTheme.typography.bodyMedium,

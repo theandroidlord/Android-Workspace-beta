@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
@@ -292,12 +294,17 @@ fun SettingsScreen(
             )
         }
     ) { innerPadding ->
+        val settingsLayoutDir = androidx.compose.ui.platform.LocalLayoutDirection.current
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
                 .verticalScroll(scrollState)
-                .padding(16.dp),
+                .padding(
+                    start = innerPadding.calculateStartPadding(settingsLayoutDir) + 16.dp,
+                    end = innerPadding.calculateEndPadding(settingsLayoutDir) + 16.dp,
+                    top = innerPadding.calculateTopPadding() + 16.dp,
+                    bottom = innerPadding.calculateBottomPadding() + 28.dp
+                ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // Section 0: Account & Authentication
@@ -1174,10 +1181,12 @@ fun SettingsScreen(
                                         modifier = Modifier.padding(8.dp)
                                     )
                                 }
-                                Button(
+                                FilledTonalButton(
                                     onClick = { settingsViewModel.installAlpine() },
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth()
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = 48.dp)
                                 ) {
                                     Icon(Icons.Default.Refresh, contentDescription = "Retry", modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
@@ -1185,10 +1194,12 @@ fun SettingsScreen(
                                 }
                             }
                             else -> {
-                                Button(
+                                FilledTonalButton(
                                     onClick = { settingsViewModel.installAlpine() },
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth()
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = 48.dp)
                                 ) {
                                     Icon(Icons.Default.CloudDownload, contentDescription = "Download", modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
@@ -1356,10 +1367,12 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
-                    Button(
+                    FilledTonalButton(
                         onClick = { settingsViewModel.requestIgnoreBatteryOptimization(context) },
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
                     ) {
                         Icon(Icons.Default.Bolt, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
@@ -1585,8 +1598,10 @@ fun SettingsScreen(
                                                     }
                                                 }
                                             },
-                                            shape = RoundedCornerShape(10.dp),
-                                            modifier = Modifier.fillMaxWidth()
+                                            shape = CircleShape,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .defaultMinSize(minHeight = 48.dp)
                                         ) {
                                             Icon(Icons.Default.CloudDownload, contentDescription = "Download", modifier = Modifier.size(16.dp))
                                             Spacer(modifier = Modifier.width(6.dp))
@@ -1597,8 +1612,10 @@ fun SettingsScreen(
                                             onClick = {
                                                 settingsViewModel.openUpdateInBrowser()
                                             },
-                                            shape = RoundedCornerShape(10.dp),
-                                            modifier = Modifier.fillMaxWidth()
+                                            shape = CircleShape,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .defaultMinSize(minHeight = 48.dp)
                                         ) {
                                             Icon(Icons.Default.Code, contentDescription = "GitHub", modifier = Modifier.size(16.dp))
                                             Spacer(modifier = Modifier.width(6.dp))
@@ -1672,11 +1689,13 @@ fun SettingsScreen(
                             }
                         },
                         enabled = !isCheckingUpdate && !isDownloadingUpdate,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
                     ) {
                         if (isCheckingUpdate) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            com.androidworkspace.ui.components.LoadingMorphIndicator(size = 16.dp, contentDescription = null)
                             Spacer(modifier = Modifier.width(8.dp))
                             Text("Checking official updater...", style = MaterialTheme.typography.labelMedium)
                         } else {
@@ -1721,8 +1740,10 @@ fun SettingsScreen(
                         FilledTonalButton(
                             onClick = { showClearCacheConfirmDialog = true },
                             enabled = !isMaintenanceInProgress,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f)
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
                         ) {
                             Icon(Icons.Default.CleaningServices, contentDescription = "Clear Cache", modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(4.dp))
@@ -1732,12 +1753,14 @@ fun SettingsScreen(
                         FilledTonalButton(
                             onClick = { showResetConfirmDialog = true },
                             enabled = !isMaintenanceInProgress,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = CircleShape,
                             colors = ButtonDefaults.filledTonalButtonColors(
                                 containerColor = MaterialTheme.colorScheme.errorContainer,
                                 contentColor = MaterialTheme.colorScheme.onErrorContainer
                             ),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
                         ) {
                             Icon(Icons.Default.DeleteForever, contentDescription = "Reset All", modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(4.dp))

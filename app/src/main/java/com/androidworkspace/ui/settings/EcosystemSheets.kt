@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -117,10 +118,10 @@ fun McpServersSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 320.dp, max = 660.dp)
+                .heightIn(max = 660.dp)
                 .windowInsetsPadding(
                     WindowInsets.displayCutout.union(WindowInsets.navigationBars)
-                        .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+                        .only(WindowInsetsSides.Horizontal)
                 )
                 .imePadding()
                 .padding(horizontal = 20.dp, vertical = 8.dp)
@@ -144,6 +145,7 @@ fun McpServersSheet(
                         selected = targetEngine == engine,
                         onClick = { settingsViewModel.selectMcpTargetEngine(engine) },
                         enabled = !actionInProgress,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                         shape = SegmentedButtonDefaults.itemShape(
                             index = idx,
                             count = com.androidworkspace.service.EngineType.entries.size
@@ -195,7 +197,23 @@ fun McpServersSheet(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            if (!isLoading && servers.isEmpty()) {
+            if (isLoading && servers.isEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 24.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    com.androidworkspace.ui.components.LoadingMorphIndicator(size = 20.dp, contentDescription = null)
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "Loading MCP servers...",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else if (servers.isEmpty()) {
                 EmptyEcosystemState(
                     title = "No MCP servers configured",
                     subtitle = "Add a stdio command or HTTP MCP endpoint for ${targetEngine.displayName}."
@@ -509,13 +527,19 @@ private fun AddMcpServerDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(enabled = !isBusy) { syncAllInstalled = !syncAllInstalled }
+                        .defaultMinSize(minHeight = 48.dp)
+                        .toggleable(
+                            value = syncAllInstalled,
+                            enabled = !isBusy,
+                            role = androidx.compose.ui.semantics.Role.Checkbox,
+                            onValueChange = { syncAllInstalled = it }
+                        )
                         .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Checkbox(
                         checked = syncAllInstalled,
-                        onCheckedChange = { syncAllInstalled = it },
+                        onCheckedChange = null,
                         enabled = !isBusy
                     )
                     Spacer(modifier = Modifier.width(6.dp))
@@ -580,10 +604,10 @@ fun PluginsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 320.dp, max = 660.dp)
+                .heightIn(max = 660.dp)
                 .windowInsetsPadding(
                     WindowInsets.displayCutout.union(WindowInsets.navigationBars)
-                        .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+                        .only(WindowInsetsSides.Horizontal)
                 )
                 .imePadding()
                 .padding(horizontal = 20.dp, vertical = 8.dp)
@@ -640,7 +664,23 @@ fun PluginsSheet(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            if (!isLoading && plugins.isEmpty()) {
+            if (isLoading && plugins.isEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 24.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    com.androidworkspace.ui.components.LoadingMorphIndicator(size = 20.dp, contentDescription = null)
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "Loading plugins...",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else if (plugins.isEmpty()) {
                 EmptyEcosystemState(
                     title = "No plugins installed",
                     subtitle = "Install a plugin using name@marketplace above."
@@ -782,10 +822,10 @@ fun EcosystemConfigSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 360.dp, max = 680.dp)
+                .heightIn(max = 680.dp)
                 .windowInsetsPadding(
                     WindowInsets.displayCutout.union(WindowInsets.navigationBars)
-                        .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+                        .only(WindowInsetsSides.Horizontal)
                 )
                 .imePadding()
                 .padding(horizontal = 20.dp, vertical = 8.dp)
@@ -928,6 +968,7 @@ fun EcosystemConfigSheet(
                         SegmentedButton(
                             selected = selectedCategory == cat,
                             onClick = { selectedCategory = cat },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                             shape = SegmentedButtonDefaults.itemShape(index = idx, count = options.size)
                         ) {
                             Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -968,7 +1009,23 @@ fun EcosystemConfigSheet(
                     if (selectedCategory == null) configs else configs.filter { it.category == selectedCategory }
                 }
 
-                if (!isLoading && filtered.isEmpty()) {
+                if (isLoading && filtered.isEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 24.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        com.androidworkspace.ui.components.LoadingMorphIndicator(size = 20.dp, contentDescription = null)
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "Loading ecosystem files...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else if (filtered.isEmpty()) {
                     EmptyEcosystemState(
                         title = "No configuration files found",
                         subtitle = "Create a new Skill, Rule, or hooks.json file."
@@ -1451,12 +1508,14 @@ private fun EmptyEcosystemState(
             text = title,
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center
         )
         Text(
             text = subtitle,
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center
         )
     }
 }

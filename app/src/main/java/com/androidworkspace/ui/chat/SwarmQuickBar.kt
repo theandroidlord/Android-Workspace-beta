@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Bolt
@@ -125,7 +125,7 @@ private fun SwarmChip(
                     modifier = Modifier.size(14.dp)
                 )
             },
-            shape = RoundedCornerShape(8.dp),
+            shape = CircleShape,
             colors = AssistChipDefaults.assistChipColors(
                 containerColor = if (isPrimary) MaterialTheme.colorScheme.primaryContainer
                 else MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -134,11 +134,7 @@ private fun SwarmChip(
                 leadingIconContentColor = if (isPrimary) MaterialTheme.colorScheme.onPrimaryContainer
                 else MaterialTheme.colorScheme.primary
             ),
-            border = BorderStroke(
-                0.5.dp,
-                if (isPrimary) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-            ),
+            border = null,
             modifier = Modifier.semantics {
                 contentDescription = description
             }

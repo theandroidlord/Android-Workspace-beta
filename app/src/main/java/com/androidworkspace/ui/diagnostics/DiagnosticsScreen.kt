@@ -1,7 +1,13 @@
 package com.androidworkspace.ui.diagnostics
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -188,8 +194,8 @@ fun DiagnosticsScreen(
                 enabled = uiState.diagnostics.isSupported && !uiState.isRunning,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 54.dp),
-                shape = MaterialTheme.shapes.large,
+                    .defaultMinSize(minHeight = 56.dp),
+                shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary
                 )
@@ -228,7 +234,18 @@ fun DiagnosticsScreen(
             }
 
             // 3. Error Banner (if any)
-            AnimatedVisibility(visible = uiState.errorMessage != null) {
+            val diagReducedMotion = LocalReducedMotion.current
+            AnimatedVisibility(
+                visible = uiState.errorMessage != null,
+                enter = if (diagReducedMotion) EnterTransition.None else {
+                    fadeIn(com.androidworkspace.ui.theme.AgyMotion.effectsDefault()) +
+                        expandVertically(com.androidworkspace.ui.theme.AgyMotion.cardMorphIntSize())
+                },
+                exit = if (diagReducedMotion) ExitTransition.None else {
+                    fadeOut(com.androidworkspace.ui.theme.AgyMotion.effectsDefault()) +
+                        shrinkVertically(com.androidworkspace.ui.theme.AgyMotion.cardMorphIntSize())
+                }
+            ) {
                 uiState.errorMessage?.let { error ->
                     Card(
                         colors = CardDefaults.cardColors(
@@ -441,7 +458,7 @@ fun OutputPanel(
                 // Copy Log Button (User Requested)
                 FilledTonalButton(
                     onClick = { onCopy(rawOutputText) },
-                    shape = MaterialTheme.shapes.small,
+                    shape = CircleShape,
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                 ) {
                     Icon(
@@ -560,7 +577,7 @@ fun PtySessionCard(
                 ) {
                     OutlinedButton(
                         onClick = onInterrupt,
-                        shape = MaterialTheme.shapes.small,
+                        shape = CircleShape,
                         modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                     ) {
                         Text("Ctrl+C")
@@ -591,7 +608,7 @@ fun PtySessionCard(
                     Button(
                         onClick = onSendInput,
                         enabled = inputCommand.isNotBlank(),
-                        shape = MaterialTheme.shapes.small,
+                        shape = CircleShape,
                         modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                     ) {
                         Text("Send")

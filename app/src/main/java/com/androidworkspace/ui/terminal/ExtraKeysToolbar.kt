@@ -1,9 +1,11 @@
 package com.androidworkspace.ui.terminal
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -35,9 +37,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import com.androidworkspace.ui.theme.AgyMotion
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -160,13 +164,14 @@ fun ExtraKeysToolbar(
                     onClick = { triggerHaptic(); onKey(SpecialKey.ESC) }
                 )
 
+                val keyEffectsSpec = AgyMotion.effectsFast<Color>()
                 val ctrlContainerColor by animateColorAsState(
                     targetValue = when (ctrlState) {
                         ModifierState.LOCKED -> MaterialTheme.colorScheme.tertiary
                         ModifierState.LATCHED -> MaterialTheme.colorScheme.primary
                         ModifierState.OFF -> MaterialTheme.colorScheme.surfaceContainerHighest
                     },
-                    animationSpec = spring(stiffness = 500f),
+                    animationSpec = keyEffectsSpec,
                     label = "ctrl_container_color"
                 )
                 val ctrlContentColor by animateColorAsState(
@@ -175,7 +180,7 @@ fun ExtraKeysToolbar(
                         ModifierState.LATCHED -> MaterialTheme.colorScheme.onPrimary
                         ModifierState.OFF -> MaterialTheme.colorScheme.onSurface
                     },
-                    animationSpec = spring(stiffness = 500f),
+                    animationSpec = keyEffectsSpec,
                     label = "ctrl_content_color"
                 )
 
@@ -195,7 +200,7 @@ fun ExtraKeysToolbar(
                         ModifierState.LATCHED -> MaterialTheme.colorScheme.primary
                         ModifierState.OFF -> MaterialTheme.colorScheme.surfaceContainerHighest
                     },
-                    animationSpec = spring(stiffness = 500f),
+                    animationSpec = keyEffectsSpec,
                     label = "alt_container_color"
                 )
                 val altContentColor by animateColorAsState(
@@ -204,7 +209,7 @@ fun ExtraKeysToolbar(
                         ModifierState.LATCHED -> MaterialTheme.colorScheme.onPrimary
                         ModifierState.OFF -> MaterialTheme.colorScheme.onSurface
                     },
-                    animationSpec = spring(stiffness = 500f),
+                    animationSpec = keyEffectsSpec,
                     label = "alt_content_color"
                 )
 
@@ -353,16 +358,24 @@ private fun KeyPill(
 
     val effectiveContainerColor = if (enabled) containerColor else containerColor.copy(alpha = 0.45f)
     val effectiveContentColor = if (enabled) contentColor else contentColor.copy(alpha = 0.38f)
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val cornerRadius by animateDpAsState(
+        targetValue = if (isPressed) 6.dp else 12.dp,
+        animationSpec = AgyMotion.spatialFast(),
+        label = "key_pill_corner"
+    )
 
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(10.dp),
+        interactionSource = interactionSource,
+        shape = RoundedCornerShape(cornerRadius),
         color = effectiveContainerColor,
         contentColor = effectiveContentColor,
         border = androidx.compose.foundation.BorderStroke(
-            0.5.dp,
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)
+            0.8.dp,
+            MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
         ),
         modifier = Modifier
             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
@@ -399,16 +412,24 @@ private fun ToggleKeyPill(
             if (enabled) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f)
         )
         ModifierState.OFF -> androidx.compose.foundation.BorderStroke(
-            0.5.dp,
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)
+            0.8.dp,
+            MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
         )
     }
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val cornerRadius by animateDpAsState(
+        targetValue = if (isPressed) 6.dp else if (checked) 16.dp else 12.dp,
+        animationSpec = AgyMotion.spatialFast(),
+        label = "toggle_key_pill_corner"
+    )
 
     Surface(
         checked = checked,
         onCheckedChange = onCheckedChange,
         enabled = enabled,
-        shape = RoundedCornerShape(10.dp),
+        interactionSource = interactionSource,
+        shape = RoundedCornerShape(cornerRadius),
         color = effectiveContainerColor,
         contentColor = effectiveContentColor,
         border = borderStroke,

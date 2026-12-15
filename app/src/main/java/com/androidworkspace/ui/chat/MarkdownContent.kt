@@ -45,6 +45,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
@@ -59,6 +60,8 @@ import com.androidworkspace.service.FileOpener
 import com.androidworkspace.ui.components.highlightCodeLine
 import com.androidworkspace.ui.components.rememberCodeHighlightColors
 import com.androidworkspace.ui.theme.AgyMotion
+import com.androidworkspace.ui.theme.LocalIsDarkTheme
+import com.androidworkspace.ui.theme.semanticSuccessContainerColor
 import androidx.compose.animation.animateContentSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -1034,7 +1037,8 @@ private fun DiffViewer(
             lines.take(MAX_DIFF_PREVIEW_LINES)
         }
     }
-    val primaryColor = MaterialTheme.colorScheme.primary
+    val isDark = LocalIsDarkTheme.current
+    val addBgColor = semanticSuccessContainerColor(isDark).copy(alpha = 0.55f)
     val errorColor = MaterialTheme.colorScheme.error
     val onSurface = MaterialTheme.colorScheme.onSurface
     val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1056,7 +1060,7 @@ private fun DiffViewer(
                 val isMeta = line.startsWith("+++") || line.startsWith("---")
 
                 val bgColor = when {
-                    isAdd -> primaryColor.copy(alpha = 0.15f)
+                    isAdd -> addBgColor
                     isRemove -> errorColor.copy(alpha = 0.15f)
                     isHeader -> tertiary.copy(alpha = 0.15f)
                     isMeta -> MaterialTheme.colorScheme.surfaceContainerHigh
@@ -1461,9 +1465,9 @@ fun FileAttachmentCard(
             Spacer(modifier = Modifier.width(8.dp))
 
             // 1-Tap Open Button
-            Button(
+            FilledTonalButton(
                 onClick = { FileOpener.openFile(context, file, activeWorkspace) },
-                shape = RoundedCornerShape(20.dp),
+                shape = CircleShape,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
             ) {
                 Icon(
@@ -1600,9 +1604,6 @@ private fun MarkdownTableBlock(
 
                     // Body Rows
                     block.rows.forEachIndexed { rowIdx, row ->
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                        )
                         val rowBg = if (rowIdx % 2 == 1) {
                             MaterialTheme.colorScheme.surfaceContainerLowest
                         } else {

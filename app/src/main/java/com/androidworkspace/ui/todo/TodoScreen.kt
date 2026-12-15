@@ -5,10 +5,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -36,16 +39,20 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -141,6 +148,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -150,6 +161,8 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import com.androidworkspace.service.ScannedTodoComment
+import com.androidworkspace.ui.theme.AgyMotion
+import com.androidworkspace.ui.theme.LocalReducedMotion
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -484,6 +497,21 @@ fun TodoScreen(
                                 onDismissRequest = { showMoreMenu = false }
                             ) {
                                 DropdownMenuItem(
+                                    text = { Text("Select tasks") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.DoneAll,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    },
+                                    enabled = todos.isNotEmpty(),
+                                    onClick = {
+                                        showMoreMenu = false
+                                        selectedIds = todos.firstOrNull()?.let { setOf(it.id) } ?: emptySet()
+                                    }
+                                )
+                                DropdownMenuItem(
                                     text = { Text("Scan Repo TODOs") },
                                     leadingIcon = {
                                         Icon(
@@ -591,15 +619,17 @@ fun TodoScreen(
             }
         },
         floatingActionButton = {
+            val fabReducedMotion = LocalReducedMotion.current
             AnimatedVisibility(
                 visible = !isSelectionMode && showFabOnScroll,
-                enter = scaleIn(
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                        stiffness = Spring.StiffnessMediumLow
-                    )
-                ) + fadeIn(),
-                exit = scaleOut() + fadeOut()
+                enter = if (fabReducedMotion) EnterTransition.None else {
+                    scaleIn(
+                        animationSpec = AgyMotion.spatialDefaultSpec(false)
+                    ) + fadeIn(AgyMotion.effectsFastSpec(false))
+                },
+                exit = if (fabReducedMotion) ExitTransition.None else {
+                    scaleOut(animationSpec = AgyMotion.effectsFastSpec(false)) + fadeOut(AgyMotion.effectsFastSpec(false))
+                }
             ) {
                 ExtendedFloatingActionButton(
                     onClick = { showCreateSheet = true },
@@ -625,23 +655,23 @@ fun TodoScreen(
 
             item(key = "workspace_scope") {
                 SingleChoiceSegmentedButtonRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(40.dp)
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     SegmentedButton(
                         selected = !showAllWorkspaces,
                         onClick = { todoViewModel.setShowAllWorkspaces(false) },
-                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)
+                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                     ) {
-                        Text("Current Workspace", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("Current Workspace", maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                     SegmentedButton(
                         selected = showAllWorkspaces,
                         onClick = { todoViewModel.setShowAllWorkspaces(true) },
-                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
+                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                     ) {
-                        Text("All Workspaces", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("All Workspaces", maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -649,8 +679,8 @@ fun TodoScreen(
             item(key = "search_bar") {
                 AnimatedVisibility(
                     visible = showSearchBar,
-                    enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
-                    exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut()
+                    enter = expandVertically(AgyMotion.cardMorphIntSize()) + fadeIn(AgyMotion.subtleFadeSpec()),
+                    exit = shrinkVertically(AgyMotion.cardMorphIntSize()) + fadeOut(AgyMotion.subtleFadeSpec())
                 ) {
                     OutlinedTextField(
                         value = searchQuery,
@@ -674,10 +704,10 @@ fun TodoScreen(
             item(key = "quick_add") {
                 val hasQuickInput = quickTitle.isNotBlank()
                 val addBtnScale by animateFloatAsState(
-                    targetValue = if (hasQuickInput) 1f else 0.88f,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                        stiffness = Spring.StiffnessMediumLow
+                    targetValue = if (hasQuickInput) 1f else 0.92f,
+                    animationSpec = AgyMotion.specOrSnap(
+                        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+                        LocalReducedMotion.current
                     ),
                     label = "quick_add_btn_scale"
                 )
@@ -882,17 +912,15 @@ fun TodoScreen(
                         }
                     }
 
+                    val itemReducedMotion = LocalReducedMotion.current
                     SwipeToDismissBox(
                         state = dismissState,
                         enableDismissFromStartToEnd = !isSelectionMode,
                         enableDismissFromEndToStart = !isSelectionMode,
                         modifier = Modifier.animateItem(
-                            fadeInSpec = tween(200),
-                            fadeOutSpec = tween(180),
-                            placementSpec = spring(
-                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                stiffness = Spring.StiffnessMediumLow
-                            )
+                            fadeInSpec = AgyMotion.effectsDefaultSpec(itemReducedMotion),
+                            fadeOutSpec = AgyMotion.effectsDefaultSpec(itemReducedMotion),
+                            placementSpec = AgyMotion.spatialDefaultSpec(itemReducedMotion)
                         ),
                         backgroundContent = {
                             val direction = dismissState.dismissDirection
@@ -902,15 +930,13 @@ fun TodoScreen(
                                     SwipeToDismissBoxValue.EndToStart -> MaterialTheme.colorScheme.errorContainer
                                     SwipeToDismissBoxValue.Settled -> Color.Transparent
                                 },
+                                animationSpec = AgyMotion.effectsFastSpec(itemReducedMotion),
                                 label = "swipe_bg_color"
                             )
                             val isTargeted = dismissState.targetValue != SwipeToDismissBoxValue.Settled
                             val iconScale by animateFloatAsState(
-                                targetValue = if (isTargeted) 1.2f else 0.85f,
-                                animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                                    stiffness = Spring.StiffnessMediumLow
-                                ),
+                                targetValue = if (isTargeted) 1.15f else 0.9f,
+                                animationSpec = AgyMotion.spatialFastSpec(itemReducedMotion),
                                 label = "swipe_icon_scale"
                             )
                             val alignment = when (direction) {
@@ -1047,6 +1073,10 @@ fun TodoScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .windowInsetsPadding(
+                        WindowInsets.displayCutout.union(WindowInsets.navigationBars)
+                            .only(WindowInsetsSides.Horizontal)
+                    )
                     .padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -1364,28 +1394,30 @@ private fun TodoItemCard(
         label = "todo_card_alpha"
     )
 
+    val reducedMotion = LocalReducedMotion.current
     val checkScale = remember(item.id) { Animatable(1f) }
     var wasDone by remember(item.id) { mutableStateOf(item.isDone) }
-    LaunchedEffect(item.isDone) {
+    LaunchedEffect(item.isDone, reducedMotion) {
         if (item.isDone != wasDone) {
             wasDone = item.isDone
-            checkScale.snapTo(1.18f)
-            checkScale.animateTo(
-                targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessMedium
+            if (!reducedMotion) {
+                checkScale.snapTo(1.1f)
+                checkScale.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    )
                 )
-            )
+            } else {
+                checkScale.snapTo(1f)
+            }
         }
     }
 
     val pinRotation by animateFloatAsState(
         targetValue = if (item.isPinned) 0f else 45f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
+        animationSpec = AgyMotion.spatialFastSpec(reducedMotion),
         label = "pin_rotation"
     )
     val pinTint by animateColorAsState(
@@ -1394,31 +1426,49 @@ private fun TodoItemCard(
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
         },
+        animationSpec = AgyMotion.effectsFastSpec(reducedMotion),
         label = "pin_tint"
     )
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        animationSpec = AgyMotion.spatialFastSpec(reducedMotion),
         label = "subtask_chevron_rotation"
     )
 
     Card(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = cardContainerColor),
         border = when {
             isSelected -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
             item.isPinned && !item.isDone -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
             !item.isDone && item.priority == TodoPriority.URGENT -> BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f))
             !item.isDone && item.priority == TodoPriority.HIGH -> BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f))
-            else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            else -> null
         },
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(24.dp))
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick
             )
+            .semantics {
+                selected = isSelected
+                customActions = listOf(
+                    CustomAccessibilityAction(if (item.isDone) "Mark incomplete" else "Mark complete") {
+                        onToggleDone()
+                        true
+                    },
+                    CustomAccessibilityAction("Edit") {
+                        onEdit()
+                        true
+                    },
+                    CustomAccessibilityAction("Delete") {
+                        onDelete()
+                        true
+                    }
+                )
+            }
             .graphicsLayer { alpha = cardAlpha }
     ) {
         Column(
@@ -1513,7 +1563,7 @@ private fun TodoItemCard(
                         IconButton(
                             onClick = onMoveUp,
                             enabled = canMoveUp,
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.ArrowUpward,
@@ -1524,7 +1574,7 @@ private fun TodoItemCard(
                         IconButton(
                             onClick = onMoveDown,
                             enabled = canMoveDown,
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.ArrowDownward,
@@ -1565,8 +1615,8 @@ private fun TodoItemCard(
 
             AnimatedVisibility(
                 visible = expanded,
-                enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
-                exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut()
+                enter = expandVertically(AgyMotion.cardMorphIntSize()) + fadeIn(AgyMotion.subtleFadeSpec()),
+                exit = shrinkVertically(AgyMotion.cardMorphIntSize()) + fadeOut(AgyMotion.subtleFadeSpec())
             ) {
                 Column(
                     modifier = Modifier
@@ -1583,7 +1633,7 @@ private fun TodoItemCard(
                             Checkbox(
                                 checked = sub.isDone,
                                 onCheckedChange = { onToggleSubtask(sub.id) },
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(48.dp)
                             )
                             Text(
                                 text = sub.title,
@@ -1600,7 +1650,7 @@ private fun TodoItemCard(
                             )
                             IconButton(
                                 onClick = { onDeleteSubtask(sub.id) },
-                                modifier = Modifier.size(32.dp)
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Clear,
@@ -1890,7 +1940,12 @@ private fun TodoEditorBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .windowInsetsPadding(
+                    WindowInsets.displayCutout.union(WindowInsets.navigationBars)
+                        .only(WindowInsetsSides.Horizontal)
+                )
                 .verticalScroll(rememberScrollState())
+                .imePadding()
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
