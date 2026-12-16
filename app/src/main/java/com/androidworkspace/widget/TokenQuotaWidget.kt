@@ -4,13 +4,13 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.RectF
-import androidx.annotation.DrawableRes
+import android.graphics.Path
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.glance.ColorFilter
 import androidx.glance.GlanceId
@@ -18,6 +18,7 @@ import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
 import androidx.glance.Image
 import androidx.glance.ImageProvider
+import androidx.glance.LocalSize
 import androidx.glance.action.Action
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
@@ -26,7 +27,6 @@ import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.background
-import androidx.glance.color.ColorProvider
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
@@ -34,6 +34,7 @@ import androidx.glance.layout.ContentScale
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
 import androidx.glance.layout.fillMaxHeight
+import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
 import androidx.glance.layout.padding
@@ -43,7 +44,9 @@ import androidx.glance.semantics.contentDescription
 import androidx.glance.semantics.semantics
 import androidx.glance.unit.ColorProvider
 import com.androidworkspace.R
-import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 class GeminiQuotaWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = GeminiQuotaWidget()
@@ -57,518 +60,1004 @@ class GeminiQuotaWidget : BaseFamilyQuotaWidget(WidgetModelFamily.GEMINI)
 
 class ClaudeQuotaWidget : BaseFamilyQuotaWidget(WidgetModelFamily.CLAUDE_GPT)
 
+internal enum class WidgetLayoutTier {
+    COMPACT_2X2,
+    MEDIUM_3X2,
+    EXTENDED_4X2
+}
+
+internal fun classifyWidgetLayoutTier(size: DpSize): WidgetLayoutTier = when {
+    size.width >= 268.dp -> WidgetLayoutTier.EXTENDED_4X2
+    size.width >= 185.dp -> WidgetLayoutTier.MEDIUM_3X2
+    else -> WidgetLayoutTier.COMPACT_2X2
+}
+
 abstract class BaseFamilyQuotaWidget(
-    @Suppress("unused") private val family: WidgetModelFamily
+    private val family: WidgetModelFamily
 ) : GlanceAppWidget() {
 
-    override val sizeMode = SizeMode.Single
+    companion object {
+        private val SIZE_2X2 = DpSize(128.dp, 120.dp)
+        private val SIZE_3X2 = DpSize(190.dp, 120.dp)
+        private val SIZE_4X2 = DpSize(272.dp, 120.dp)
+    }
+
+    override val sizeMode = SizeMode.Responsive(
+        sizes = setOf(SIZE_2X2, SIZE_3X2, SIZE_4X2)
+    )
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val initialSnapshot = WidgetStateStore.readSnapshot(context)
         provideContent {
             val liveSnapshot by WidgetStateStore.snapshotFlow.collectAsState()
             val snapshot = liveSnapshot ?: initialSnapshot
+            val currentSize = LocalSize.current
             AgyaWidgetTheme {
-                UnifiedQuotaWidgetContent(
+                RedesignedQuotaWidgetContent(
                     context = context,
-                    snapshot = snapshot
+                    family = family,
+                    snapshot = snapshot,
+                    size = currentSize
                 )
             }
         }
     }
 }
 
-private data class RefreshPillSpec(
+private data class RefreshButtonSpec(
     val iconRes: Int,
     val colors: WidgetStatusColors,
     val semanticDesc: String,
     val action: Action?
 )
 
-private val GeminiCardBg = ColorProvider(
-    day = Color(0xFFE8F0FE),
-    night = Color(0xFF1E293B)
-)
-
-private val ClaudeCardBg = ColorProvider(
-    day = Color(0xFFF1E6FF),
-    night = Color(0xFF2B213A)
-)
-
-private val BottomBarBg = ColorProvider(
-    day = Color(0xFFEFEAE6),
-    night = Color(0xFF282B30)
-)
-
-private val GeminiGaugeColor = ColorProvider(
-    day = Color(0xFF1A73E8),
-    night = Color(0xFF8AB4F8)
-)
-
-private val ClaudeGaugeColor = ColorProvider(
-    day = Color(0xFF7C3AED),
-    night = Color(0xFFC4B5FD)
-)
-
-private val ClaudeIconColor = ColorProvider(
-    day = Color(0xFFD97757),
-    night = Color(0xFFE89B80)
+private data class QuotaMetricModel(
+    val percentText: String,
+    val resetText: String,
+    val fraction: Float,
+    val activeColor: ColorProvider,
+    val trackColor: ColorProvider,
+    val semanticDesc: String
 )
 
 @Composable
-private fun UnifiedQuotaWidgetContent(
+private fun RedesignedQuotaWidgetContent(
     context: Context,
-    snapshot: WidgetStateSnapshot
+    family: WidgetModelFamily,
+    snapshot: WidgetStateSnapshot,
+    size: DpSize
 ) {
+    val tier = classifyWidgetLayoutTier(size)
     val isAuthenticated = snapshot.setupCompleted && snapshot.hasCredentials
-    val geminiGroup = WidgetStateStore.selectQuotaGroupForFamily(
+    val group = WidgetStateStore.selectQuotaGroupForFamily(
         groups = snapshot.quotaGroups,
-        family = WidgetModelFamily.GEMINI
+        family = family
     )
-    val claudeGroup = WidgetStateStore.selectQuotaGroupForFamily(
-        groups = snapshot.quotaGroups,
-        family = WidgetModelFamily.CLAUDE_GPT
+    val dailyTokens = snapshot.dailyCountersFor(family).totalTokens
+    val tokenHeroText = if (isAuthenticated) formatWidgetHeroCount(dailyTokens) else "--"
+
+    val fiveHourWindow = if (isAuthenticated) group?.fiveHour else null
+    val weeklyWindow = if (isAuthenticated) group?.weekly else null
+
+    val fiveHourMetric = buildQuotaMetricModel(
+        windowLabel = "5h Limit",
+        window = fiveHourWindow,
+        isAuthenticated = isAuthenticated,
+        setupCompleted = snapshot.setupCompleted,
+        nominalActive = AgyaWidgetColors.fiveHourActive,
+        nominalTrack = AgyaWidgetColors.fiveHourTrack
     )
-    val combinedDailyTokens = snapshot.dailyGemini.totalTokens + snapshot.dailyClaude.totalTokens
+    val weeklyMetric = buildQuotaMetricModel(
+        windowLabel = "Weekly",
+        window = weeklyWindow,
+        isAuthenticated = isAuthenticated,
+        setupCompleted = snapshot.setupCompleted,
+        nominalActive = AgyaWidgetColors.weeklyActive,
+        nominalTrack = AgyaWidgetColors.weeklyTrack
+    )
 
     val primaryAction = if (isAuthenticated) {
         WidgetDeepLinkRouter.activityAction(context, "/usage")
     } else {
         WidgetDeepLinkRouter.activityAction(context, "/setup")
     }
-
-    val refreshPill = buildRefreshPillSpec(
+    val refreshSpec = buildRefreshButtonSpec(
         context = context,
         snapshot = snapshot,
         isAuthenticated = isAuthenticated
     )
 
+    val familyTitle = when (family) {
+        WidgetModelFamily.GEMINI -> "Gemini"
+        WidgetModelFamily.CLAUDE_GPT -> if (tier == WidgetLayoutTier.MEDIUM_3X2 && size.width < 225.dp) {
+            "Claude"
+        } else {
+            "Claude / GPT"
+        }
+    }
+
+    when (tier) {
+        WidgetLayoutTier.EXTENDED_4X2 -> Extended4x2WidgetLayout(
+            title = familyTitle,
+            tokenHeroText = tokenHeroText,
+            fiveHour = fiveHourMetric,
+            weekly = weeklyMetric,
+            refreshSpec = refreshSpec,
+            primaryAction = primaryAction
+        )
+        WidgetLayoutTier.MEDIUM_3X2 -> Medium3x2WidgetLayout(
+            title = familyTitle,
+            tokenHeroText = tokenHeroText,
+            fiveHour = fiveHourMetric,
+            weekly = weeklyMetric,
+            refreshSpec = refreshSpec,
+            primaryAction = primaryAction
+        )
+        WidgetLayoutTier.COMPACT_2X2 -> Compact2x2WidgetLayout(
+            family = family,
+            tokenHeroText = tokenHeroText,
+            fiveHour = fiveHourMetric,
+            weekly = weeklyMetric,
+            refreshSpec = refreshSpec,
+            primaryAction = primaryAction,
+            compactPadding = 8.dp
+        )
+    }
+}
+
+@Composable
+private fun Extended4x2WidgetLayout(
+    title: String,
+    tokenHeroText: String,
+    fiveHour: QuotaMetricModel,
+    weekly: QuotaMetricModel,
+    refreshSpec: RefreshButtonSpec,
+    primaryAction: Action
+) {
     Column(
         modifier = GlanceModifier
-            .agyaWidgetRoot(padding = AgyaWidgetSpacing.outerPaddingCompact)
+            .fillMaxSize()
+            .agyaWidgetRoot(padding = AgyaWidgetSpacing.outerPaddingStandard)
             .clickable(primaryAction)
     ) {
-        // Header Row
+        // Header Row: AW Logo + Family Title + Manual Refresh Button
         Row(
             modifier = GlanceModifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Image(
                 provider = ImageProvider(R.drawable.ic_agya_logo),
-                contentDescription = "Android Workspace",
-                colorFilter = ColorFilter.tint(GlanceTheme.colors.onSurface),
+                contentDescription = "Android WorkSpace",
+                colorFilter = ColorFilter.tint(AgyaWidgetColors.titleInk),
                 contentScale = ContentScale.Fit,
                 modifier = GlanceModifier
-                    .width(24.dp)
-                    .height(16.dp)
+                    .width(22.dp)
+                    .height(14.dp)
             )
-            Spacer(GlanceModifier.width(8.dp))
+            Spacer(GlanceModifier.width(7.dp))
             WidgetProductSansText(
-                text = "Android Workspace",
-                fontSizeSp = 14.5f,
-                color = GlanceTheme.colors.onSurface,
+                text = title,
+                fontSizeSp = 15f,
+                color = AgyaWidgetColors.titleInk,
+                fontResId = R.font.product_sans_bold,
                 modifier = GlanceModifier.defaultWeight(),
-                maxWidthDp = 160f
+                maxWidthDp = 170f
             )
             Spacer(GlanceModifier.width(8.dp))
-            Box(
-                modifier = GlanceModifier
-                    .size(28.dp)
-                    .background(refreshPill.colors.container)
-                    .cornerRadius(AgyaWidgetShapes.pillRadius)
-                    .let { base -> if (refreshPill.action != null) base.clickable(refreshPill.action) else base }
-                    .semantics { contentDescription = refreshPill.semanticDesc },
-                contentAlignment = Alignment.Center
-            ) {
-                Image(
-                    provider = ImageProvider(refreshPill.iconRes),
-                    contentDescription = null,
-                    colorFilter = ColorFilter.tint(refreshPill.colors.onContainer),
-                    modifier = GlanceModifier.size(15.dp)
-                )
-            }
+            ManualRefreshCircleButton(
+                spec = refreshSpec,
+                buttonSize = 28.dp,
+                iconSize = 15.dp
+            )
         }
 
-        Spacer(GlanceModifier.height(5.dp))
+        Spacer(GlanceModifier.height(8.dp))
 
-        // Middle Row: Dual Family Cards
+        // Main Split Row: Left Tonal Hero Card + Right Stacked Quota Cards
         Row(
             modifier = GlanceModifier
                 .fillMaxWidth()
                 .defaultWeight(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            FamilyQuotaCard(
-                title = "Gemini",
-                iconRes = R.drawable.ic_widget_gemini,
-                iconTint = GeminiGaugeColor,
-                cardBg = GeminiCardBg,
-                nominalGaugeColor = GeminiGaugeColor,
-                fiveHour = if (isAuthenticated) geminiGroup?.fiveHour else null,
-                weekly = if (isAuthenticated) geminiGroup?.weekly else null,
-                isAuthenticated = isAuthenticated,
+            Column(
+                modifier = GlanceModifier
+                    .width(108.dp)
+                    .fillMaxHeight()
+                    .background(AgyaWidgetColors.heroContainerBg)
+                    .cornerRadius(AgyaWidgetShapes.cardRadius)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .semantics { contentDescription = "Daily Tokens: $tokenHeroText" },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalAlignment = Alignment.Start
+            ) {
+                val heroSizeSp = when {
+                    tokenHeroText.length <= 5 -> 26f
+                    tokenHeroText.length == 6 -> 22f
+                    else -> 19f
+                }
+                WidgetProductSansText(
+                    text = tokenHeroText,
+                    fontSizeSp = heroSizeSp,
+                    color = AgyaWidgetColors.onHeroContainer,
+                    fontResId = R.font.product_sans_bold,
+                    contentDescription = null,
+                    maxWidthDp = 84f
+                )
+                Spacer(GlanceModifier.height(2.dp))
+                WidgetProductSansText(
+                    text = "Daily Tokens",
+                    fontSizeSp = 11f,
+                    color = AgyaWidgetColors.onHeroContainerSub,
+                    fontResId = R.font.product_sans_regular,
+                    contentDescription = null,
+                    maxWidthDp = 84f
+                )
+            }
+
+            Spacer(GlanceModifier.width(8.dp))
+
+            Column(
                 modifier = GlanceModifier
                     .defaultWeight()
                     .fillMaxHeight()
-            )
-            Spacer(GlanceModifier.width(6.dp))
-            FamilyQuotaCard(
-                title = "Claude / GPT",
-                iconRes = R.drawable.ic_widget_claude,
-                iconTint = ClaudeIconColor,
-                cardBg = ClaudeCardBg,
-                nominalGaugeColor = ClaudeGaugeColor,
-                fiveHour = if (isAuthenticated) claudeGroup?.fiveHour else null,
-                weekly = if (isAuthenticated) claudeGroup?.weekly else null,
-                isAuthenticated = isAuthenticated,
-                modifier = GlanceModifier
-                    .defaultWeight()
-                    .fillMaxHeight()
-            )
+            ) {
+                LinearWavyQuotaCard(
+                    title = "5h Limit",
+                    metric = fiveHour,
+                    showReset = true,
+                    barWidthDp = 104f,
+                    modifier = GlanceModifier
+                        .fillMaxWidth()
+                        .defaultWeight()
+                )
+                Spacer(GlanceModifier.height(6.dp))
+                LinearWavyQuotaCard(
+                    title = "Weekly",
+                    metric = weekly,
+                    showReset = true,
+                    barWidthDp = 104f,
+                    modifier = GlanceModifier
+                        .fillMaxWidth()
+                        .defaultWeight()
+                )
+            }
         }
-
-        Spacer(GlanceModifier.height(5.dp))
-
-        // Bottom Bar
-        UnifiedBottomBar(
-            snapshot = snapshot,
-            isAuthenticated = isAuthenticated,
-            combinedDailyTokens = combinedDailyTokens
-        )
     }
 }
 
 @Composable
-private fun FamilyQuotaCard(
+private fun Medium3x2WidgetLayout(
     title: String,
-    @DrawableRes iconRes: Int,
-    iconTint: ColorProvider,
-    cardBg: ColorProvider,
-    nominalGaugeColor: ColorProvider,
-    fiveHour: WidgetQuotaWindow?,
-    weekly: WidgetQuotaWindow?,
-    isAuthenticated: Boolean,
-    modifier: GlanceModifier = GlanceModifier
+    tokenHeroText: String,
+    fiveHour: QuotaMetricModel,
+    weekly: QuotaMetricModel,
+    refreshSpec: RefreshButtonSpec,
+    primaryAction: Action
 ) {
     Column(
-        modifier = modifier
-            .background(cardBg)
-            .cornerRadius(16.dp)
-            .padding(horizontal = 6.dp, vertical = 6.dp)
+        modifier = GlanceModifier
+            .fillMaxSize()
+            .agyaWidgetRoot(padding = AgyaWidgetSpacing.outerPaddingCompact)
+            .clickable(primaryAction)
     ) {
+        // Header Row: AW Logo + Title + Token Pill + Manual Refresh Button
         Row(
             modifier = GlanceModifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Image(
-                provider = ImageProvider(iconRes),
-                contentDescription = null,
-                colorFilter = ColorFilter.tint(iconTint),
-                modifier = GlanceModifier.size(14.dp)
+                provider = ImageProvider(R.drawable.ic_agya_logo),
+                contentDescription = "Android WorkSpace",
+                colorFilter = ColorFilter.tint(AgyaWidgetColors.titleInk),
+                contentScale = ContentScale.Fit,
+                modifier = GlanceModifier
+                    .width(19.dp)
+                    .height(12.dp)
             )
-            Spacer(GlanceModifier.width(4.dp))
+            Spacer(GlanceModifier.width(5.dp))
             WidgetProductSansText(
                 text = title,
-                fontSizeSp = 12f,
-                color = GlanceTheme.colors.onSurface,
+                fontSizeSp = 13.5f,
+                color = AgyaWidgetColors.titleInk,
+                fontResId = R.font.product_sans_bold,
                 modifier = GlanceModifier.defaultWeight(),
-                maxWidthDp = 70f
+                maxWidthDp = 82f
             )
-            Image(
-                provider = ImageProvider(R.drawable.ic_widget_chevron_right),
-                contentDescription = null,
-                colorFilter = ColorFilter.tint(GlanceTheme.colors.onSurfaceVariant),
-                modifier = GlanceModifier.size(12.dp)
+            Spacer(GlanceModifier.width(4.dp))
+            Box(
+                modifier = GlanceModifier
+                    .background(AgyaWidgetColors.heroContainerBg)
+                    .cornerRadius(AgyaWidgetShapes.pillRadius)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .semantics { contentDescription = "Daily Tokens: $tokenHeroText" },
+                contentAlignment = Alignment.Center
+            ) {
+                WidgetProductSansText(
+                    text = "$tokenHeroText tok",
+                    fontSizeSp = 10.5f,
+                    color = AgyaWidgetColors.onHeroContainer,
+                    fontResId = R.font.product_sans_bold,
+                    contentAlignment = Alignment.Center,
+                    contentDescription = null,
+                    maxWidthDp = 64f
+                )
+            }
+            Spacer(GlanceModifier.width(5.dp))
+            ManualRefreshCircleButton(
+                spec = refreshSpec,
+                buttonSize = 25.dp,
+                iconSize = 13.5.dp
             )
         }
 
-        Spacer(GlanceModifier.height(2.dp))
+        Spacer(GlanceModifier.height(6.dp))
 
+        Column(
+            modifier = GlanceModifier
+                .fillMaxWidth()
+                .defaultWeight()
+        ) {
+            LinearWavyQuotaCard(
+                title = "5h Limit",
+                metric = fiveHour,
+                showReset = false,
+                barWidthDp = 136f,
+                modifier = GlanceModifier
+                    .fillMaxWidth()
+                    .defaultWeight()
+            )
+            Spacer(GlanceModifier.height(6.dp))
+            LinearWavyQuotaCard(
+                title = "Weekly",
+                metric = weekly,
+                showReset = false,
+                barWidthDp = 136f,
+                modifier = GlanceModifier
+                    .fillMaxWidth()
+                    .defaultWeight()
+            )
+        }
+    }
+}
+
+@Composable
+private fun Compact2x2WidgetLayout(
+    family: WidgetModelFamily,
+    tokenHeroText: String,
+    fiveHour: QuotaMetricModel,
+    weekly: QuotaMetricModel,
+    refreshSpec: RefreshButtonSpec,
+    primaryAction: Action,
+    compactPadding: Dp
+) {
+    val pillSubtitle = if (family == WidgetModelFamily.GEMINI) "today" else "Claude"
+    Column(
+        modifier = GlanceModifier
+            .fillMaxSize()
+            .agyaWidgetRoot(padding = compactPadding)
+            .clickable(primaryAction)
+    ) {
+        // Top Row: Tonal Token Pill ([AW] 1.48M today) + Manual Refresh Button
+        Row(
+            modifier = GlanceModifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = GlanceModifier
+                    .defaultWeight()
+                    .background(AgyaWidgetColors.heroContainerBg)
+                    .cornerRadius(AgyaWidgetShapes.pillRadius)
+                    .padding(horizontal = 6.dp, vertical = 5.dp)
+                    .semantics { contentDescription = "Daily Tokens: $tokenHeroText $pillSubtitle" },
+                contentAlignment = Alignment.Center
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Image(
+                        provider = ImageProvider(R.drawable.ic_agya_logo),
+                        contentDescription = null,
+                        colorFilter = ColorFilter.tint(AgyaWidgetColors.onHeroContainer),
+                        contentScale = ContentScale.Fit,
+                        modifier = GlanceModifier
+                            .width(14.dp)
+                            .height(10.dp)
+                    )
+                    Spacer(GlanceModifier.width(3.dp))
+                    WidgetProductSansText(
+                        text = tokenHeroText,
+                        fontSizeSp = if (tokenHeroText.length <= 5) 12f else 10.5f,
+                        color = AgyaWidgetColors.onHeroContainer,
+                        fontResId = R.font.product_sans_bold,
+                        contentAlignment = Alignment.Center,
+                        contentDescription = null,
+                        maxWidthDp = 44f
+                    )
+                    Spacer(GlanceModifier.width(3.dp))
+                    WidgetProductSansText(
+                        text = pillSubtitle,
+                        fontSizeSp = 8.5f,
+                        color = AgyaWidgetColors.onHeroContainerSub,
+                        fontResId = R.font.product_sans_regular,
+                        contentAlignment = Alignment.Center,
+                        contentDescription = null,
+                        maxWidthDp = 32f
+                    )
+                }
+            }
+
+            Spacer(GlanceModifier.width(4.dp))
+
+            ManualRefreshCircleButton(
+                spec = refreshSpec,
+                buttonSize = 25.dp,
+                iconSize = 13.5.dp
+            )
+        }
+
+        Spacer(GlanceModifier.height(6.dp))
+
+        // Bottom Row: Two Circular Wavy Gauges (5h & Wk)
         Row(
             modifier = GlanceModifier
                 .fillMaxWidth()
                 .defaultWeight(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            SemiCircularQuotaGauge(
-                label = "5-hour window",
-                window = fiveHour,
-                isAuthenticated = isAuthenticated,
-                nominalColor = nominalGaugeColor,
-                modifier = GlanceModifier.defaultWeight()
-            )
-            Box(
+            CircularWavyQuotaGauge(
+                label = "5h",
+                metric = fiveHour,
+                ringSize = 52.dp,
                 modifier = GlanceModifier
-                    .width(1.dp)
-                    .height(26.dp)
-                    .background(ColorProvider(day = Color(0x26000000), night = Color(0x2EFFFFFF)))
-            ) {}
-            SemiCircularQuotaGauge(
-                label = "Weekly",
-                window = weekly,
-                isAuthenticated = isAuthenticated,
-                nominalColor = nominalGaugeColor,
-                modifier = GlanceModifier.defaultWeight()
+                    .defaultWeight()
+                    .fillMaxHeight()
+            )
+            Spacer(GlanceModifier.width(4.dp))
+            CircularWavyQuotaGauge(
+                label = "Wk",
+                metric = weekly,
+                ringSize = 52.dp,
+                modifier = GlanceModifier
+                    .defaultWeight()
+                    .fillMaxHeight()
             )
         }
     }
 }
 
 @Composable
-private fun SemiCircularQuotaGauge(
-    label: String,
-    window: WidgetQuotaWindow?,
-    isAuthenticated: Boolean,
-    nominalColor: ColorProvider,
+private fun LinearWavyQuotaCard(
+    title: String,
+    metric: QuotaMetricModel,
+    showReset: Boolean,
+    barWidthDp: Float,
     modifier: GlanceModifier = GlanceModifier
 ) {
-    val hasQuota = isAuthenticated && window != null && window.hasValidQuota
-    val fraction = if (hasQuota) window!!.remainingFraction.coerceIn(0f, 1f) else 0f
-    val percentInt = if (hasQuota) window!!.remainingPercentInt else 0
-    val isExhausted = hasQuota && (fraction <= 0f || percentInt <= 0)
-    val isLow = hasQuota && !isExhausted && percentInt in 1..25
-
-    val trackColor = if (isExhausted) {
-        GlanceTheme.colors.error
-    } else {
-        ColorProvider(day = Color(0x24000000), night = Color(0x2BFFFFFF))
+    val activeMask = remember(metric.fraction, barWidthDp) {
+        if (metric.fraction > 0f) {
+            renderWavyLinearActiveMask(
+                fraction = metric.fraction,
+                widthDp = barWidthDp
+            )
+        } else {
+            null
+        }
     }
-    val activeColor = when {
-        !hasQuota -> trackColor
-        isExhausted -> GlanceTheme.colors.error
-        isLow -> AgyaWidgetColors.warning.accent
-        else -> nominalColor
-    }
-    val valueColor = when {
-        isExhausted -> GlanceTheme.colors.error
-        isLow -> AgyaWidgetColors.warning.accent
-        hasQuota -> GlanceTheme.colors.onSurface
-        else -> GlanceTheme.colors.onSurfaceVariant
-    }
-
-    val trackMask = remember(isExhausted) {
-        renderSemiCircularArcMask(fraction = 1f, isTrack = true)
-    }
-    val fillMask = remember(fraction, hasQuota, isExhausted) {
-        if (hasQuota && !isExhausted && fraction > 0f) {
-            renderSemiCircularArcMask(fraction = fraction, isTrack = false)
+    val trackMask = remember(metric.fraction, barWidthDp) {
+        if (metric.fraction < 0.995f) {
+            renderWavyLinearTrackMask(
+                fraction = metric.fraction,
+                widthDp = barWidthDp
+            )
         } else {
             null
         }
     }
 
-    val semanticText = if (hasQuota) {
-        "$label: $percentInt percent remaining"
-    } else {
-        "$label: unavailable"
+    Box(
+        modifier = modifier
+            .background(AgyaWidgetColors.quotaCardBorder)
+            .cornerRadius(AgyaWidgetShapes.cardRadius)
+            .padding(1.dp)
+            .semantics { contentDescription = metric.semanticDesc }
+    ) {
+        Column(
+            modifier = GlanceModifier
+                .fillMaxSize()
+                .background(AgyaWidgetColors.quotaCardBg)
+                .cornerRadius(AgyaWidgetShapes.innerCardRadius)
+                .padding(horizontal = 10.dp, vertical = 6.dp)
+        ) {
+            Row(
+                modifier = GlanceModifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                WidgetProductSansText(
+                    text = title,
+                    fontSizeSp = 11f,
+                    color = AgyaWidgetColors.cardLabelInk,
+                    fontResId = R.font.product_sans_regular,
+                    contentDescription = null,
+                    maxWidthDp = 64f
+                )
+                if (showReset && metric.resetText.isNotEmpty()) {
+                    Spacer(GlanceModifier.defaultWeight())
+                    WidgetProductSansText(
+                        text = metric.resetText,
+                        fontSizeSp = 10.5f,
+                        color = AgyaWidgetColors.resetLabelInk,
+                        fontResId = R.font.product_sans_regular,
+                        contentAlignment = Alignment.CenterEnd,
+                        contentDescription = null,
+                        maxWidthDp = 56f
+                    )
+                }
+            }
+
+            Spacer(GlanceModifier.defaultWeight())
+
+            Row(
+                modifier = GlanceModifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = GlanceModifier.width(42.dp),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    WidgetProductSansText(
+                        text = metric.percentText,
+                        fontSizeSp = 14.5f,
+                        color = metric.activeColor,
+                        fontResId = R.font.product_sans_bold,
+                        contentDescription = null,
+                        maxWidthDp = 42f
+                    )
+                }
+                Spacer(GlanceModifier.width(6.dp))
+                Box(
+                    modifier = GlanceModifier
+                        .defaultWeight()
+                        .height(14.dp),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    if (trackMask != null) {
+                        Image(
+                            provider = ImageProvider(trackMask),
+                            contentDescription = null,
+                            colorFilter = ColorFilter.tint(metric.trackColor),
+                            contentScale = ContentScale.FillBounds,
+                            modifier = GlanceModifier
+                                .fillMaxWidth()
+                                .height(14.dp)
+                        )
+                    }
+                    if (activeMask != null) {
+                        Image(
+                            provider = ImageProvider(activeMask),
+                            contentDescription = null,
+                            colorFilter = ColorFilter.tint(metric.activeColor),
+                            contentScale = ContentScale.FillBounds,
+                            modifier = GlanceModifier
+                                .fillMaxWidth()
+                                .height(14.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CircularWavyQuotaGauge(
+    label: String,
+    metric: QuotaMetricModel,
+    ringSize: Dp,
+    modifier: GlanceModifier = GlanceModifier
+) {
+    val ringDpFloat = ringSize.value
+    val trackMask = remember(metric.fraction, ringDpFloat) {
+        if (metric.fraction < 0.995f) {
+            renderWavyCircularTrackMask(
+                fraction = metric.fraction,
+                sizeDp = ringDpFloat
+            )
+        } else {
+            null
+        }
+    }
+    val activeMask = remember(metric.fraction, ringDpFloat) {
+        if (metric.fraction > 0f) {
+            renderWavyCircularActiveMask(
+                fraction = metric.fraction,
+                sizeDp = ringDpFloat
+            )
+        } else {
+            null
+        }
     }
 
     Column(
-        modifier = modifier.semantics { contentDescription = semanticText },
+        modifier = modifier.semantics { contentDescription = metric.semanticDesc },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
-            modifier = GlanceModifier
-                .width(46.dp)
-                .height(26.dp),
-            contentAlignment = Alignment.BottomCenter
+            modifier = GlanceModifier.size(ringSize),
+            contentAlignment = Alignment.Center
         ) {
-            Image(
-                provider = ImageProvider(trackMask),
-                contentDescription = null,
-                colorFilter = ColorFilter.tint(trackColor),
-                contentScale = ContentScale.FillBounds,
-                modifier = GlanceModifier
-                    .width(46.dp)
-                    .height(26.dp)
-            )
-            if (fillMask != null) {
+            if (trackMask != null) {
                 Image(
-                    provider = ImageProvider(fillMask),
+                    provider = ImageProvider(trackMask),
                     contentDescription = null,
-                    colorFilter = ColorFilter.tint(activeColor),
-                    contentScale = ContentScale.FillBounds,
-                    modifier = GlanceModifier
-                        .width(46.dp)
-                        .height(26.dp)
+                    colorFilter = ColorFilter.tint(metric.trackColor),
+                    contentScale = ContentScale.Fit,
+                    modifier = GlanceModifier.size(ringSize)
                 )
             }
-            Box(
-                modifier = GlanceModifier.padding(bottom = 1.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                WidgetProductSansText(
-                    text = if (hasQuota) "$percentInt%" else "--%",
-                    fontSizeSp = 11.5f,
-                    color = valueColor,
-                    contentAlignment = Alignment.Center,
-                    contentDescription = null
+            if (activeMask != null) {
+                Image(
+                    provider = ImageProvider(activeMask),
+                    contentDescription = null,
+                    colorFilter = ColorFilter.tint(metric.activeColor),
+                    contentScale = ContentScale.Fit,
+                    modifier = GlanceModifier.size(ringSize)
                 )
             }
+            WidgetProductSansText(
+                text = metric.percentText,
+                fontSizeSp = 12.5f,
+                color = metric.activeColor,
+                fontResId = R.font.product_sans_bold,
+                contentAlignment = Alignment.Center,
+                contentDescription = null,
+                maxWidthDp = 36f
+            )
         }
         Spacer(GlanceModifier.height(2.dp))
         WidgetProductSansText(
             text = label,
-            fontSizeSp = 7.5f,
-            color = GlanceTheme.colors.onSurfaceVariant,
+            fontSizeSp = 10.5f,
+            color = AgyaWidgetColors.cardLabelInk,
+            fontResId = R.font.product_sans_regular,
             contentAlignment = Alignment.Center,
             contentDescription = null,
-            maxWidthDp = 49f
+            maxWidthDp = 36f
         )
     }
 }
 
 @Composable
-private fun UnifiedBottomBar(
-    snapshot: WidgetStateSnapshot,
-    isAuthenticated: Boolean,
-    combinedDailyTokens: Long
+private fun ManualRefreshCircleButton(
+    spec: RefreshButtonSpec,
+    buttonSize: Dp,
+    iconSize: Dp
 ) {
-    val errorColors = AgyaWidgetColors.error()
-    val successColors = AgyaWidgetColors.success
-
-    val (statusLabel, statusColors) = when {
-        !snapshot.setupCompleted -> "Finish setup" to errorColors
-        !isAuthenticated -> "Sign in" to errorColors
-        snapshot.quotaRefreshedMs > 0L -> {
-            val stamp = formatLastRefreshedStamp(snapshot.quotaRefreshedMs).removePrefix("↻ ")
-            "Updated $stamp" to successColors
-        }
-        else -> "Last updated" to successColors
-    }
-
-    val dailyText = "DAILY TOKEN : ${formatCompactCount(combinedDailyTokens).uppercase(Locale.US)}"
-
-    Row(
+    Box(
         modifier = GlanceModifier
-            .fillMaxWidth()
-            .background(BottomBarBg)
+            .size(buttonSize)
+            .background(spec.colors.container)
             .cornerRadius(AgyaWidgetShapes.pillRadius)
-            .padding(horizontal = 12.dp, vertical = 3.dp)
-            .semantics { contentDescription = "$dailyText, $statusLabel" },
-        verticalAlignment = Alignment.CenterVertically
+            .let { base -> if (spec.action != null) base.clickable(spec.action) else base }
+            .semantics { contentDescription = spec.semanticDesc },
+        contentAlignment = Alignment.Center
     ) {
-        WidgetProductSansText(
-            text = dailyText,
-            fontSizeSp = 12.5f,
-            color = GlanceTheme.colors.onSurface,
-            modifier = GlanceModifier.defaultWeight(),
+        Image(
+            provider = ImageProvider(spec.iconRes),
             contentDescription = null,
-            maxWidthDp = 120f
+            colorFilter = ColorFilter.tint(spec.colors.onContainer),
+            modifier = GlanceModifier.size(iconSize)
         )
-        Spacer(GlanceModifier.width(8.dp))
-        Box(
-            modifier = GlanceModifier
-                .background(statusColors.container)
-                .cornerRadius(AgyaWidgetShapes.pillRadius)
-                .padding(horizontal = 8.dp, vertical = 2.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            WidgetProductSansText(
-                text = statusLabel,
-                fontSizeSp = 10f,
-                color = statusColors.onContainer,
-                contentAlignment = Alignment.Center,
-                contentDescription = null,
-                maxWidthDp = 80f
-            )
-        }
     }
 }
 
 @Composable
-private fun buildRefreshPillSpec(
+private fun buildQuotaMetricModel(
+    windowLabel: String,
+    window: WidgetQuotaWindow?,
+    isAuthenticated: Boolean,
+    setupCompleted: Boolean,
+    nominalActive: ColorProvider,
+    nominalTrack: ColorProvider
+): QuotaMetricModel {
+    val hasQuota = isAuthenticated && window != null && window.hasValidQuota
+    val fraction = if (hasQuota) window!!.remainingFraction.coerceIn(0f, 1f) else 0f
+    val percentInt = if (hasQuota) window!!.remainingPercentInt else 0
+    val isExhausted = hasQuota && (fraction <= 0f || percentInt <= 0)
+
+    val activeColor = if (isExhausted) GlanceTheme.colors.error else nominalActive
+    val trackColor = if (isExhausted) GlanceTheme.colors.errorContainer else nominalTrack
+    val percentText = if (hasQuota) "$percentInt%" else "--%"
+    val resetText = when {
+        !setupCompleted -> "Setup"
+        !isAuthenticated -> "Sign in"
+        hasQuota -> formatWidgetResetLabel(window!!.resetsAtEpochMs)
+        else -> "--"
+    }
+    val semanticDesc = if (hasQuota) {
+        val resetSuffix = if (resetText.isNotEmpty()) ", resets $resetText" else ""
+        "$windowLabel: $percentInt percent remaining$resetSuffix"
+    } else {
+        "$windowLabel: unavailable"
+    }
+
+    return QuotaMetricModel(
+        percentText = percentText,
+        resetText = resetText,
+        fraction = fraction,
+        activeColor = activeColor,
+        trackColor = trackColor,
+        semanticDesc = semanticDesc
+    )
+}
+
+@Composable
+private fun buildRefreshButtonSpec(
     context: Context,
     snapshot: WidgetStateSnapshot,
     isAuthenticated: Boolean
-): RefreshPillSpec {
+): RefreshButtonSpec {
     val lastStamp = if (snapshot.quotaRefreshedMs > 0L) {
         ". Last updated ${formatLastRefreshedStamp(snapshot.quotaRefreshedMs)}"
     } else {
-        ". Tap to load"
+        ". Tap to refresh"
     }
     return when {
-        !snapshot.setupCompleted -> RefreshPillSpec(
+        !snapshot.setupCompleted -> RefreshButtonSpec(
             iconRes = R.drawable.ic_widget_error,
             colors = AgyaWidgetColors.warning,
             semanticDesc = "Setup incomplete. Tap to finish setup",
             action = WidgetDeepLinkRouter.activityAction(context, "/setup")
         )
-        !isAuthenticated -> RefreshPillSpec(
+        !isAuthenticated -> RefreshButtonSpec(
             iconRes = R.drawable.ic_widget_error,
-            colors = AgyaWidgetColors.neutral(),
-            semanticDesc = "Offline. Tap to sign in",
+            colors = AgyaWidgetColors.refreshIdle,
+            semanticDesc = "Sign in required. Tap to open setup",
             action = WidgetDeepLinkRouter.activityAction(context, "/setup")
         )
-        snapshot.refreshState == WidgetRefreshState.SYNCING -> RefreshPillSpec(
+        snapshot.refreshState == WidgetRefreshState.SYNCING -> RefreshButtonSpec(
             iconRes = R.drawable.ic_widget_sync,
             colors = AgyaWidgetColors.primary(),
             semanticDesc = "Syncing quota",
             action = null
         )
-        snapshot.refreshState == WidgetRefreshState.SYNCED -> RefreshPillSpec(
+        snapshot.refreshState == WidgetRefreshState.SYNCED -> RefreshButtonSpec(
             iconRes = R.drawable.ic_widget_check,
             colors = AgyaWidgetColors.success,
             semanticDesc = "Quota synced",
             action = refreshQuotaAction()
         )
-        snapshot.refreshState == WidgetRefreshState.ERROR -> RefreshPillSpec(
+        snapshot.refreshState == WidgetRefreshState.ERROR -> RefreshButtonSpec(
             iconRes = R.drawable.ic_widget_error,
             colors = AgyaWidgetColors.error(),
             semanticDesc = "Quota refresh failed. Tap to retry",
             action = refreshQuotaAction()
         )
-        snapshot.quotaRefreshedMs <= 0L -> RefreshPillSpec(
+        else -> RefreshButtonSpec(
             iconRes = R.drawable.ic_widget_refresh,
-            colors = AgyaWidgetColors.primary(),
-            semanticDesc = "Refresh quota. Tap to load",
-            action = refreshQuotaAction()
-        )
-        else -> RefreshPillSpec(
-            iconRes = R.drawable.ic_widget_refresh,
-            colors = AgyaWidgetColors.neutral(),
+            colors = AgyaWidgetColors.refreshIdle,
             semanticDesc = "Refresh quota$lastStamp",
             action = refreshQuotaAction()
         )
     }
 }
 
-/**
- * Renders a 4x supersampled 46x26 dp white alpha-mask semi-circular arc bitmap
- * for [ColorFilter.tint] so Light/Dark theme switches adapt in the launcher process.
- */
-private fun renderSemiCircularArcMask(
+private const val LINEAR_HEIGHT_DP = 14f
+private const val LINEAR_STROKE_DP = 3.1f
+private const val LINEAR_TRACK_STROKE_DP = 2.8f
+private const val LINEAR_DOT_RADIUS_DP = 3.3f
+private const val LINEAR_AMPLITUDE_DP = 2.4f
+private const val LINEAR_WAVELENGTH_DP = 17.5f
+
+private fun renderWavyLinearActiveMask(
     fraction: Float,
-    isTrack: Boolean
+    widthDp: Float
 ): Bitmap {
     val scale = 4f
-    val widthDp = 46f
-    val heightDp = 26f
-    val strokeDp = 4.5f
-    val widthPx = (widthDp * scale).toInt()
-    val heightPx = (heightDp * scale).toInt()
-    val strokePx = strokeDp * scale
-    val halfStroke = strokePx / 2f
+    val clamped = fraction.coerceIn(0f, 1f)
+    val widthPx = (widthDp * scale).toInt().coerceAtLeast(16)
+    val heightPx = (LINEAR_HEIGHT_DP * scale).toInt().coerceAtLeast(16)
+    val cy = heightPx / 2f
+    val strokePx = LINEAR_STROKE_DP * scale
+    val dotRadiusPx = LINEAR_DOT_RADIUS_DP * scale
+    val amplitudePx = LINEAR_AMPLITUDE_DP * scale
+    val wavelengthPx = LINEAR_WAVELENGTH_DP * scale
+    val leftPad = dotRadiusPx + 1f * scale
+    val rightPad = dotRadiusPx + 1f * scale
+    val usableWidth = (widthPx - leftPad - rightPad).coerceAtLeast(dotRadiusPx * 2f)
+    val dotX = (leftPad + usableWidth * clamped).coerceIn(leftPad, widthPx - rightPad)
 
     val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
-    val arcDiameter = widthPx - strokePx
-    val oval = RectF(
-        halfStroke,
-        halfStroke,
-        halfStroke + arcDiameter,
-        halfStroke + arcDiameter
-    )
 
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-        strokeWidth = strokePx
-        color = if (isTrack) 0x4DFFFFFF else android.graphics.Color.WHITE
+    val waveEndX = (dotX - dotRadiusPx * 0.2f).coerceAtLeast(leftPad)
+    if (waveEndX > leftPad + 1f) {
+        val taperDist = (6f * scale).coerceAtMost((waveEndX - leftPad) * 0.45f)
+        val path = Path()
+        val steps = ((waveEndX - leftPad) / 1.5f).toInt().coerceAtLeast(8)
+        for (i in 0..steps) {
+            val t = i.toFloat() / steps.toFloat()
+            val x = leftPad + (waveEndX - leftPad) * t
+            val distToEnd = waveEndX - x
+            val taper = if (taperDist > 0f && distToEnd < taperDist) {
+                val u = distToEnd / taperDist
+                0.5f - 0.5f * cos(PI * u).toFloat()
+            } else {
+                1f
+            }
+            val phase = ((x - leftPad) / wavelengthPx) * (2.0 * PI)
+            val y = cy - amplitudePx * taper * sin(phase).toFloat()
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            strokeWidth = strokePx
+            color = android.graphics.Color.WHITE
+        }
+        canvas.drawPath(path, strokePaint)
     }
 
-    val sweepAngle = (180f * fraction.coerceIn(0f, 1f)).coerceAtLeast(if (isTrack) 180f else 1f)
-    canvas.drawArc(oval, 180f, sweepAngle, false, paint)
+    val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = android.graphics.Color.WHITE
+    }
+    canvas.drawCircle(dotX, cy, dotRadiusPx, dotPaint)
+    return bitmap
+}
+
+private fun renderWavyLinearTrackMask(
+    fraction: Float,
+    widthDp: Float
+): Bitmap {
+    val scale = 4f
+    val clamped = fraction.coerceIn(0f, 1f)
+    val widthPx = (widthDp * scale).toInt().coerceAtLeast(16)
+    val heightPx = (LINEAR_HEIGHT_DP * scale).toInt().coerceAtLeast(16)
+    val cy = heightPx / 2f
+    val trackStrokePx = LINEAR_TRACK_STROKE_DP * scale
+    val dotRadiusPx = LINEAR_DOT_RADIUS_DP * scale
+    val leftPad = dotRadiusPx + 1f * scale
+    val rightPad = dotRadiusPx + 1f * scale
+    val usableWidth = (widthPx - leftPad - rightPad).coerceAtLeast(dotRadiusPx * 2f)
+    val dotX = (leftPad + usableWidth * clamped).coerceIn(leftPad, widthPx - rightPad)
+
+    val trackStartX = if (clamped > 0f) {
+        dotX + dotRadiusPx + 4.5f * scale
+    } else {
+        leftPad
+    }
+    val trackEndX = widthPx - rightPad
+
+    val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+    if (trackStartX < trackEndX - 1f) {
+        val canvas = Canvas(bitmap)
+        val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeWidth = trackStrokePx
+            color = android.graphics.Color.WHITE
+        }
+        canvas.drawLine(trackStartX, cy, trackEndX, cy, trackPaint)
+    }
+    return bitmap
+}
+
+private const val CIRCULAR_WAVE_COUNT = 11
+private const val CIRCULAR_STROKE_DP = 3.2f
+private const val CIRCULAR_DOT_RADIUS_DP = 3.2f
+private const val CIRCULAR_AMPLITUDE_DP = 1.9f
+private const val CIRCULAR_GAP_START_RAD = 0.27f
+private const val CIRCULAR_GAP_END_RAD = 0.34f
+
+private fun renderWavyCircularActiveMask(
+    fraction: Float,
+    sizeDp: Float
+): Bitmap {
+    val scale = 4f
+    val clamped = fraction.coerceIn(0f, 1f)
+    val sizePx = (sizeDp * scale).toInt().coerceAtLeast(32)
+    val center = sizePx / 2f
+    val strokePx = CIRCULAR_STROKE_DP * scale
+    val dotRadiusPx = CIRCULAR_DOT_RADIUS_DP * scale
+    val amplitudePx = CIRCULAR_AMPLITUDE_DP * scale
+    val baseRadius = (sizePx / 2f) - strokePx / 2f - amplitudePx - 1.5f * scale
+
+    val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val twoPi = (2.0 * PI).toFloat()
+    val fullRing = clamped >= 0.995f
+    val endTheta = if (fullRing) twoPi else (twoPi * clamped).coerceAtLeast(0.10f)
+
+    val path = Path()
+    val steps = (180 * (endTheta / twoPi)).toInt().coerceAtLeast(16)
+    val taperArc = if (fullRing) 0f else 0.16f.coerceAtMost(endTheta * 0.35f)
+
+    for (i in 0..steps) {
+        val theta = (i.toFloat() / steps.toFloat()) * endTheta
+        val startTaper = if (!fullRing && taperArc > 0f && theta < taperArc) {
+            0.5f - 0.5f * cos(PI * (theta / taperArc)).toFloat()
+        } else {
+            1f
+        }
+        val endTaper = if (!fullRing && taperArc > 0f && (endTheta - theta) < taperArc) {
+            0.5f - 0.5f * cos(PI * ((endTheta - theta) / taperArc)).toFloat()
+        } else {
+            1f
+        }
+        val r = baseRadius + amplitudePx * startTaper * endTaper * sin(CIRCULAR_WAVE_COUNT * theta)
+        val alpha = (-PI / 2.0) + theta
+        val x = center + r * cos(alpha).toFloat()
+        val y = center + r * sin(alpha).toFloat()
+        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+    }
+
+    val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        strokeWidth = strokePx
+        color = android.graphics.Color.WHITE
+    }
+    canvas.drawPath(path, strokePaint)
+
+    if (!fullRing) {
+        val endAlpha = (-PI / 2.0) + endTheta
+        val dotX = center + baseRadius * cos(endAlpha).toFloat()
+        val dotY = center + baseRadius * sin(endAlpha).toFloat()
+        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = android.graphics.Color.WHITE
+        }
+        canvas.drawCircle(dotX, dotY, dotRadiusPx, dotPaint)
+    }
+    return bitmap
+}
+
+private fun renderWavyCircularTrackMask(
+    fraction: Float,
+    sizeDp: Float
+): Bitmap {
+    val scale = 4f
+    val clamped = fraction.coerceIn(0f, 1f)
+    val sizePx = (sizeDp * scale).toInt().coerceAtLeast(32)
+    val center = sizePx / 2f
+    val strokePx = CIRCULAR_STROKE_DP * scale
+    val amplitudePx = CIRCULAR_AMPLITUDE_DP * scale
+    val baseRadius = (sizePx / 2f) - strokePx / 2f - amplitudePx - 1.5f * scale
+
+    val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val twoPi = (2.0 * PI).toFloat()
+
+    val hasActive = clamped > 0f
+    val endTheta = if (hasActive) (twoPi * clamped).coerceAtLeast(0.10f) else 0f
+    val startTheta = if (hasActive) endTheta + CIRCULAR_GAP_END_RAD else 0f
+    val finishTheta = if (hasActive) twoPi - CIRCULAR_GAP_START_RAD else twoPi
+    val span = finishTheta - startTheta
+    if (span <= 0.08f) return bitmap
+
+    val path = Path()
+    val steps = (180 * (span / twoPi)).toInt().coerceAtLeast(12)
+    for (i in 0..steps) {
+        val theta = startTheta + (i.toFloat() / steps.toFloat()) * span
+        val r = baseRadius + amplitudePx * sin(CIRCULAR_WAVE_COUNT * theta)
+        val alpha = (-PI / 2.0) + theta
+        val x = center + r * cos(alpha).toFloat()
+        val y = center + r * sin(alpha).toFloat()
+        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+    }
+
+    val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        strokeWidth = strokePx
+        color = android.graphics.Color.WHITE
+    }
+    canvas.drawPath(path, trackPaint)
     return bitmap
 }

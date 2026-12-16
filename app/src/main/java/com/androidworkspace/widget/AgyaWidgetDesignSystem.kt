@@ -14,7 +14,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.res.ResourcesCompat
 import androidx.glance.ColorFilter
 import androidx.glance.GlanceModifier
@@ -29,21 +28,12 @@ import androidx.glance.color.ColorProvider
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.ContentScale
-import androidx.glance.layout.Row
-import androidx.glance.layout.Spacer
-import androidx.glance.layout.fillMaxSize
-import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
 import androidx.glance.layout.padding
-import androidx.glance.layout.size
 import androidx.glance.layout.width
 import androidx.glance.material3.ColorProviders
 import androidx.glance.semantics.contentDescription
 import androidx.glance.semantics.semantics
-import androidx.glance.text.FontFamily
-import androidx.glance.text.FontWeight
-import androidx.glance.text.Text
-import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import com.androidworkspace.R
 import com.androidworkspace.ui.theme.ExpressiveDarkColorScheme
@@ -82,6 +72,77 @@ data class WidgetStatusColors(
 )
 
 object AgyaWidgetColors {
+    val widgetShellBg = ColorProvider(
+        day = Color(0xFFF7F8FC),
+        night = Color(0xFF161821)
+    )
+
+    val quotaCardBg = ColorProvider(
+        day = Color(0xFFFFFFFF),
+        night = Color(0xFF212430)
+    )
+
+    val quotaCardBorder = ColorProvider(
+        day = Color(0xFFE8ECF4),
+        night = Color(0xFF2E3343)
+    )
+
+    val heroContainerBg = ColorProvider(
+        day = Color(0xFFDDE2FF),
+        night = Color(0xFF273154)
+    )
+
+    val onHeroContainer = ColorProvider(
+        day = Color(0xFF171C4B),
+        night = Color(0xFFE7EBFF)
+    )
+
+    val onHeroContainerSub = ColorProvider(
+        day = Color(0xFF2B315E),
+        night = Color(0xFFC5CDF2)
+    )
+
+    val titleInk = ColorProvider(
+        day = Color(0xFF171C3B),
+        night = Color(0xFFEEF0FA)
+    )
+
+    val cardLabelInk = ColorProvider(
+        day = Color(0xFF2B3048),
+        night = Color(0xFFD4D8E8)
+    )
+
+    val resetLabelInk = ColorProvider(
+        day = Color(0xFF555A72),
+        night = Color(0xFF9EA4BA)
+    )
+
+    val fiveHourActive = ColorProvider(
+        day = Color(0xFF2A58F6),
+        night = Color(0xFF7FA6FF)
+    )
+
+    val fiveHourTrack = ColorProvider(
+        day = Color(0xFFDCE4FF),
+        night = Color(0xFF313B5E)
+    )
+
+    val weeklyActive = ColorProvider(
+        day = Color(0xFF8E30EB),
+        night = Color(0xFFC898FF)
+    )
+
+    val weeklyTrack = ColorProvider(
+        day = Color(0xFFEADCFB),
+        night = Color(0xFF423159)
+    )
+
+    val refreshIdle = WidgetStatusColors(
+        accent = ColorProvider(day = Color(0xFF232844), night = Color(0xFFDCE1FA)),
+        container = ColorProvider(day = Color(0xFFEBEEF8), night = Color(0xFF272B3A)),
+        onContainer = ColorProvider(day = Color(0xFF232844), night = Color(0xFFDCE1FA))
+    )
+
     val success = WidgetStatusColors(
         accent = ColorProvider(day = SemanticSuccessLight, night = SemanticSuccessDark),
         container = ColorProvider(day = SemanticSuccessContainerLight, night = SemanticSuccessContainerDark),
@@ -96,16 +157,9 @@ object AgyaWidgetColors {
 
     @Composable
     fun primary(): WidgetStatusColors = WidgetStatusColors(
-        accent = GlanceTheme.colors.primary,
-        container = GlanceTheme.colors.primaryContainer,
-        onContainer = GlanceTheme.colors.onPrimaryContainer
-    )
-
-    @Composable
-    fun neutral(): WidgetStatusColors = WidgetStatusColors(
-        accent = GlanceTheme.colors.onSurfaceVariant,
-        container = GlanceTheme.colors.secondaryContainer,
-        onContainer = GlanceTheme.colors.onSecondaryContainer
+        accent = fiveHourActive,
+        container = heroContainerBg,
+        onContainer = onHeroContainer
     )
 
     @Composable
@@ -117,94 +171,25 @@ object AgyaWidgetColors {
 }
 
 object AgyaWidgetShapes {
-    val innerCardRadius = 20.dp
-    val statTileRadius = 12.dp
-    val compactTileRadius = 16.dp
+    val cardRadius = 16.dp
+    val innerCardRadius = 15.dp
     val pillRadius = 100.dp
 }
 
 object AgyaWidgetSpacing {
-    val outerPaddingCompact = 8.dp
+    val outerPaddingCompact = 10.dp
     val outerPaddingStandard = 12.dp
-    val sectionGap = 8.dp
-    val inlineGap = 8.dp
-}
-
-object AgyaWidgetTypography {
-    val titleMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Bold,
-        fontSize = 16.sp
-    )
-    val titleSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Bold,
-        fontSize = 14.sp
-    )
-    val bodySmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Bold,
-        fontSize = 12.sp
-    )
-    val labelLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Bold,
-        fontSize = 14.sp
-    )
-    val labelMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Bold,
-        fontSize = 12.sp
-    )
-    val labelSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Bold,
-        fontSize = 11.sp
-    )
-    val monoMetricHero = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Bold,
-        fontSize = 18.sp
-    )
-    val monoMetric = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Bold,
-        fontSize = 15.sp
-    )
 }
 
 @Composable
-fun GlanceModifier.agyaWidgetRoot(padding: Dp = AgyaWidgetSpacing.outerPaddingStandard): GlanceModifier =
-    this.fillMaxSize()
-        .appWidgetBackground()
-        .background(GlanceTheme.colors.widgetBackground)
+fun GlanceModifier.agyaWidgetRoot(
+    padding: Dp = AgyaWidgetSpacing.outerPaddingStandard,
+    backgroundColor: ColorProvider = AgyaWidgetColors.widgetShellBg
+): GlanceModifier =
+    this.appWidgetBackground()
+        .background(backgroundColor)
         .cornerRadius(R.dimen.widget_outer_radius)
         .padding(padding)
-
-/**
- * Android WorkSpace brand squircle badge.
- * Uses XML-backed dark squircle + untinted two-tone ic_agya_logo for API 29+ fidelity.
- */
-@Composable
-fun WorkSpaceSquircleLogo(
-    size: Dp = 28.dp,
-    contentDescription: String? = null,
-    modifier: GlanceModifier = GlanceModifier
-) {
-    val innerSize = (size.value * 0.88f).dp
-    Box(
-        modifier = modifier
-            .size(size)
-            .background(ImageProvider(R.drawable.bg_widget_brand_squircle)),
-        contentAlignment = Alignment.Center
-    ) {
-        Image(
-            provider = ImageProvider(R.drawable.ic_agya_logo),
-            contentDescription = contentDescription,
-            modifier = GlanceModifier.size(innerSize)
-        )
-    }
-}
 
 /**
  * Renders widget text using the app's custom Product Sans font via a supersampled white
@@ -215,7 +200,7 @@ fun WorkSpaceSquircleLogo(
 fun WidgetProductSansText(
     text: String,
     fontSizeSp: Float,
-    color: ColorProvider = GlanceTheme.colors.onSurface,
+    color: ColorProvider = AgyaWidgetColors.titleInk,
     modifier: GlanceModifier = GlanceModifier,
     @FontRes fontResId: Int = R.font.product_sans_bold,
     contentAlignment: Alignment = Alignment.CenterStart,
@@ -258,25 +243,6 @@ fun WidgetProductSansText(
     }
 }
 
-@Composable
-fun WidgetExpressiveTitle(
-    title: String,
-    fontSizeSp: Float,
-    modifier: GlanceModifier = GlanceModifier,
-    maxWidthDp: Float? = null
-) {
-    WidgetProductSansText(
-        text = title,
-        fontSizeSp = fontSizeSp,
-        color = GlanceTheme.colors.onSurface,
-        modifier = modifier,
-        fontResId = R.font.product_sans_bold,
-        contentAlignment = Alignment.CenterStart,
-        contentDescription = title,
-        maxWidthDp = maxWidthDp
-    )
-}
-
 private fun renderWidgetCustomFontBitmap(
     context: Context,
     text: String,
@@ -290,7 +256,10 @@ private fun renderWidgetCustomFontBitmap(
     val safeFontSizeSp = fontSizeSp.coerceAtLeast(1f)
     val typeface = runCatching {
         ResourcesCompat.getFont(context, fontResId)
-    }.getOrNull() ?: Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+    }.getOrNull() ?: Typeface.create(
+        Typeface.SANS_SERIF,
+        if (fontResId == R.font.product_sans_bold) Typeface.BOLD else Typeface.NORMAL
+    )
 
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = textColorArgb
@@ -320,48 +289,6 @@ private fun renderWidgetCustomFontBitmap(
     return bitmap
 }
 
-@Composable
-fun AgyaWidgetHeader(
-    title: String,
-    statusLabel: String,
-    statusColors: WidgetStatusColors,
-    modifier: GlanceModifier = GlanceModifier,
-    logoSize: Dp = 24.dp
-) {
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        WorkSpaceSquircleLogo(size = logoSize, contentDescription = "Android WorkSpace")
-        Spacer(GlanceModifier.width(8.dp))
-        Text(
-            text = title,
-            style = AgyaWidgetTypography.titleSmall.copy(
-                color = GlanceTheme.colors.onSurface
-            ),
-            maxLines = 1,
-            modifier = GlanceModifier.defaultWeight()
-        )
-        Spacer(GlanceModifier.width(8.dp))
-        Box(
-            modifier = GlanceModifier
-                .background(statusColors.container)
-                .cornerRadius(AgyaWidgetShapes.pillRadius)
-                .padding(horizontal = 8.dp, vertical = 3.dp)
-                .semantics { contentDescription = "Quota status: $statusLabel" },
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = statusLabel,
-                style = AgyaWidgetTypography.labelSmall.copy(
-                    color = statusColors.onContainer
-                ),
-                maxLines = 1
-            )
-        }
-    }
-}
-
 fun formatCompactTokens(tokens: Int): String = formatCompactTokens(tokens.toLong())
 
 fun formatCompactTokens(tokens: Long): String = "${formatCompactCount(tokens)} tok"
@@ -376,21 +303,34 @@ fun formatCompactCount(tokens: Long): String {
     }
 }
 
-fun formatResetCountdown(resetsAtEpochMs: Long, nowMs: Long = System.currentTimeMillis()): String {
-    if (resetsAtEpochMs <= 0L) return ""
-    val diffMs = resetsAtEpochMs - nowMs
-    if (diffMs <= 0L) return "Resets soon"
-    val totalMinutes = diffMs / 60_000L
-    val hours = totalMinutes / 60L
-    val minutes = totalMinutes % 60L
+/**
+ * Formats daily token counts with up to 2 decimal places at M/B scale (e.g. "1.48M")
+ * while keeping compact formatting for k and sub-1000 values.
+ */
+fun formatWidgetHeroCount(tokens: Long): String {
+    val safe = tokens.coerceAtLeast(0L)
     return when {
-        hours >= 24 -> "Resets ${hours / 24}d ${hours % 24}h"
-        hours > 0 -> "Resets ${hours}h ${minutes}m"
-        else -> "Resets ${minutes.coerceAtLeast(1)}m"
+        safe >= 999_950_000L -> trimTwoDecimalSuffix(safe / 1_000_000_000.0, "B")
+        safe >= 999_950L -> trimTwoDecimalSuffix(safe / 1_000_000.0, "M")
+        safe >= 1_000L -> String.format(Locale.US, "%.1fk", safe / 1_000.0)
+        else -> "$safe"
     }
 }
 
-fun formatCompactResetCountdown(resetsAtEpochMs: Long, nowMs: Long = System.currentTimeMillis()): String {
+private fun trimTwoDecimalSuffix(value: Double, suffix: String): String {
+    val raw = String.format(Locale.US, "%.2f", value)
+    val trimmed = if (raw.endsWith("0")) raw.dropLast(1) else raw
+    return "$trimmed$suffix"
+}
+
+/**
+ * Formats reset countdowns matching the redesigned M3E widget cards:
+ * e.g. "2h 14m", "4d left", "18m", or "soon".
+ */
+fun formatWidgetResetLabel(
+    resetsAtEpochMs: Long,
+    nowMs: Long = System.currentTimeMillis()
+): String {
     if (resetsAtEpochMs <= 0L) return ""
     val diffMs = resetsAtEpochMs - nowMs
     if (diffMs <= 0L) return "soon"
@@ -398,8 +338,8 @@ fun formatCompactResetCountdown(resetsAtEpochMs: Long, nowMs: Long = System.curr
     val hours = totalMinutes / 60L
     val minutes = totalMinutes % 60L
     return when {
-        hours >= 24 -> "${hours / 24}d${hours % 24}h"
-        hours > 0 -> "${hours}h${minutes}m"
+        hours >= 24 -> "${hours / 24}d left"
+        hours > 0 -> "${hours}h ${minutes}m"
         else -> "${minutes.coerceAtLeast(1)}m"
     }
 }

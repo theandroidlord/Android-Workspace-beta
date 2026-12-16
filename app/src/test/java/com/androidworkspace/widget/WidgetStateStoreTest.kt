@@ -1,5 +1,7 @@
 package com.androidworkspace.widget
 
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
 import com.androidworkspace.model.TokenUsage
 import com.androidworkspace.runtime.QuotaGroup
 import com.androidworkspace.runtime.QuotaInfo
@@ -155,5 +157,35 @@ class WidgetStateStoreTest {
             WidgetRefreshState.IDLE,
             WidgetStateStore.reconcileStaleRefreshState(futureTimestamp, nowMs = 100_000L).refreshState
         )
+    }
+
+    @Test
+    fun `formatWidgetHeroCount formats millions with two decimals when non-zero`() {
+        assertEquals("0", formatWidgetHeroCount(-5L))
+        assertEquals("850", formatWidgetHeroCount(850L))
+        assertEquals("12.4k", formatWidgetHeroCount(12_400L))
+        assertEquals("1.48M", formatWidgetHeroCount(1_480_000L))
+        assertEquals("1.0M", formatWidgetHeroCount(1_000_000L))
+        assertEquals("1.25B", formatWidgetHeroCount(1_250_000_000L))
+    }
+
+    @Test
+    fun `formatWidgetResetLabel formats hours minutes and days cleanly`() {
+        val now = 1_000_000_000L
+        assertEquals("", formatWidgetResetLabel(0L, now))
+        assertEquals("soon", formatWidgetResetLabel(now - 100L, now))
+        assertEquals("18m", formatWidgetResetLabel(now + 18 * 60_000L, now))
+        assertEquals("2h 14m", formatWidgetResetLabel(now + (2 * 60 + 14) * 60_000L, now))
+        assertEquals("4d left", formatWidgetResetLabel(now + 4L * 24 * 3_600_000L, now))
+    }
+
+    @Test
+    fun `classifyWidgetLayoutTier maps 2x2 3x2 and 4x2 widths accurately`() {
+        assertEquals(WidgetLayoutTier.COMPACT_2X2, classifyWidgetLayoutTier(DpSize(110.dp, 110.dp)))
+        assertEquals(WidgetLayoutTier.COMPACT_2X2, classifyWidgetLayoutTier(DpSize(172.dp, 150.dp)))
+        assertEquals(WidgetLayoutTier.MEDIUM_3X2, classifyWidgetLayoutTier(DpSize(190.dp, 110.dp)))
+        assertEquals(WidgetLayoutTier.MEDIUM_3X2, classifyWidgetLayoutTier(DpSize(265.dp, 150.dp)))
+        assertEquals(WidgetLayoutTier.EXTENDED_4X2, classifyWidgetLayoutTier(DpSize(272.dp, 110.dp)))
+        assertEquals(WidgetLayoutTier.EXTENDED_4X2, classifyWidgetLayoutTier(DpSize(340.dp, 155.dp)))
     }
 }

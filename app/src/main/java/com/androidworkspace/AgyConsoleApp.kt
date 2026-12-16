@@ -12,7 +12,6 @@ class AgyConsoleApp : Application() {
     override fun onCreate() {
         super.onCreate()
         com.androidworkspace.widget.WidgetSyncManager.start(this)
-        com.androidworkspace.widget.TodoWidgetSyncManager.start(this)
         Log.i(TAG, "Agy Console application initialized.")
     }
 }
