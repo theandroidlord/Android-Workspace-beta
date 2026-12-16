@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RectF
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -77,13 +78,21 @@ abstract class BaseFamilyQuotaWidget(
 ) : GlanceAppWidget() {
 
     companion object {
-        private val SIZE_2X2 = DpSize(128.dp, 120.dp)
+        private val SIZE_2X2_COMPACT = DpSize(110.dp, 110.dp)
+        private val SIZE_2X2_MEDIUM = DpSize(128.dp, 120.dp)
+        private val SIZE_2X2_STANDARD = DpSize(148.dp, 140.dp)
         private val SIZE_3X2 = DpSize(190.dp, 120.dp)
         private val SIZE_4X2 = DpSize(272.dp, 120.dp)
     }
 
     override val sizeMode = SizeMode.Responsive(
-        sizes = setOf(SIZE_2X2, SIZE_3X2, SIZE_4X2)
+        sizes = setOf(
+            SIZE_2X2_COMPACT,
+            SIZE_2X2_MEDIUM,
+            SIZE_2X2_STANDARD,
+            SIZE_3X2,
+            SIZE_4X2
+        )
     )
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
@@ -195,12 +204,12 @@ private fun RedesignedQuotaWidgetContent(
         )
         WidgetLayoutTier.COMPACT_2X2 -> Compact2x2WidgetLayout(
             family = family,
+            size = size,
             tokenHeroText = tokenHeroText,
             fiveHour = fiveHourMetric,
             weekly = weeklyMetric,
             refreshSpec = refreshSpec,
-            primaryAction = primaryAction,
-            compactPadding = 8.dp
+            primaryAction = primaryAction
         )
     }
 }
@@ -421,24 +430,113 @@ private fun Medium3x2WidgetLayout(
     }
 }
 
+internal data class Compact2x2Spec(
+    val outerPadding: Dp,
+    val topGap: Dp,
+    val pillRefreshGap: Dp,
+    val pillHorizontalPad: Dp,
+    val logoWidth: Dp,
+    val logoHeight: Dp,
+    val logoTextGap: Dp,
+    val tokenFontSp: Float,
+    val tokenMaxWidthDp: Float,
+    val refreshButtonSize: Dp,
+    val refreshIconSize: Dp,
+    val fiveHourRingSize: Dp,
+    val weeklyRingSize: Dp,
+    val percentFontSp: Float,
+    val resetFontSp: Float,
+    val textLineGap: Dp,
+    val metricMaxWidthDp: Float
+)
+
+internal fun resolveCompact2x2Spec(size: DpSize, tokenHeroText: String): Compact2x2Spec {
+    val len = tokenHeroText.length
+    return when {
+        size.width >= 146.dp && size.height >= 138.dp -> Compact2x2Spec(
+            outerPadding = 9.dp,
+            topGap = 5.dp,
+            pillRefreshGap = 5.dp,
+            pillHorizontalPad = 8.dp,
+            logoWidth = 24.dp,
+            logoHeight = 12.dp,
+            logoTextGap = 5.dp,
+            tokenFontSp = if (len <= 5) 16.5f else 15.0f,
+            tokenMaxWidthDp = 52f,
+            refreshButtonSize = 28.dp,
+            refreshIconSize = 15.dp,
+            fiveHourRingSize = 36.dp,
+            weeklyRingSize = 58.dp,
+            percentFontSp = 17.0f,
+            resetFontSp = 12.0f,
+            textLineGap = 2.dp,
+            metricMaxWidthDp = 60f
+        )
+        size.width >= 126.dp && size.height >= 118.dp -> Compact2x2Spec(
+            outerPadding = 8.dp,
+            topGap = 4.dp,
+            pillRefreshGap = 4.dp,
+            pillHorizontalPad = 7.dp,
+            logoWidth = 21.dp,
+            logoHeight = 10.5.dp,
+            logoTextGap = 4.dp,
+            tokenFontSp = if (len <= 5) 14.0f else 12.5f,
+            tokenMaxWidthDp = 42f,
+            refreshButtonSize = 26.dp,
+            refreshIconSize = 14.dp,
+            fiveHourRingSize = 30.dp,
+            weeklyRingSize = 48.dp,
+            percentFontSp = 14.0f,
+            resetFontSp = 10.5f,
+            textLineGap = 2.dp,
+            metricMaxWidthDp = 52f
+        )
+        else -> Compact2x2Spec(
+            outerPadding = 8.dp,
+            topGap = 4.dp,
+            pillRefreshGap = 4.dp,
+            pillHorizontalPad = 6.dp,
+            logoWidth = 18.dp,
+            logoHeight = 9.dp,
+            logoTextGap = 3.dp,
+            tokenFontSp = when {
+                len <= 4 -> 12.5f
+                len == 5 -> 11.5f
+                else -> 10.5f
+            },
+            tokenMaxWidthDp = 33f,
+            refreshButtonSize = 24.dp,
+            refreshIconSize = 13.dp,
+            fiveHourRingSize = 26.dp,
+            weeklyRingSize = 40.dp,
+            percentFontSp = 12.5f,
+            resetFontSp = 9.5f,
+            textLineGap = 1.5.dp,
+            metricMaxWidthDp = 44f
+        )
+    }
+}
+
 @Composable
 private fun Compact2x2WidgetLayout(
     family: WidgetModelFamily,
+    size: DpSize,
     tokenHeroText: String,
     fiveHour: QuotaMetricModel,
     weekly: QuotaMetricModel,
     refreshSpec: RefreshButtonSpec,
-    primaryAction: Action,
-    compactPadding: Dp
+    primaryAction: Action
 ) {
-    val pillSubtitle = if (family == WidgetModelFamily.GEMINI) "today" else "Claude"
+    val spec = resolveCompact2x2Spec(size = size, tokenHeroText = tokenHeroText)
+    val familyLabel = if (family == WidgetModelFamily.GEMINI) "Gemini" else "Claude and GPT"
+
     Column(
         modifier = GlanceModifier
             .fillMaxSize()
-            .agyaWidgetRoot(padding = compactPadding)
+            .agyaWidgetRoot(padding = spec.outerPadding)
             .clickable(primaryAction)
     ) {
-        // Top Row: Tonal Token Pill ([AW] 1.48M today) + Manual Refresh Button
+        // Top Row: Tonal Daily Token Pill ([AW Logo] + Daily Tokens) + Manual Refresh Circle
         Row(
             modifier = GlanceModifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
@@ -446,82 +544,162 @@ private fun Compact2x2WidgetLayout(
             Box(
                 modifier = GlanceModifier
                     .defaultWeight()
+                    .height(spec.refreshButtonSize)
                     .background(AgyaWidgetColors.heroContainerBg)
                     .cornerRadius(AgyaWidgetShapes.pillRadius)
-                    .padding(horizontal = 6.dp, vertical = 5.dp)
-                    .semantics { contentDescription = "Daily Tokens: $tokenHeroText $pillSubtitle" },
+                    .padding(horizontal = spec.pillHorizontalPad)
+                    .semantics { contentDescription = "$familyLabel Daily Tokens: $tokenHeroText" },
                 contentAlignment = Alignment.Center
             ) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalAlignment = Alignment.CenterHorizontally
+                    modifier = GlanceModifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Image(
-                        provider = ImageProvider(R.drawable.ic_agya_logo),
+                        provider = ImageProvider(R.drawable.ic_widget_aw_mark),
                         contentDescription = null,
                         colorFilter = ColorFilter.tint(AgyaWidgetColors.onHeroContainer),
                         contentScale = ContentScale.Fit,
                         modifier = GlanceModifier
-                            .width(14.dp)
-                            .height(10.dp)
+                            .width(spec.logoWidth)
+                            .height(spec.logoHeight)
                     )
-                    Spacer(GlanceModifier.width(3.dp))
+                    Spacer(GlanceModifier.width(spec.logoTextGap))
                     WidgetProductSansText(
                         text = tokenHeroText,
-                        fontSizeSp = if (tokenHeroText.length <= 5) 12f else 10.5f,
+                        fontSizeSp = spec.tokenFontSp,
                         color = AgyaWidgetColors.onHeroContainer,
                         fontResId = R.font.product_sans_bold,
+                        modifier = GlanceModifier.defaultWeight(),
                         contentAlignment = Alignment.Center,
                         contentDescription = null,
-                        maxWidthDp = 44f
-                    )
-                    Spacer(GlanceModifier.width(3.dp))
-                    WidgetProductSansText(
-                        text = pillSubtitle,
-                        fontSizeSp = 8.5f,
-                        color = AgyaWidgetColors.onHeroContainerSub,
-                        fontResId = R.font.product_sans_regular,
-                        contentAlignment = Alignment.Center,
-                        contentDescription = null,
-                        maxWidthDp = 32f
+                        maxWidthDp = spec.tokenMaxWidthDp,
+                        tightVertical = true
                     )
                 }
             }
 
-            Spacer(GlanceModifier.width(4.dp))
+            Spacer(GlanceModifier.width(spec.pillRefreshGap))
 
             ManualRefreshCircleButton(
                 spec = refreshSpec,
-                buttonSize = 25.dp,
-                iconSize = 13.5.dp
+                buttonSize = spec.refreshButtonSize,
+                iconSize = spec.refreshIconSize
             )
         }
 
-        Spacer(GlanceModifier.height(6.dp))
+        Spacer(GlanceModifier.height(spec.topGap))
 
-        // Bottom Row: Two Circular Wavy Gauges (5h & Wk)
+        // Staggered Diagonal Body:
+        // Left Col  = Smaller 5h Ring (top) + Weekly % & Reset (bottom)
+        // Right Col = 5h % & Reset (top) + Bigger Weekly Ring (bottom)
         Row(
             modifier = GlanceModifier
                 .fillMaxWidth()
-                .defaultWeight(),
-            verticalAlignment = Alignment.CenterVertically
+                .defaultWeight()
         ) {
-            CircularWavyQuotaGauge(
-                label = "5h",
-                metric = fiveHour,
-                ringSize = 52.dp,
+            Column(
+                modifier = GlanceModifier
+                    .defaultWeight()
+                    .fillMaxHeight(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = GlanceModifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularDonutQuotaRing(
+                        metric = fiveHour,
+                        ringSize = spec.fiveHourRingSize
+                    )
+                }
+                Spacer(GlanceModifier.defaultWeight())
+                CompactQuotaTextBlock(
+                    metric = weekly,
+                    percentFontSp = spec.percentFontSp,
+                    resetFontSp = spec.resetFontSp,
+                    lineGap = spec.textLineGap,
+                    maxWidthDp = spec.metricMaxWidthDp,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = GlanceModifier
+                        .fillMaxWidth()
+                        .padding(bottom = 2.dp)
+                )
+            }
+
+            Column(
                 modifier = GlanceModifier
                     .defaultWeight()
                     .fillMaxHeight()
-            )
-            Spacer(GlanceModifier.width(4.dp))
-            CircularWavyQuotaGauge(
-                label = "Wk",
-                metric = weekly,
-                ringSize = 52.dp,
-                modifier = GlanceModifier
-                    .defaultWeight()
-                    .fillMaxHeight()
+            ) {
+                CompactQuotaTextBlock(
+                    metric = fiveHour,
+                    percentFontSp = spec.percentFontSp,
+                    resetFontSp = spec.resetFontSp,
+                    lineGap = spec.textLineGap,
+                    maxWidthDp = spec.metricMaxWidthDp,
+                    horizontalAlignment = Alignment.Start,
+                    modifier = GlanceModifier
+                        .fillMaxWidth()
+                        .padding(start = 2.dp, top = 1.dp)
+                )
+                Spacer(GlanceModifier.defaultWeight())
+                Box(
+                    modifier = GlanceModifier.fillMaxWidth(),
+                    contentAlignment = Alignment.BottomEnd
+                ) {
+                    CircularDonutQuotaRing(
+                        metric = weekly,
+                        ringSize = spec.weeklyRingSize
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactQuotaTextBlock(
+    metric: QuotaMetricModel,
+    percentFontSp: Float,
+    resetFontSp: Float,
+    lineGap: Dp,
+    maxWidthDp: Float,
+    horizontalAlignment: Alignment.Horizontal,
+    modifier: GlanceModifier = GlanceModifier
+) {
+    val textAlign = if (horizontalAlignment == Alignment.CenterHorizontally) {
+        Alignment.Center
+    } else {
+        Alignment.CenterStart
+    }
+    Column(
+        modifier = modifier.semantics { contentDescription = metric.semanticDesc },
+        horizontalAlignment = horizontalAlignment
+    ) {
+        WidgetProductSansText(
+            text = metric.percentText,
+            fontSizeSp = percentFontSp,
+            color = metric.activeColor,
+            fontResId = R.font.product_sans_bold,
+            contentAlignment = textAlign,
+            contentDescription = null,
+            maxWidthDp = maxWidthDp,
+            tightVertical = true
+        )
+        if (metric.resetText.isNotEmpty()) {
+            Spacer(GlanceModifier.height(lineGap))
+            WidgetProductSansText(
+                text = metric.resetText,
+                fontSizeSp = resetFontSp,
+                color = AgyaWidgetColors.titleInk,
+                fontResId = R.font.product_sans_bold,
+                contentAlignment = textAlign,
+                contentDescription = null,
+                maxWidthDp = maxWidthDp,
+                tightVertical = true
             )
         }
     }
@@ -651,26 +829,18 @@ private fun LinearWavyQuotaCard(
 }
 
 @Composable
-private fun CircularWavyQuotaGauge(
-    label: String,
+private fun CircularDonutQuotaRing(
     metric: QuotaMetricModel,
     ringSize: Dp,
     modifier: GlanceModifier = GlanceModifier
 ) {
     val ringDpFloat = ringSize.value
-    val trackMask = remember(metric.fraction, ringDpFloat) {
-        if (metric.fraction < 0.995f) {
-            renderWavyCircularTrackMask(
-                fraction = metric.fraction,
-                sizeDp = ringDpFloat
-            )
-        } else {
-            null
-        }
+    val trackMask = remember(ringDpFloat) {
+        renderDonutCircularTrackMask(sizeDp = ringDpFloat)
     }
     val activeMask = remember(metric.fraction, ringDpFloat) {
         if (metric.fraction > 0f) {
-            renderWavyCircularActiveMask(
+            renderDonutCircularActiveMask(
                 fraction = metric.fraction,
                 sizeDp = ringDpFloat
             )
@@ -679,53 +849,26 @@ private fun CircularWavyQuotaGauge(
         }
     }
 
-    Column(
-        modifier = modifier.semantics { contentDescription = metric.semanticDesc },
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalAlignment = Alignment.CenterVertically
+    Box(
+        modifier = modifier.size(ringSize),
+        contentAlignment = Alignment.Center
     ) {
-        Box(
-            modifier = GlanceModifier.size(ringSize),
-            contentAlignment = Alignment.Center
-        ) {
-            if (trackMask != null) {
-                Image(
-                    provider = ImageProvider(trackMask),
-                    contentDescription = null,
-                    colorFilter = ColorFilter.tint(metric.trackColor),
-                    contentScale = ContentScale.Fit,
-                    modifier = GlanceModifier.size(ringSize)
-                )
-            }
-            if (activeMask != null) {
-                Image(
-                    provider = ImageProvider(activeMask),
-                    contentDescription = null,
-                    colorFilter = ColorFilter.tint(metric.activeColor),
-                    contentScale = ContentScale.Fit,
-                    modifier = GlanceModifier.size(ringSize)
-                )
-            }
-            WidgetProductSansText(
-                text = metric.percentText,
-                fontSizeSp = 12.5f,
-                color = metric.activeColor,
-                fontResId = R.font.product_sans_bold,
-                contentAlignment = Alignment.Center,
+        Image(
+            provider = ImageProvider(trackMask),
+            contentDescription = null,
+            colorFilter = ColorFilter.tint(metric.trackColor),
+            contentScale = ContentScale.Fit,
+            modifier = GlanceModifier.size(ringSize)
+        )
+        if (activeMask != null) {
+            Image(
+                provider = ImageProvider(activeMask),
                 contentDescription = null,
-                maxWidthDp = 36f
+                colorFilter = ColorFilter.tint(metric.activeColor),
+                contentScale = ContentScale.Fit,
+                modifier = GlanceModifier.size(ringSize)
             )
         }
-        Spacer(GlanceModifier.height(2.dp))
-        WidgetProductSansText(
-            text = label,
-            fontSizeSp = 10.5f,
-            color = AgyaWidgetColors.cardLabelInk,
-            fontResId = R.font.product_sans_regular,
-            contentAlignment = Alignment.Center,
-            contentDescription = null,
-            maxWidthDp = 36f
-        )
     }
 }
 
@@ -946,118 +1089,78 @@ private fun renderWavyLinearTrackMask(
     return bitmap
 }
 
-private const val CIRCULAR_WAVE_COUNT = 11
-private const val CIRCULAR_STROKE_DP = 3.2f
-private const val CIRCULAR_DOT_RADIUS_DP = 3.2f
-private const val CIRCULAR_AMPLITUDE_DP = 1.9f
-private const val CIRCULAR_GAP_START_RAD = 0.27f
-private const val CIRCULAR_GAP_END_RAD = 0.34f
+private const val DONUT_STROKE_RATIO = 0.27f
 
-private fun renderWavyCircularActiveMask(
+internal fun computeDonutArcAngles(
     fraction: Float,
+    strokePx: Float,
+    radiusPx: Float
+): Pair<Float, Float> {
+    val clamped = fraction.coerceIn(0f, 1f)
+    if (clamped <= 0f) return -90f to 0f
+    if (clamped >= 0.995f) return -90f to 360f
+    val capAngleDeg = ((strokePx / 2f) / radiusPx.coerceAtLeast(1f)) * (180f / PI.toFloat())
+    val totalSweepDeg = 360f * clamped
+    val startAngle = -90f + capAngleDeg
+    val sweepAngle = if (totalSweepDeg <= capAngleDeg * 2f) {
+        0.5f
+    } else {
+        (totalSweepDeg - capAngleDeg * 2f).coerceAtLeast(0.5f)
+    }
+    return startAngle to sweepAngle
+}
+
+private fun renderDonutCircularTrackMask(
     sizeDp: Float
 ): Bitmap {
     val scale = 4f
-    val clamped = fraction.coerceIn(0f, 1f)
     val sizePx = (sizeDp * scale).toInt().coerceAtLeast(32)
     val center = sizePx / 2f
-    val strokePx = CIRCULAR_STROKE_DP * scale
-    val dotRadiusPx = CIRCULAR_DOT_RADIUS_DP * scale
-    val amplitudePx = CIRCULAR_AMPLITUDE_DP * scale
-    val baseRadius = (sizePx / 2f) - strokePx / 2f - amplitudePx - 1.5f * scale
+    val strokePx = sizePx * DONUT_STROKE_RATIO
+    val radius = (sizePx - strokePx) / 2f - 1f * scale
 
     val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
-    val twoPi = (2.0 * PI).toFloat()
-    val fullRing = clamped >= 0.995f
-    val endTheta = if (fullRing) twoPi else (twoPi * clamped).coerceAtLeast(0.10f)
-
-    val path = Path()
-    val steps = (180 * (endTheta / twoPi)).toInt().coerceAtLeast(16)
-    val taperArc = if (fullRing) 0f else 0.16f.coerceAtMost(endTheta * 0.35f)
-
-    for (i in 0..steps) {
-        val theta = (i.toFloat() / steps.toFloat()) * endTheta
-        val startTaper = if (!fullRing && taperArc > 0f && theta < taperArc) {
-            0.5f - 0.5f * cos(PI * (theta / taperArc)).toFloat()
-        } else {
-            1f
-        }
-        val endTaper = if (!fullRing && taperArc > 0f && (endTheta - theta) < taperArc) {
-            0.5f - 0.5f * cos(PI * ((endTheta - theta) / taperArc)).toFloat()
-        } else {
-            1f
-        }
-        val r = baseRadius + amplitudePx * startTaper * endTaper * sin(CIRCULAR_WAVE_COUNT * theta)
-        val alpha = (-PI / 2.0) + theta
-        val x = center + r * cos(alpha).toFloat()
-        val y = center + r * sin(alpha).toFloat()
-        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-    }
-
-    val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
         strokeWidth = strokePx
         color = android.graphics.Color.WHITE
     }
-    canvas.drawPath(path, strokePaint)
-
-    if (!fullRing) {
-        val endAlpha = (-PI / 2.0) + endTheta
-        val dotX = center + baseRadius * cos(endAlpha).toFloat()
-        val dotY = center + baseRadius * sin(endAlpha).toFloat()
-        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = android.graphics.Color.WHITE
-        }
-        canvas.drawCircle(dotX, dotY, dotRadiusPx, dotPaint)
-    }
+    canvas.drawCircle(center, center, radius, trackPaint)
     return bitmap
 }
 
-private fun renderWavyCircularTrackMask(
+private fun renderDonutCircularActiveMask(
     fraction: Float,
     sizeDp: Float
 ): Bitmap {
     val scale = 4f
     val clamped = fraction.coerceIn(0f, 1f)
     val sizePx = (sizeDp * scale).toInt().coerceAtLeast(32)
-    val center = sizePx / 2f
-    val strokePx = CIRCULAR_STROKE_DP * scale
-    val amplitudePx = CIRCULAR_AMPLITUDE_DP * scale
-    val baseRadius = (sizePx / 2f) - strokePx / 2f - amplitudePx - 1.5f * scale
-
     val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    if (clamped <= 0f) return bitmap
+
+    val center = sizePx / 2f
+    val strokePx = sizePx * DONUT_STROKE_RATIO
+    val radius = (sizePx - strokePx) / 2f - 1f * scale
     val canvas = Canvas(bitmap)
-    val twoPi = (2.0 * PI).toFloat()
-
-    val hasActive = clamped > 0f
-    val endTheta = if (hasActive) (twoPi * clamped).coerceAtLeast(0.10f) else 0f
-    val startTheta = if (hasActive) endTheta + CIRCULAR_GAP_END_RAD else 0f
-    val finishTheta = if (hasActive) twoPi - CIRCULAR_GAP_START_RAD else twoPi
-    val span = finishTheta - startTheta
-    if (span <= 0.08f) return bitmap
-
-    val path = Path()
-    val steps = (180 * (span / twoPi)).toInt().coerceAtLeast(12)
-    for (i in 0..steps) {
-        val theta = startTheta + (i.toFloat() / steps.toFloat()) * span
-        val r = baseRadius + amplitudePx * sin(CIRCULAR_WAVE_COUNT * theta)
-        val alpha = (-PI / 2.0) + theta
-        val x = center + r * cos(alpha).toFloat()
-        val y = center + r * sin(alpha).toFloat()
-        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-    }
-
-    val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    val activePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
         strokeWidth = strokePx
         color = android.graphics.Color.WHITE
     }
-    canvas.drawPath(path, trackPaint)
+
+    val (startAngle, sweepAngle) = computeDonutArcAngles(
+        fraction = clamped,
+        strokePx = strokePx,
+        radiusPx = radius
+    )
+    if (sweepAngle >= 360f) {
+        canvas.drawCircle(center, center, radius, activePaint)
+    } else {
+        val oval = RectF(center - radius, center - radius, center + radius, center + radius)
+        canvas.drawArc(oval, startAngle, sweepAngle, false, activePaint)
+    }
     return bitmap
 }

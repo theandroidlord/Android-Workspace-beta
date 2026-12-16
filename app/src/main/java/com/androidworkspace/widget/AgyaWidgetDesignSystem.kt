@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.os.Build
 import android.text.TextPaint
@@ -205,11 +206,12 @@ fun WidgetProductSansText(
     @FontRes fontResId: Int = R.font.product_sans_bold,
     contentAlignment: Alignment = Alignment.CenterStart,
     contentDescription: String? = text,
-    maxWidthDp: Float? = null
+    maxWidthDp: Float? = null,
+    tightVertical: Boolean = false
 ) {
     val glanceContext = LocalContext.current
     val scale = 4f
-    val textBitmap = remember(text, fontSizeSp, fontResId, scale, maxWidthDp) {
+    val textBitmap = remember(text, fontSizeSp, fontResId, scale, maxWidthDp, tightVertical) {
         renderWidgetCustomFontBitmap(
             context = glanceContext,
             text = text,
@@ -217,7 +219,8 @@ fun WidgetProductSansText(
             fontSizeSp = fontSizeSp,
             textColorArgb = android.graphics.Color.WHITE,
             scale = scale,
-            maxWidthDp = maxWidthDp
+            maxWidthDp = maxWidthDp,
+            tightVertical = tightVertical
         )
     }
     val widthDp = (textBitmap.width / scale).dp
@@ -250,7 +253,8 @@ private fun renderWidgetCustomFontBitmap(
     fontSizeSp: Float,
     textColorArgb: Int,
     scale: Float = 4f,
-    maxWidthDp: Float? = null
+    maxWidthDp: Float? = null,
+    tightVertical: Boolean = false
 ): Bitmap {
     val safeScale = scale.coerceAtLeast(1f)
     val safeFontSizeSp = fontSizeSp.coerceAtLeast(1f)
@@ -280,11 +284,26 @@ private fun renderWidgetCustomFontBitmap(
     }
     val fm = paint.fontMetrics
     val textWidth = (ceil(paint.measureText(displayText).toDouble()).toInt() + (padX * 2f).toInt()).coerceAtLeast(1)
-    val textHeight = (ceil((fm.bottom - fm.top).toDouble()).toInt() + (padY * 2f).toInt()).coerceAtLeast(1)
+    val bounds = if (tightVertical && displayText.isNotEmpty()) {
+        Rect().also { paint.getTextBounds(displayText, 0, displayText.length, it) }
+    } else {
+        null
+    }
+    val useTightBounds = bounds != null && bounds.height() > 0
+    val textHeight = if (useTightBounds) {
+        (bounds!!.height() + (padY * 2f).toInt()).coerceAtLeast(1)
+    } else {
+        (ceil((fm.bottom - fm.top).toDouble()).toInt() + (padY * 2f).toInt()).coerceAtLeast(1)
+    }
     val bitmap = Bitmap.createBitmap(textWidth, textHeight, Bitmap.Config.ARGB_8888)
     if (displayText.isNotEmpty()) {
         val canvas = Canvas(bitmap)
-        canvas.drawText(displayText, padX, -fm.top + padY, paint)
+        val drawY = if (useTightBounds) {
+            (-bounds!!.top).toFloat() + padY
+        } else {
+            -fm.top + padY
+        }
+        canvas.drawText(displayText, padX, drawY, paint)
     }
     return bitmap
 }

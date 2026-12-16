@@ -188,4 +188,33 @@ class WidgetStateStoreTest {
         assertEquals(WidgetLayoutTier.EXTENDED_4X2, classifyWidgetLayoutTier(DpSize(272.dp, 110.dp)))
         assertEquals(WidgetLayoutTier.EXTENDED_4X2, classifyWidgetLayoutTier(DpSize(340.dp, 155.dp)))
     }
+
+    @Test
+    fun `resolveCompact2x2Spec ensures weekly ring is larger than 5h ring across all 2x2 sizes`() {
+        val compact = resolveCompact2x2Spec(DpSize(110.dp, 110.dp), "131.6k")
+        val medium = resolveCompact2x2Spec(DpSize(128.dp, 120.dp), "131.6k")
+        val standard = resolveCompact2x2Spec(DpSize(148.dp, 140.dp), "1.48M")
+
+        assertTrue(compact.weeklyRingSize > compact.fiveHourRingSize)
+        assertTrue(medium.weeklyRingSize > medium.fiveHourRingSize)
+        assertTrue(standard.weeklyRingSize > standard.fiveHourRingSize)
+        assertTrue(standard.weeklyRingSize > medium.weeklyRingSize)
+        assertTrue(medium.weeklyRingSize > compact.weeklyRingSize)
+        assertTrue(standard.percentFontSp > standard.resetFontSp)
+    }
+
+    @Test
+    fun `computeDonutArcAngles handles empty, partial, and full fractions cleanly`() {
+        assertEquals(0f, computeDonutArcAngles(0f, strokePx = 40f, radiusPx = 54f).second)
+        assertEquals(360f, computeDonutArcAngles(1f, strokePx = 40f, radiusPx = 54f).second)
+
+        val (tinyStart, tinySweep) = computeDonutArcAngles(0.05f, strokePx = 40f, radiusPx = 54f)
+        assertTrue(tinyStart > -90f)
+        assertEquals(0.5f, tinySweep)
+
+        val (halfStart, halfSweep) = computeDonutArcAngles(0.5f, strokePx = 40f, radiusPx = 54f)
+        val capDeg = (20f / 54f) * (180f / kotlin.math.PI.toFloat())
+        assertEquals(-90f + capDeg, halfStart, 0.05f)
+        assertEquals(180f - 2f * capDeg, halfSweep, 0.05f)
+    }
 }
