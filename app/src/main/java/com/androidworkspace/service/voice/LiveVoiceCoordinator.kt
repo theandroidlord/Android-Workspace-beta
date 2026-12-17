@@ -23,7 +23,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -120,15 +120,21 @@ class LiveVoiceCoordinator(
         AgySessionService.setOnStopAllCallback {
             scope.launch { stopLiveSession() }
         }
+        LiveVoiceRuntimeBridge.updateVoiceState(_uiState.value)
+        LiveVoiceRuntimeBridge.registerActions(
+            onExpand = { scope.launch { setMinimized(false) } },
+            onToggleMute = { scope.launch { toggleMute() } },
+            onEndSession = { scope.launch { stopLiveSession() } }
+        )
 
         scope.launch {
             audioServer.rmsDb.collect { db ->
-                _uiState.update { it.copy(micRmsDb = db) }
+                updateUiState { it.copy(micRmsDb = db) }
             }
         }
         scope.launch {
             audioServer.isAecActive.collect { aec ->
-                _uiState.update { prev ->
+                updateUiState { prev ->
                     val updated = prev.copy(isAecActive = aec)
                     updated.copy(warningMessage = computeAecWarning(updated))
                 }
@@ -136,7 +142,7 @@ class LiveVoiceCoordinator(
         }
         scope.launch {
             audioServer.availableRoutes.collect { routes ->
-                _uiState.update { prev ->
+                updateUiState { prev ->
                     val updated = prev.copy(availableRoutes = routes)
                     updated.copy(warningMessage = computeAecWarning(updated))
                 }
@@ -144,7 +150,7 @@ class LiveVoiceCoordinator(
         }
         scope.launch {
             audioServer.selectedRoute.collect { route ->
-                _uiState.update { prev ->
+                updateUiState { prev ->
                     val updated = prev.copy(selectedRoute = route)
                     updated.copy(warningMessage = computeAecWarning(updated))
                 }
@@ -153,7 +159,7 @@ class LiveVoiceCoordinator(
 
         scope.launch {
             appSettings.voiceAutoReadAloud.collect { enabled ->
-                _uiState.update { it.copy(autoReadAloud = enabled) }
+                updateUiState { it.copy(autoReadAloud = enabled) }
                 if (!enabled && !_uiState.value.isActive) {
                     ttsPlayer.stopImmediate()
                 }
@@ -161,12 +167,12 @@ class LiveVoiceCoordinator(
         }
         scope.launch {
             appSettings.voiceNarrateToolSteps.collect { enabled ->
-                _uiState.update { it.copy(narrateToolSteps = enabled) }
+                updateUiState { it.copy(narrateToolSteps = enabled) }
             }
         }
         scope.launch {
             appSettings.voiceHandsFreeDuplex.collect { enabled ->
-                _uiState.update { prev ->
+                updateUiState { prev ->
                     val updated = prev.copy(handsFreeDuplex = enabled)
                     updated.copy(warningMessage = computeAecWarning(updated))
                 }
@@ -234,7 +240,7 @@ class LiveVoiceCoordinator(
         if (portResult.isFailure) {
             val err = portResult.exceptionOrNull()?.message ?: "Unable to start audio server"
             chatLogger.logVoice("SESSION_START_ERR", err)
-            _uiState.update {
+            updateUiState {
                 it.copy(
                     isActive = true,
                     isMinimized = false,
@@ -249,7 +255,7 @@ class LiveVoiceCoordinator(
         chatLogger.logVoice("AUDIO_SERVER_PORT", "Bound ANTIGRAVITY_MIC=127.0.0.1:$audioPort")
 
         AgySessionService.setLiveVoiceActive(context, true)
-        _uiState.update { prev ->
+        updateUiState { prev ->
             val updated = prev.copy(
                 isActive = true,
                 isMinimized = false,
@@ -272,7 +278,7 @@ class LiveVoiceCoordinator(
             delay(25_000L)
             if (_uiState.value.isActive && !liveCallConnected && _uiState.value.state != LiveVoiceState.ERROR) {
                 chatLogger.logVoice("STARTUP_TIMEOUT", "Timed out waiting 25s for /voice live connection")
-                _uiState.update {
+                updateUiState {
                     it.copy(
                         state = LiveVoiceState.ERROR,
                         statusLabel = "Voice connection timed out",
@@ -379,7 +385,7 @@ class LiveVoiceCoordinator(
                             if (voicePtySession === session && _uiState.value.isActive && _uiState.value.state != LiveVoiceState.ERROR) {
                                 startupWatchdogJob?.cancel()
                                 startupWatchdogJob = null
-                                _uiState.update {
+                                updateUiState {
                                     it.copy(
                                         state = LiveVoiceState.ERROR,
                                         statusLabel = "Voice session ended ($code)",
@@ -472,7 +478,7 @@ class LiveVoiceCoordinator(
             }
         } catch (e: Exception) {
             chatLogger.logVoice("PTY_SPAWN_ERR", "${e.message}")
-            _uiState.update {
+            updateUiState {
                 it.copy(
                     isActive = true,
                     isMinimized = false,
@@ -524,7 +530,7 @@ class LiveVoiceCoordinator(
                     }
                 }
             }
-            _uiState.update {
+            updateUiState {
                 if (it.isActive && !it.isMuted && it.state == LiveVoiceState.THINKING && it.statusLabel.startsWith("Connecting")) {
                     it.copy(
                         state = LiveVoiceState.LISTENING,
@@ -553,7 +559,7 @@ class LiveVoiceCoordinator(
                     startupWatchdogJob?.cancel()
                     startupWatchdogJob = null
                     chatLogger.logVoice("CLI_UNAVAILABLE", line)
-                    _uiState.update {
+                    updateUiState {
                         it.copy(
                             state = LiveVoiceState.ERROR,
                             statusLabel = "Live mode unavailable",
@@ -572,7 +578,7 @@ class LiveVoiceCoordinator(
                 startupWatchdogJob?.cancel()
                 startupWatchdogJob = null
                 chatLogger.logVoice("CLI_UNAVAILABLE", line)
-                _uiState.update {
+                updateUiState {
                     it.copy(
                         state = LiveVoiceState.ERROR,
                         statusLabel = "Live mode unavailable",
@@ -581,7 +587,7 @@ class LiveVoiceCoordinator(
                 }
             }
             voiceLiveCommandSent && lower.contains("reconnecting") -> {
-                _uiState.update {
+                updateUiState {
                     if (it.state != LiveVoiceState.ERROR) {
                         it.copy(state = LiveVoiceState.THINKING, statusLabel = "Reconnecting...")
                     } else it
@@ -589,7 +595,7 @@ class LiveVoiceCoordinator(
             }
             liveCallConnected && (lower.contains("disconnected") || lower.contains("connection lost") || lower.contains("timed out")) -> {
                 chatLogger.logVoice("CLI_DISCONNECTED", line)
-                _uiState.update {
+                updateUiState {
                     if (it.state != LiveVoiceState.ERROR) {
                         it.copy(
                             state = LiveVoiceState.ERROR,
@@ -600,34 +606,34 @@ class LiveVoiceCoordinator(
                 }
             }
             voiceLiveCommandSent && lower.contains("full duplex:") -> {
-                _uiState.update { it.copy(handsFreeDuplex = true) }
+                updateUiState { it.copy(handsFreeDuplex = true) }
             }
             voiceLiveCommandSent && lower.contains("half duplex:") -> {
-                _uiState.update { it.copy(handsFreeDuplex = false) }
+                updateUiState { it.copy(handsFreeDuplex = false) }
             }
             voiceLiveCommandSent && lower.contains("● live ") && lower.contains("speaking") -> {
-                _uiState.update {
+                updateUiState {
                     if (!it.isMuted && it.state != LiveVoiceState.ERROR) {
                         it.copy(state = LiveVoiceState.SPEAKING, statusLabel = "Speaking...", activeToolLabel = null)
                     } else it
                 }
             }
             voiceLiveCommandSent && lower.contains("● live ") && lower.contains("listening") -> {
-                _uiState.update {
+                updateUiState {
                     if (!it.isMuted && it.state != LiveVoiceState.ERROR) {
                         it.copy(state = LiveVoiceState.LISTENING, statusLabel = "Listening...", activeToolLabel = null)
                     } else it
                 }
             }
             voiceLiveCommandSent && lower.contains("● live ") && lower.contains("thinking") -> {
-                _uiState.update {
+                updateUiState {
                     if (!it.isMuted && it.state != LiveVoiceState.ERROR) {
                         it.copy(state = LiveVoiceState.THINKING, statusLabel = "Thinking...")
                     } else it
                 }
             }
             lower.contains("searching web") || lower.contains("exploring ") -> {
-                _uiState.update {
+                updateUiState {
                     if (it.state != LiveVoiceState.ERROR) {
                         it.copy(activeToolLabel = "Searching web...")
                     } else it
@@ -704,7 +710,7 @@ class LiveVoiceCoordinator(
         audioServer.stop()
         AgySessionService.setLiveVoiceActive(context, false)
 
-        _uiState.update {
+        updateUiState {
             it.copy(
                 isActive = false,
                 isMinimized = false,
@@ -756,7 +762,7 @@ class LiveVoiceCoordinator(
 
     fun setMinimized(minimized: Boolean) {
         if (!_uiState.value.isActive) return
-        _uiState.update { it.copy(isMinimized = minimized) }
+        updateUiState { it.copy(isMinimized = minimized) }
         if (minimized) {
             scope.launch { syncTranscriptNow() }
         }
@@ -769,7 +775,7 @@ class LiveVoiceCoordinator(
             sendCliCommand("/voice mute")
         }
         chatLogger.logVoice("MUTE_TOGGLE", "muted=$muted")
-        _uiState.update { prev ->
+        updateUiState { prev ->
             prev.copy(
                 isMuted = muted,
                 state = if (muted) LiveVoiceState.MUTED else LiveVoiceState.LISTENING,
@@ -790,7 +796,7 @@ class LiveVoiceCoordinator(
             sendCliCommand(if (next) "/voice duplex on" else "/voice duplex off")
         }
         chatLogger.logVoice("DUPLEX_TOGGLE", "duplex=$next")
-        _uiState.update { prev ->
+        updateUiState { prev ->
             val updated = prev.copy(handsFreeDuplex = next)
             updated.copy(warningMessage = computeAecWarning(updated))
         }
@@ -813,7 +819,7 @@ class LiveVoiceCoordinator(
         }
         chatLogger.logVoice("MANUAL_INTERRUPT", "Sending ESC to /voice live PTY")
         voicePtySession?.write("\u001B")
-        _uiState.update {
+        updateUiState {
             it.copy(
                 state = if (it.isMuted) LiveVoiceState.MUTED else LiveVoiceState.INTERRUPTING,
                 statusLabel = if (it.isMuted) "Muted" else "Interrupting..."
@@ -831,14 +837,24 @@ class LiveVoiceCoordinator(
 
     fun onAppBackgrounded() {
         // Keep Foreground Service live while /voice live session is active
+        if (_uiState.value.isActive) {
+            AgySessionService.setLiveVoiceActive(context, true)
+        }
     }
 
     fun release() {
         AgySessionService.setOnStopAllCallback(null)
+        LiveVoiceRuntimeBridge.clearActions()
         stopLiveSession()
         ttsPlayer.setOnPlaybackIdleListener(null)
         ttsPlayer.shutdown()
         scope.cancel()
+        LiveVoiceRuntimeBridge.updateVoiceState(LiveVoiceUiState())
+    }
+
+    private inline fun updateUiState(transform: (LiveVoiceUiState) -> LiveVoiceUiState) {
+        val updated = _uiState.updateAndGet(transform)
+        LiveVoiceRuntimeBridge.updateVoiceState(updated)
     }
 
     private fun handleStandaloneTtsEvent(event: LiveVoiceStreamEvent) {

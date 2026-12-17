@@ -1,10 +1,17 @@
 package com.androidworkspace.ui.chat
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -14,12 +21,12 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,6 +49,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -60,9 +68,12 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.PhoneInTalk
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -91,18 +102,25 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
-import com.androidworkspace.ui.theme.LocalIsDarkTheme
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.androidworkspace.service.voice.LiveVoiceState
 import com.androidworkspace.service.voice.LiveVoiceUiState
 import com.androidworkspace.service.voice.VoiceAudioRoute
@@ -120,8 +138,11 @@ fun LiveVoiceOverlay(
     onToggleNarrateTools: () -> Unit,
     onRetryStart: () -> Unit,
     onMinimize: () -> Unit,
-    onEndSession: () -> Unit
+    onEndSession: () -> Unit,
+    onRequestOverlayPermission: (() -> Unit)? = null
 ) {
+    val context = LocalContext.current
+    val canDrawOverlays = rememberCanDrawOverlays()
     val reducedMotion = LocalReducedMotion.current
     val hostView = LocalView.current
     DisposableEffect(hostView) {
@@ -220,6 +241,28 @@ fun LiveVoiceOverlay(
                             label = {
                                 Text(
                                     text = if (state.handsFreeDuplex) "Duplex: On" else "Duplex: Off",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1
+                                )
+                            }
+                        )
+
+                        FilterChip(
+                            selected = canDrawOverlays,
+                            onClick = {
+                                onRequestOverlayPermission?.invoke()
+                                    ?: launchOverlayPermissionSettings(context)
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.PictureInPictureAlt,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = if (canDrawOverlays) "Float outside app: On" else "Float outside app",
                                     style = MaterialTheme.typography.labelMedium,
                                     maxLines = 1
                                 )
@@ -702,6 +745,95 @@ private fun LiveVoiceOrb(
     }
 }
 
+@Composable
+private fun rememberCanDrawOverlays(): Boolean {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var canDrawOverlays by remember(context) {
+        mutableStateOf(
+            runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
+        )
+    }
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                canDrawOverlays = runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+    return canDrawOverlays
+}
+
+private fun launchOverlayPermissionSettings(context: Context) {
+    val isActivityHost = generateSequence(context) { (it as? ContextWrapper)?.baseContext }
+        .any { it is Activity }
+    val packageUri = Uri.parse("package:${context.packageName}")
+    val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, packageUri).apply {
+        if (!isActivityHost) {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    }
+    try {
+        context.startActivity(intent)
+    } catch (_: Exception) {
+        runCatching {
+            val fallback = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
+                if (!isActivityHost) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            context.startActivity(fallback)
+        }
+    }
+}
+
+@Composable
+private fun OverlayPermissionAssistChip(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val chipCorner by animateDpAsState(
+        targetValue = if (isPressed) 12.dp else 20.dp,
+        animationSpec = AgyMotion.spatialFast(),
+        label = "overlay_perm_chip_corner"
+    )
+    Box(
+        contentAlignment = Alignment.CenterStart,
+        modifier = modifier.defaultMinSize(minHeight = 48.dp)
+    ) {
+        AssistChip(
+            onClick = onClick,
+            interactionSource = interactionSource,
+            shape = RoundedCornerShape(chipCorner),
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Rounded.PictureInPictureAlt,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+            },
+            label = {
+                Text(
+                    text = "Float outside app",
+                    style = MaterialTheme.typography.labelMedium
+                )
+            },
+            colors = AssistChipDefaults.assistChipColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                labelColor = MaterialTheme.colorScheme.onSurface,
+                leadingIconContentColor = MaterialTheme.colorScheme.primary
+            ),
+            border = null
+        )
+    }
+}
+
 /**
  * Compact rounded-square Voice Orb for minimized mode (ChatGPT / Gemini style).
  * Pulses with mic RMS or speaking state and expands back to full-screen Live Voice on tap.
@@ -710,7 +842,7 @@ private fun LiveVoiceOrb(
 fun MinimizedVoiceLogoOrb(
     state: LiveVoiceUiState,
     onExpand: (() -> Unit)?,
-    orbSize: androidx.compose.ui.unit.Dp = 56.dp,
+    orbSize: Dp = 56.dp,
     modifier: Modifier = Modifier
 ) {
     val reducedMotion = LocalReducedMotion.current
@@ -738,7 +870,7 @@ fun MinimizedVoiceLogoOrb(
     }
 
     val scaleTarget = when {
-        reducedMotion -> 1f
+        reducedMotion || state.isMuted -> 1f
         state.state == LiveVoiceState.SPEAKING -> 1f + ambientPulse * 0.08f
         state.state == LiveVoiceState.LISTENING -> 1f + (normalizedMic * 0.12f).coerceAtLeast(ambientPulse * 0.03f)
         state.state == LiveVoiceState.THINKING -> 1f + ambientPulse * 0.05f
@@ -751,20 +883,22 @@ fun MinimizedVoiceLogoOrb(
     )
 
     val containerColor by animateColorAsState(
-        targetValue = when (state.state) {
-            LiveVoiceState.LISTENING -> MaterialTheme.colorScheme.primaryContainer
-            LiveVoiceState.SPEAKING -> MaterialTheme.colorScheme.tertiaryContainer
-            LiveVoiceState.THINKING, LiveVoiceState.INTERRUPTING -> MaterialTheme.colorScheme.secondaryContainer
-            LiveVoiceState.MUTED -> MaterialTheme.colorScheme.surfaceContainerHighest
-            LiveVoiceState.ERROR -> MaterialTheme.colorScheme.errorContainer
-            LiveVoiceState.IDLE -> MaterialTheme.colorScheme.surfaceContainerHigh
+        targetValue = when {
+            state.isMuted || state.state == LiveVoiceState.MUTED ->
+                MaterialTheme.colorScheme.surfaceContainerHighest
+            state.state == LiveVoiceState.LISTENING -> MaterialTheme.colorScheme.primaryContainer
+            state.state == LiveVoiceState.SPEAKING -> MaterialTheme.colorScheme.tertiaryContainer
+            state.state == LiveVoiceState.THINKING || state.state == LiveVoiceState.INTERRUPTING ->
+                MaterialTheme.colorScheme.secondaryContainer
+            state.state == LiveVoiceState.ERROR -> MaterialTheme.colorScheme.errorContainer
+            else -> MaterialTheme.colorScheme.surfaceContainerHighest
         },
         animationSpec = AgyMotion.effectsDefault(),
         label = "mini_orb_color"
     )
 
-    val isDark = LocalIsDarkTheme.current
     val cornerRadius = (orbSize.value * 0.34f).dp
+    val orbShape = RoundedCornerShape(cornerRadius)
 
     Box(
         contentAlignment = Alignment.Center,
@@ -774,13 +908,8 @@ fun MinimizedVoiceLogoOrb(
                 scaleX = orbScale
                 scaleY = orbScale
             }
-            .clip(RoundedCornerShape(cornerRadius))
+            .clip(orbShape)
             .background(containerColor)
-            .border(
-                width = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.35f else 0.7f),
-                shape = RoundedCornerShape(cornerRadius)
-            )
             .then(
                 if (onExpand != null) {
                     Modifier
@@ -812,8 +941,14 @@ fun MinimizedVoiceComposerDock(
     onToggleMute: () -> Unit,
     onUploadImage: () -> Unit,
     onEndSession: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onRequestOverlayPermission: (() -> Unit)? = null
 ) {
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val reducedMotion = LocalReducedMotion.current
+    val canDrawOverlays = rememberCanDrawOverlays()
+
     val (badgeBg, badgeFg, badgeLabel) = when (state.state) {
         LiveVoiceState.LISTENING -> Triple(
             MaterialTheme.colorScheme.primaryContainer,
@@ -847,17 +982,18 @@ fun MinimizedVoiceComposerDock(
         )
     }
 
-    val isDark = LocalIsDarkTheme.current
-    val colorEffectsSpec = AgyMotion.effectsDefault<androidx.compose.ui.graphics.Color>()
+    val muteCorner by animateDpAsState(
+        targetValue = if (state.isMuted) 12.dp else 18.dp,
+        animationSpec = AgyMotion.spatialFast(),
+        label = "dock_mute_corner"
+    )
     val muteContainerColor by animateColorAsState(
         targetValue = if (state.isMuted) {
             MaterialTheme.colorScheme.errorContainer
-        } else if (isDark) {
-            MaterialTheme.colorScheme.surfaceContainerHighest
         } else {
-            MaterialTheme.colorScheme.surfaceContainerLowest
+            MaterialTheme.colorScheme.surfaceContainerHighest
         },
-        animationSpec = colorEffectsSpec,
+        animationSpec = AgyMotion.effectsFast(),
         label = "dock_mute_bg"
     )
     val muteContentColor by animateColorAsState(
@@ -866,7 +1002,7 @@ fun MinimizedVoiceComposerDock(
         } else {
             MaterialTheme.colorScheme.onSurface
         },
-        animationSpec = colorEffectsSpec,
+        animationSpec = AgyMotion.effectsFast(),
         label = "dock_mute_fg"
     )
 
@@ -878,16 +1014,10 @@ fun MinimizedVoiceComposerDock(
     ) {
         Surface(
             shape = RoundedCornerShape(22.dp),
-            color = if (isDark) {
-                MaterialTheme.colorScheme.surfaceContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerLowest
-            },
-            border = BorderStroke(
-                1.dp,
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.4f else 0.75f)
-            ),
-            shadowElevation = if (isDark) 0.dp else 1.dp,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = null,
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(22.dp))
@@ -947,8 +1077,16 @@ fun MinimizedVoiceComposerDock(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         MiniVoiceWaveformBars(state = state)
+                        val subtitleText = when (state.state) {
+                            LiveVoiceState.IDLE -> "Tap to expand"
+                            else -> if (canDrawOverlays) {
+                                "${state.selectedRoute.label} • Over-app ready"
+                            } else {
+                                state.selectedRoute.label
+                            }
+                        }
                         Text(
-                            text = "Tap to expand",
+                            text = subtitleText,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -959,21 +1097,12 @@ fun MinimizedVoiceComposerDock(
                 Spacer(modifier = Modifier.width(6.dp))
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(48.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Surface(
                         shape = CircleShape,
-                        color = if (isDark) {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        } else {
-                            MaterialTheme.colorScheme.primaryContainer
-                        },
-                        contentColor = if (isDark) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        },
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(36.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -994,17 +1123,16 @@ fun MinimizedVoiceComposerDock(
             modifier = Modifier.fillMaxWidth()
         ) {
             Button(
-                onClick = onToggleMute,
-                shape = RoundedCornerShape(18.dp),
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onToggleMute()
+                },
+                shape = RoundedCornerShape(muteCorner),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = muteContainerColor,
                     contentColor = muteContentColor
                 ),
-                border = if (!state.isMuted && !isDark) {
-                    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f))
-                } else {
-                    null
-                },
+                border = null,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                 elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
                 modifier = Modifier
@@ -1021,7 +1149,8 @@ fun MinimizedVoiceComposerDock(
                     text = if (state.isMuted) "Unmute" else "Mute",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
@@ -1047,7 +1176,8 @@ fun MinimizedVoiceComposerDock(
                     text = "Image",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
@@ -1072,9 +1202,22 @@ fun MinimizedVoiceComposerDock(
                     text = "End",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
+        }
+
+        AnimatedVisibility(
+            visible = !canDrawOverlays,
+            enter = if (reducedMotion) fadeIn(tween(120)) else fadeIn(AgyMotion.effectsFast()) + expandVertically(AgyMotion.spatialDefault()),
+            exit = if (reducedMotion) fadeOut(tween(120)) else fadeOut(AgyMotion.effectsFast()) + shrinkVertically(AgyMotion.spatialDefault())
+        ) {
+            OverlayPermissionAssistChip(
+                onClick = {
+                    onRequestOverlayPermission?.invoke() ?: launchOverlayPermissionSettings(context)
+                }
+            )
         }
     }
 }
@@ -1083,7 +1226,8 @@ fun MinimizedVoiceComposerDock(
 private fun MiniVoiceWaveformBars(state: LiveVoiceUiState) {
     val reducedMotion = LocalReducedMotion.current
     val normalizedMic = ((state.micRmsDb + 55f) / 45f).coerceIn(0f, 1f)
-    val barColor = when (state.state) {
+    val effectiveState = if (state.isMuted) LiveVoiceState.MUTED else state.state
+    val barColor = when (effectiveState) {
         LiveVoiceState.LISTENING -> MaterialTheme.colorScheme.primary
         LiveVoiceState.SPEAKING -> MaterialTheme.colorScheme.tertiary
         LiveVoiceState.THINKING, LiveVoiceState.INTERRUPTING -> MaterialTheme.colorScheme.secondary
@@ -1113,13 +1257,17 @@ private fun MiniVoiceWaveformBars(state: LiveVoiceUiState) {
         modifier = Modifier.height(14.dp)
     ) {
         weights.forEachIndexed { idx, w ->
-            val targetFraction = when (state.state) {
-                LiveVoiceState.LISTENING -> (0.22f + normalizedMic * 0.78f * w).coerceIn(0.2f, 1f)
+            val targetFraction = when (effectiveState) {
+                LiveVoiceState.LISTENING -> (0.22f + (normalizedMic * 0.78f).coerceAtLeast(pulse * 0.20f) * w).coerceIn(0.2f, 1f)
                 LiveVoiceState.SPEAKING -> (0.28f + pulse * 0.72f * if (idx % 2 == 0) w else (1.15f - w)).coerceIn(0.22f, 1f)
                 LiveVoiceState.THINKING, LiveVoiceState.INTERRUPTING -> (0.25f + pulse * 0.45f * w).coerceIn(0.2f, 0.8f)
                 else -> 0.22f
             }
-            val heightDp = (14f * targetFraction).dp
+            val heightDp by animateDpAsState(
+                targetValue = (14f * targetFraction).dp,
+                animationSpec = AgyMotion.specOrSnap(tween(90, easing = FastOutSlowInEasing), reducedMotion),
+                label = "mini_wave_bar_$idx"
+            )
             Box(
                 modifier = Modifier
                     .width(3.dp)
@@ -1143,98 +1291,145 @@ fun MinimizedVoiceFloatingPill(
     onEndSession: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isDark = LocalIsDarkTheme.current
+    val haptic = LocalHapticFeedback.current
+    val muteCorner by animateDpAsState(
+        targetValue = if (state.isMuted) 12.dp else 20.dp,
+        animationSpec = AgyMotion.spatialFast(),
+        label = "floating_pill_mute_corner"
+    )
+    val muteContainerColor by animateColorAsState(
+        targetValue = if (state.isMuted) {
+            MaterialTheme.colorScheme.errorContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHighest
+        },
+        animationSpec = AgyMotion.effectsFast(),
+        label = "floating_pill_mute_bg"
+    )
+    val muteContentColor by animateColorAsState(
+        targetValue = if (state.isMuted) {
+            MaterialTheme.colorScheme.onErrorContainer
+        } else {
+            MaterialTheme.colorScheme.onSurface
+        },
+        animationSpec = AgyMotion.effectsFast(),
+        label = "floating_pill_mute_fg"
+    )
+    val muteInteractionSource = remember { MutableInteractionSource() }
+
     Surface(
         shape = RoundedCornerShape(28.dp),
-        color = if (isDark) {
-            MaterialTheme.colorScheme.surfaceContainerHigh
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLowest
-        },
-        border = BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.45f else 0.75f)
-        ),
-        tonalElevation = if (isDark) 6.dp else 2.dp,
-        shadowElevation = if (isDark) 4.dp else 6.dp,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = null,
+        tonalElevation = 4.dp,
+        shadowElevation = 6.dp,
         modifier = modifier
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(start = 6.dp, end = 8.dp, top = 6.dp, bottom = 6.dp)
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier.padding(start = 6.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
-                    .clip(CircleShape)
+                    .clip(RoundedCornerShape(24.dp))
                     .defaultMinSize(minHeight = 48.dp)
                     .clickable(onClick = onExpand)
                     .semantics(mergeDescendants = true) {
                         role = Role.Button
                         contentDescription = "Expand Live Voice: ${state.statusLabel}"
                     }
-                    .padding(end = 4.dp)
+                    .padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 4.dp)
             ) {
                 MinimizedVoiceLogoOrb(
                     state = state,
                     onExpand = null,
-                    orbSize = 40.dp
+                    orbSize = 36.dp
                 )
                 Column(
-                    modifier = Modifier.widthIn(max = 120.dp)
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier.widthIn(max = 128.dp)
                 ) {
                     Text(
                         text = state.statusLabel,
                         style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.Bold,
+                        color = if (state.state == LiveVoiceState.ERROR) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        text = "Tap to expand",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
-                    )
+                    MiniVoiceWaveformBars(state = state)
                 }
             }
-            FilledIconToggleButton(
-                checked = state.isMuted,
-                onCheckedChange = { onToggleMute() },
-                colors = IconButtonDefaults.filledIconToggleButtonColors(
-                    containerColor = if (isDark) {
-                        MaterialTheme.colorScheme.surfaceContainerHighest
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerLow
-                    },
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    checkedContainerColor = MaterialTheme.colorScheme.errorContainer,
-                    checkedContentColor = MaterialTheme.colorScheme.onErrorContainer
-                ),
-                modifier = Modifier.size(48.dp)
+
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(muteCorner + 4.dp))
+                    .toggleable(
+                        value = state.isMuted,
+                        interactionSource = muteInteractionSource,
+                        indication = LocalIndication.current,
+                        role = Role.Switch,
+                        onValueChange = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggleMute()
+                        }
+                    )
+                    .semantics {
+                        contentDescription = if (state.isMuted) "Unmute microphone" else "Mute microphone"
+                        stateDescription = if (state.isMuted) "Muted" else "Unmuted"
+                    }
             ) {
-                Icon(
-                    imageVector = if (state.isMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
-                    contentDescription = if (state.isMuted) "Unmute microphone" else "Mute microphone",
-                    modifier = Modifier.size(18.dp)
-                )
+                Surface(
+                    shape = RoundedCornerShape(muteCorner),
+                    color = muteContainerColor,
+                    contentColor = muteContentColor,
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (state.isMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
             }
-            FilledIconButton(
-                onClick = onEndSession,
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.error,
-                    contentColor = MaterialTheme.colorScheme.onError
-                ),
-                modifier = Modifier.size(48.dp)
+
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onEndSession)
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = "Disconnect Live Voice"
+                    }
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = "Disconnect Live Voice",
-                    modifier = Modifier.size(18.dp)
-                )
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
             }
         }
     }

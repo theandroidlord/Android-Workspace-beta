@@ -992,7 +992,6 @@ private fun buildRefreshButtonSpec(
 private const val LINEAR_HEIGHT_DP = 16f
 private const val LINEAR_STROKE_DP = 3.1f
 private const val LINEAR_TRACK_STROKE_DP = 2.8f
-private const val LINEAR_DOT_RADIUS_DP = 3.2f
 private const val LINEAR_AMPLITUDE_DP = 2.4f
 private const val LINEAR_WAVELENGTH_DP = 17.5f
 
@@ -1006,33 +1005,30 @@ private fun renderWavyLinearActiveMask(
     val heightPx = (LINEAR_HEIGHT_DP * scale).toInt().coerceAtLeast(16)
     val cy = heightPx / 2f
     val strokePx = LINEAR_STROKE_DP * scale
-    val dotRadiusPx = LINEAR_DOT_RADIUS_DP * scale
     val amplitudePx = LINEAR_AMPLITUDE_DP * scale
     val wavelengthPx = LINEAR_WAVELENGTH_DP * scale
-    val leftPad = dotRadiusPx + 1f * scale
-    val rightPad = dotRadiusPx + 1f * scale
-    val usableWidth = (widthPx - leftPad - rightPad).coerceAtLeast(dotRadiusPx * 2f)
-    val dotX = (leftPad + usableWidth * clamped).coerceIn(leftPad, widthPx - rightPad)
+    val pad = strokePx / 2f + 1.5f * scale
+    val usableWidth = (widthPx - pad * 2f).coerceAtLeast(strokePx)
+    val fillEndX = (pad + usableWidth * clamped).coerceIn(pad, widthPx - pad)
 
     val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
 
-    val waveEndX = (dotX - dotRadiusPx - 4.0f * scale).coerceAtLeast(leftPad)
-    if (waveEndX > leftPad + 1f) {
-        val taperDist = (6f * scale).coerceAtMost((waveEndX - leftPad) * 0.45f)
+    if (clamped > 0f && fillEndX > pad + 1f) {
+        val taperDist = (6f * scale).coerceAtMost((fillEndX - pad) * 0.45f)
         val path = Path()
-        val steps = ((waveEndX - leftPad) / 1.5f).toInt().coerceAtLeast(8)
+        val steps = ((fillEndX - pad) / 1.5f).toInt().coerceAtLeast(8)
         for (i in 0..steps) {
             val t = i.toFloat() / steps.toFloat()
-            val x = leftPad + (waveEndX - leftPad) * t
-            val distToEnd = waveEndX - x
+            val x = pad + (fillEndX - pad) * t
+            val distToEnd = fillEndX - x
             val taper = if (taperDist > 0f && distToEnd < taperDist) {
                 val u = distToEnd / taperDist
                 0.5f - 0.5f * cos(PI * u).toFloat()
             } else {
                 1f
             }
-            val phase = ((x - leftPad) / wavelengthPx) * (2.0 * PI)
+            val phase = ((x - pad) / wavelengthPx) * (2.0 * PI)
             val y = cy - amplitudePx * taper * sin(phase).toFloat()
             if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
         }
@@ -1046,11 +1042,6 @@ private fun renderWavyLinearActiveMask(
         canvas.drawPath(path, strokePaint)
     }
 
-    val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-        color = android.graphics.Color.WHITE
-    }
-    canvas.drawCircle(dotX, cy, dotRadiusPx, dotPaint)
     return bitmap
 }
 
@@ -1063,19 +1054,18 @@ private fun renderWavyLinearTrackMask(
     val widthPx = (widthDp * scale).toInt().coerceAtLeast(16)
     val heightPx = (LINEAR_HEIGHT_DP * scale).toInt().coerceAtLeast(16)
     val cy = heightPx / 2f
+    val strokePx = LINEAR_STROKE_DP * scale
     val trackStrokePx = LINEAR_TRACK_STROKE_DP * scale
-    val dotRadiusPx = LINEAR_DOT_RADIUS_DP * scale
-    val leftPad = dotRadiusPx + 1f * scale
-    val rightPad = dotRadiusPx + 1f * scale
-    val usableWidth = (widthPx - leftPad - rightPad).coerceAtLeast(dotRadiusPx * 2f)
-    val dotX = (leftPad + usableWidth * clamped).coerceIn(leftPad, widthPx - rightPad)
+    val pad = strokePx / 2f + 1.5f * scale
+    val usableWidth = (widthPx - pad * 2f).coerceAtLeast(strokePx)
+    val fillEndX = (pad + usableWidth * clamped).coerceIn(pad, widthPx - pad)
 
     val trackStartX = if (clamped > 0f) {
-        dotX + dotRadiusPx + 4.0f * scale
+        fillEndX + 4.5f * scale
     } else {
-        leftPad
+        pad
     }
-    val trackEndX = widthPx - rightPad
+    val trackEndX = widthPx - pad
 
     val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
     if (trackStartX < trackEndX - 1f) {

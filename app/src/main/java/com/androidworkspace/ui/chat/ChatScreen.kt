@@ -136,7 +136,6 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -515,7 +514,9 @@ fun ChatScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val reducedMotion = LocalReducedMotion.current
 
-    val triggerExtractTodos: () -> Unit = {
+    var extractTodosFromParagraph by remember { mutableStateOf(false) }
+    fun triggerExtractTodos(sourceText: String? = null) {
+        extractTodosFromParagraph = !sourceText.isNullOrBlank()
         showExtractTodosSheet = true
         isExtractingTodos = true
         extractTodosError = null
@@ -523,7 +524,7 @@ fun ChatScreen(
         selectedExtractIndices = emptySet()
         extractTodosJob?.cancel()
         extractTodosJob = scope.launch {
-            viewModel.extractTodosFromConversation()
+            viewModel.extractTodosFromConversation(sourceText)
                 .onSuccess { items ->
                     extractedCandidates = items
                     selectedExtractIndices = items.indices.toSet()
@@ -1477,8 +1478,7 @@ fun ChatScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
-                    com.androidworkspace.ui.components.EngineLogo(
-                        engine = selectedEngine,
+                    AntigravityLogo(
                         size = 76.dp,
                         modifier = Modifier.padding(bottom = 4.dp)
                     )
@@ -1574,15 +1574,8 @@ fun ChatScreen(
                             onDismissBtw = { btwId ->
                                 viewModel.dismissBtw(btwId)
                             },
-                            onAddToTodo = if (onAddToTodo != null) {
-                                { title, notes ->
-                                    onAddToTodo(title, notes)
-                                    showComposerSnackbar(
-                                        message = "Added to To-Do",
-                                        actionLabel = if (onNavigateToTodo != null) "View" else null,
-                                        onAction = onNavigateToTodo
-                                    )
-                                }
+                            onExtractTodos = if (onImportExtractedTodos != null) {
+                                { text -> triggerExtractTodos(text) }
                             } else {
                                 null
                             }
@@ -2664,31 +2657,13 @@ fun ChatScreen(
                 animationSpec = AgyMotion.effectsDefault(),
                 label = "composer_container_color"
             )
-            val composerBorderWidth by animateDpAsState(
-                targetValue = if (isComposerHighlighted) 1.5.dp else 0.dp,
-                animationSpec = AgyMotion.spatialFast(),
-                label = "composer_border_width"
-            )
-            val composerBorderColor by animateColorAsState(
-                targetValue = when {
-                    isRecordingVoice -> MaterialTheme.colorScheme.error
-                    isVoiceDictating -> MaterialTheme.colorScheme.tertiary
-                    else -> MaterialTheme.colorScheme.primary
-                },
-                animationSpec = AgyMotion.effectsFast(),
-                label = "composer_border_color"
-            )
             Surface(
                 shape = composerShape,
                 color = composerContainerColor,
                 contentColor = MaterialTheme.colorScheme.onSurface,
                 tonalElevation = 0.dp,
                 shadowElevation = 0.dp,
-                border = if (composerBorderWidth > 0.dp) {
-                    BorderStroke(composerBorderWidth, composerBorderColor)
-                } else {
-                    null
-                },
+                border = null,
                 modifier = Modifier
                     .fillMaxWidth()
                     .animateContentSize(animationSpec = AgyMotion.spatialDefault())
@@ -3187,82 +3162,6 @@ fun ChatScreen(
                                                 tint = commandsIconTint,
                                                 modifier = Modifier.size(20.dp)
                                             )
-                                        }
-                                    }
-                                }
-                            }
-
-                            // To-Do Checklist Extractor Button
-                            if (onImportExtractedTodos != null) {
-                                val canExtract = messages.isNotEmpty()
-                                val extractContainerColor by animateColorAsState(
-                                    targetValue = if (isExtractingTodos) {
-                                        MaterialTheme.colorScheme.primaryContainer
-                                    } else {
-                                        Color.Transparent
-                                    },
-                                    animationSpec = AgyMotion.effectsFast(),
-                                    label = "todo_extractor_bg"
-                                )
-                                val extractTint by animateColorAsState(
-                                    targetValue = when {
-                                        isExtractingTodos -> MaterialTheme.colorScheme.onPrimaryContainer
-                                        canExtract -> MaterialTheme.colorScheme.onSurfaceVariant
-                                        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-                                    },
-                                    animationSpec = AgyMotion.effectsFast(),
-                                    label = "todo_extractor_tint"
-                                )
-                                val extractFadeSpec = AgyMotion.effectsFastSpec<Float>(reducedMotion)
-                                IconButton(
-                                    onClick = { triggerExtractTodos() },
-                                    enabled = canExtract && !isExtractingTodos,
-                                    colors = IconButtonDefaults.iconButtonColors(
-                                        containerColor = Color.Transparent,
-                                        disabledContainerColor = Color.Transparent
-                                    ),
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .semantics {
-                                            contentDescription = if (isExtractingTodos) {
-                                                "Extracting To-Dos from chat"
-                                            } else {
-                                                "Extract To-Dos from chat"
-                                            }
-                                        }
-                                ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = extractContainerColor,
-                                        modifier = Modifier.size(40.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            AnimatedContent(
-                                                targetState = isExtractingTodos,
-                                                transitionSpec = {
-                                                    if (reducedMotion) {
-                                                        fadeIn(tween(100)) togetherWith fadeOut(tween(100))
-                                                    } else {
-                                                        fadeIn(extractFadeSpec) togetherWith fadeOut(extractFadeSpec)
-                                                    }
-                                                },
-                                                label = "todo_extractor_icon"
-                                            ) { extracting ->
-                                                if (extracting) {
-                                                    LoadingMorphIndicator(
-                                                        size = 18.dp,
-                                                        color = extractTint,
-                                                        contentDescription = null
-                                                    )
-                                                } else {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.Checklist,
-                                                        contentDescription = null,
-                                                        tint = extractTint,
-                                                        modifier = Modifier.size(22.dp)
-                                                    )
-                                                }
-                                            }
                                         }
                                     }
                                 }
@@ -3882,6 +3781,7 @@ fun ChatScreen(
             onDismissRequest = {
                 extractTodosJob?.cancel()
                 extractTodosJob = null
+                isExtractingTodos = false
                 showExtractTodosSheet = false
             },
             sheetState = extractSheetState
@@ -3898,7 +3798,7 @@ fun ChatScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "Extract To-Dos from Chat",
+                    text = if (extractTodosFromParagraph) "Extract To-Dos" else "Extract To-Dos from Chat",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -3914,7 +3814,11 @@ fun ChatScreen(
                         ) {
                             LoadingMorphIndicator(size = 20.dp, contentDescription = null)
                             Text(
-                                text = "Analyzing conversation for actionable tasks...",
+                                text = if (extractTodosFromParagraph) {
+                                    "Analyzing response for actionable tasks..."
+                                } else {
+                                    "Analyzing conversation for actionable tasks..."
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -3939,7 +3843,11 @@ fun ChatScreen(
                     }
                     extractedCandidates.isEmpty() -> {
                         Text(
-                            text = "No actionable tasks found in this conversation.",
+                            text = if (extractTodosFromParagraph) {
+                                "No actionable tasks found in this response."
+                            } else {
+                                "No actionable tasks found in this conversation."
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

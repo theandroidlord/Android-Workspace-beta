@@ -1,5 +1,6 @@
 package com.androidworkspace
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -10,6 +11,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -17,6 +20,8 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,9 +39,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -80,16 +87,23 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
@@ -98,9 +112,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.androidworkspace.service.AgySessionService
 import com.androidworkspace.service.AppSettings
+import com.androidworkspace.service.voice.LiveVoiceRuntimeBridge
 import com.androidworkspace.ui.chat.ChatScreen
 import com.androidworkspace.ui.chat.ChatViewModel
 import com.androidworkspace.ui.chat.LiveVoiceOverlay
@@ -127,6 +143,8 @@ import com.androidworkspace.ui.todo.TodoPriority
 import com.androidworkspace.ui.todo.TodoScreen
 import com.androidworkspace.ui.todo.TodoViewModel
 import kotlinx.coroutines.launch
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 enum class AppTab(val title: String, val icon: ImageVector) {
     CHAT("Chat", Icons.Default.Forum),
@@ -151,7 +169,7 @@ class MainActivity : ComponentActivity() {
 
         // Parse widget deep links before ViewModels initialize so cold-start workspace switches
         // take effect before StreamJsonManager boots its initial session.
-        val isFromHistory = (intent?.flags ?: 0) and android.content.Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        val isFromHistory = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
         if (savedInstanceState == null && !isFromHistory) {
             com.androidworkspace.widget.WidgetDeepLinkRouter.enqueueFromIntent(intent)
         }
@@ -160,6 +178,7 @@ class MainActivity : ComponentActivity() {
             AppSettings.getInstance(this).setActiveWorkspace(initialReq.path)
             AppSettings.getInstance(this).setTargetConversation(null)
         }
+        handleVoiceOverlayIntent(intent)
 
         // Start foreground execution service safely without crashing on Android 12+ background restrictions (BUG-017)
         try {
@@ -208,10 +227,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onNewIntent(intent: android.content.Intent) {
+    override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         com.androidworkspace.widget.WidgetDeepLinkRouter.enqueueFromIntent(intent)
+        handleVoiceOverlayIntent(intent)
+    }
+
+    private fun handleVoiceOverlayIntent(intent: Intent?) {
+        if (intent == null) return
+        val isFromHistory = (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+        if (!isFromHistory && intent.getBooleanExtra(LiveVoiceRuntimeBridge.EXTRA_EXPAND_LIVE_VOICE, false)) {
+            intent.removeExtra(LiveVoiceRuntimeBridge.EXTRA_EXPAND_LIVE_VOICE)
+            chatViewModel.expandLiveVoice()
+        }
     }
 }
 
@@ -787,29 +816,123 @@ fun MainAppScaffold(
         val overlayFadeSpec = AgyMotion.effectsDefaultSpec<Float>(overlayReducedMotion)
         val overlaySlideSpec = AgyMotion.spatialDefaultSpec<IntOffset>(overlayReducedMotion)
 
-        AnimatedVisibility(
-            visible = liveVoiceState.isActive && liveVoiceState.isMinimized && (showEngineHub || selectedTabIndex != AppTab.CHAT.ordinal),
-            enter = if (overlayReducedMotion) EnterTransition.None else {
-                fadeIn(overlayFadeSpec) + slideInVertically(animationSpec = overlaySlideSpec) { it / 4 }
-            },
-            exit = if (overlayReducedMotion) ExitTransition.None else {
-                fadeOut(overlayFadeSpec) + slideOutVertically(animationSpec = overlaySlideSpec) { it / 4 }
-            },
+        var pillBoundsSize by remember { mutableStateOf(IntSize.Zero) }
+        var pillSize by remember { mutableStateOf(IntSize.Zero) }
+        var pillCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+        var pillOffsetX by remember { mutableFloatStateOf(0f) }
+        var pillOffsetY by remember { mutableFloatStateOf(0f) }
+        var isDraggingPill by remember { mutableStateOf(false) }
+
+        val minPillOffsetX = -(pillBoundsSize.width - pillSize.width).coerceAtLeast(0).toFloat()
+        val minPillOffsetY = -(pillBoundsSize.height - pillSize.height).coerceAtLeast(0).toFloat()
+        val currentMinOffsetX by rememberUpdatedState(minPillOffsetX)
+        val currentMinOffsetY by rememberUpdatedState(minPillOffsetY)
+
+        LaunchedEffect(liveVoiceState.isActive) {
+            if (!liveVoiceState.isActive) {
+                pillOffsetX = 0f
+                pillOffsetY = 0f
+            }
+        }
+        LaunchedEffect(minPillOffsetX, minPillOffsetY) {
+            pillOffsetX = pillOffsetX.coerceIn(minPillOffsetX, 0f)
+            pillOffsetY = pillOffsetY.coerceIn(minPillOffsetY, 0f)
+        }
+
+        val animatedPillOffsetX by animateFloatAsState(
+            targetValue = pillOffsetX,
+            animationSpec = if (isDraggingPill || overlayReducedMotion) snap() else AgyMotion.spatialFast(),
+            label = "floating_voice_pill_offset_x"
+        )
+        val animatedPillOffsetY by animateFloatAsState(
+            targetValue = pillOffsetY,
+            animationSpec = if (isDraggingPill || overlayReducedMotion) snap() else AgyMotion.spatialFast(),
+            label = "floating_voice_pill_offset_y"
+        )
+
+        Box(
             modifier = Modifier
-                .align(Alignment.BottomEnd)
+                .fillMaxSize()
                 .windowInsetsPadding(
-                    WindowInsets.navigationBars
+                    WindowInsets.systemBars
                         .union(WindowInsets.displayCutout)
                         .union(WindowInsets.ime)
                 )
-                .padding(end = 16.dp, bottom = 16.dp)
+                .padding(16.dp)
+                .onSizeChanged { pillBoundsSize = it }
         ) {
-            MinimizedVoiceFloatingPill(
-                state = liveVoiceState,
-                onExpand = { chatViewModel.expandLiveVoice() },
-                onToggleMute = { chatViewModel.toggleLiveVoiceMute() },
-                onEndSession = { chatViewModel.stopLiveVoice() }
-            )
+            AnimatedVisibility(
+                visible = liveVoiceState.isActive && liveVoiceState.isMinimized && (showEngineHub || selectedTabIndex != AppTab.CHAT.ordinal),
+                enter = if (overlayReducedMotion) EnterTransition.None else {
+                    fadeIn(overlayFadeSpec) + slideInVertically(animationSpec = overlaySlideSpec) { it / 4 }
+                },
+                exit = if (overlayReducedMotion) ExitTransition.None else {
+                    fadeOut(overlayFadeSpec) + slideOutVertically(animationSpec = overlaySlideSpec) { it / 4 }
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .offset {
+                        IntOffset(
+                            animatedPillOffsetX.roundToInt(),
+                            animatedPillOffsetY.roundToInt()
+                        )
+                    }
+            ) {
+                MinimizedVoiceFloatingPill(
+                    state = liveVoiceState,
+                    onExpand = { chatViewModel.expandLiveVoice() },
+                    onToggleMute = { chatViewModel.toggleLiveVoiceMute() },
+                    onEndSession = { chatViewModel.stopLiveVoice() },
+                    modifier = Modifier
+                        .onGloballyPositioned { pillCoords = it }
+                        .onSizeChanged { pillSize = it }
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(
+                                    requireUnconsumed = false,
+                                    pass = PointerEventPass.Initial
+                                )
+                                val startRootPos = pillCoords?.localToRoot(down.position) ?: down.position
+                                var lastRootPos = startRootPos
+                                var dragging = false
+                                val pointerId = down.id
+
+                                try {
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                                        if (!change.pressed) {
+                                            if (dragging) {
+                                                change.consume()
+                                            }
+                                            break
+                                        }
+                                        val currentRootPos = pillCoords?.localToRoot(change.position) ?: change.position
+                                        if (!dragging) {
+                                            val dx = currentRootPos.x - startRootPos.x
+                                            val dy = currentRootPos.y - startRootPos.y
+                                            if (hypot(dx, dy) > viewConfiguration.touchSlop) {
+                                                dragging = true
+                                                isDraggingPill = true
+                                                lastRootPos = currentRootPos
+                                                change.consume()
+                                            }
+                                        } else {
+                                            val stepX = currentRootPos.x - lastRootPos.x
+                                            val stepY = currentRootPos.y - lastRootPos.y
+                                            lastRootPos = currentRootPos
+                                            pillOffsetX = (pillOffsetX + stepX).coerceIn(currentMinOffsetX, 0f)
+                                            pillOffsetY = (pillOffsetY + stepY).coerceIn(currentMinOffsetY, 0f)
+                                            change.consume()
+                                        }
+                                    }
+                                } finally {
+                                    isDraggingPill = false
+                                }
+                            }
+                        }
+                )
+            }
         }
 
         AnimatedVisibility(

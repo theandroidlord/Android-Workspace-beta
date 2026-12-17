@@ -14,6 +14,7 @@ import android.os.Binder
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -25,11 +26,14 @@ import com.androidworkspace.runtime.GlibcSymlinkManager
 import com.androidworkspace.runtime.ProotRunner
 import com.androidworkspace.runtime.PtyNative
 import com.androidworkspace.runtime.PtySession
+import com.androidworkspace.service.voice.LiveVoiceRuntimeBridge
+import com.androidworkspace.service.voice.VoiceSystemOverlayManager
 import com.androidworkspace.ui.terminal.TerminalSessionManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.launch
 import java.io.File
@@ -148,6 +152,7 @@ class AgySessionService : Service() {
 
     private lateinit var glibcManager: GlibcSymlinkManager
     private lateinit var bootstrapper: EnvironmentBootstrapper
+    private var voiceOverlayManager: VoiceSystemOverlayManager? = null
 
     inner class SessionBinder : Binder() {
         fun getService(): AgySessionService = this@AgySessionService
@@ -194,6 +199,24 @@ class AgySessionService : Service() {
                     }
                 } else if (!isStopping) {
                     unregisterInternalSession("chat_stream_session")
+                }
+            }
+        }
+
+        // Host system-wide floating Live Voice pill when voice is active and app is backgrounded
+        voiceOverlayManager = VoiceSystemOverlayManager(this)
+        serviceScope.launch(Dispatchers.Main.immediate) {
+            combine(
+                LiveVoiceRuntimeBridge.voiceState,
+                LiveVoiceRuntimeBridge.isAppInForeground
+            ) { voiceState, isAppInForeground ->
+                voiceState to isAppInForeground
+            }.collect { (voiceState, isAppInForeground) ->
+                val manager = voiceOverlayManager ?: return@collect
+                if (voiceState.isActive && !isAppInForeground && Settings.canDrawOverlays(this@AgySessionService)) {
+                    manager.showOrUpdate(voiceState)
+                } else {
+                    manager.hide()
                 }
             }
         }
@@ -401,6 +424,7 @@ class AgySessionService : Service() {
                 Log.w(TAG, "Error stopping StreamJsonManager: ${e.message}")
             }
 
+            voiceOverlayManager?.hide()
             releaseWakeLockIfIdle()
             stopForeground(STOP_FOREGROUND_REMOVE)
             isForegroundActive = false
@@ -414,6 +438,7 @@ class AgySessionService : Service() {
     private fun checkAndStopIfIdle() {
         if (getTotalSessionCount() == 0) {
             Log.i(TAG, "All sessions finished and service is idle; stopping foreground service")
+            voiceOverlayManager?.hide()
             releaseWakeLockIfIdle()
             stopForeground(STOP_FOREGROUND_REMOVE)
             isForegroundActive = false
@@ -569,6 +594,8 @@ class AgySessionService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         instance = null
+        voiceOverlayManager?.hide()
+        voiceOverlayManager = null
         serviceScope.cancel()
         if (isForegroundActive) {
             try {

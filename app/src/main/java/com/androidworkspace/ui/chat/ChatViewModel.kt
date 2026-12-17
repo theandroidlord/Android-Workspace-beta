@@ -1718,47 +1718,59 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         streamManager.addSystemNotice("Copied $label to clipboard (${textToCopy.length} chars).")
     }
 
-    suspend fun extractTodosFromConversation(): Result<List<ExtractedTodoCandidate>> =
+    suspend fun extractTodosFromConversation(
+        sourceMessageText: String? = null
+    ): Result<List<ExtractedTodoCandidate>> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val convId = streamManager.conversationId.value
-                val exported = if (!convId.isNullOrBlank()) {
-                    runCatching {
-                        ConversationManager(getApplication()).exportTranscriptMarkdown(convId)
-                    }.getOrDefault("")
+                val singleMessageSource = sourceMessageText?.trim()?.takeIf { it.isNotBlank() }
+                val isSingleMessage = singleMessageSource != null
+                val sourceText = if (singleMessageSource != null) {
+                    singleMessageSource
                 } else {
-                    ""
+                    val convId = streamManager.conversationId.value
+                    val exported = if (!convId.isNullOrBlank()) {
+                        runCatching {
+                            ConversationManager(getApplication()).exportTranscriptMarkdown(convId)
+                        }.getOrDefault("")
+                    } else {
+                        ""
+                    }
+
+                    exported.ifBlank {
+                        messages.value.mapNotNull { msg ->
+                            when (msg) {
+                                is ChatMessage.User -> "User:\n${msg.content}"
+                                is ChatMessage.Agent -> if (msg.content.isNotBlank()) "Assistant:\n${msg.content}" else null
+                                is ChatMessage.Btw -> if (msg.answer.isNotBlank()) "Side Q: ${msg.question}\nSide A: ${msg.answer}" else null
+                                else -> null
+                            }
+                        }.joinToString("\n\n")
+                    }.trim()
                 }
 
-                val transcript = exported.ifBlank {
-                    messages.value.mapNotNull { msg ->
-                        when (msg) {
-                            is ChatMessage.User -> "User:\n${msg.content}"
-                            is ChatMessage.Agent -> if (msg.content.isNotBlank()) "Assistant:\n${msg.content}" else null
-                            is ChatMessage.Btw -> if (msg.answer.isNotBlank()) "Side Q: ${msg.question}\nSide A: ${msg.answer}" else null
-                            else -> null
-                        }
-                    }.joinToString("\n\n")
-                }.trim()
-
-                if (transcript.isBlank()) {
+                if (sourceText.isBlank()) {
                     throw IllegalStateException("No conversation messages to extract tasks from.")
                 }
 
-                val boundedTranscript = if (transcript.length > 12_000) {
-                    transcript.takeLast(12_000)
+                val boundedSource = if (sourceText.length > 12_000) {
+                    if (isSingleMessage) sourceText.take(12_000) else sourceText.takeLast(12_000)
                 } else {
-                    transcript
+                    sourceText
                 }
 
                 val prompt = buildString {
-                    appendLine("Extract actionable to-do tasks, follow-ups, or bugfixes from the conversation transcript below.")
+                    if (isSingleMessage) {
+                        appendLine("Extract actionable to-do tasks, follow-ups, or bugfixes from the assistant response below.")
+                    } else {
+                        appendLine("Extract actionable to-do tasks, follow-ups, or bugfixes from the conversation transcript below.")
+                    }
                     appendLine("Return ONLY a JSON array of objects with fields:")
                     appendLine("""[{"title": "short imperative task", "notes": "optional context", "priority": "LOW|MEDIUM|HIGH|URGENT", "category": "GENERAL|CODING|BUGFIX|REVIEW|IDEAS"}]""")
                     appendLine("If there are no actionable tasks, return [].")
                     appendLine()
-                    appendLine("Transcript:")
-                    append(boundedTranscript)
+                    appendLine(if (isSingleMessage) "Response:" else "Transcript:")
+                    append(boundedSource)
                 }
 
                 val wsDir = File(appSettings.activeWorkspace.value).takeIf { it.exists() && it.isDirectory }
