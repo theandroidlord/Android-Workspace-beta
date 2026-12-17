@@ -1164,17 +1164,17 @@ private fun diffLineColors(type: DiffLineType): Triple<Color, Color, String> {
     val isDark = com.androidworkspace.ui.theme.LocalIsDarkTheme.current
     return when (type) {
         DiffLineType.ADDED -> Triple(
-            com.androidworkspace.ui.theme.semanticSuccessContainerColor(isDark).copy(alpha = 0.4f),
+            com.androidworkspace.ui.theme.semanticSuccessContainerColor(isDark).copy(alpha = if (isDark) 0.4f else 0.65f),
             com.androidworkspace.ui.theme.semanticSuccessColor(isDark),
             "+ "
         )
         DiffLineType.REMOVED -> Triple(
-            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f),
+            MaterialTheme.colorScheme.errorContainer.copy(alpha = if (isDark) 0.25f else 0.5f),
             MaterialTheme.colorScheme.error,
             "- "
         )
         DiffLineType.HUNK_HEADER -> Triple(
-            MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.25f),
+            MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = if (isDark) 0.25f else 0.5f),
             MaterialTheme.colorScheme.tertiary,
             ""
         )

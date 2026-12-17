@@ -200,7 +200,7 @@ class WidgetStateStoreTest {
         assertTrue(standard.weeklyRingSize > standard.fiveHourRingSize)
         assertTrue(standard.weeklyRingSize > medium.weeklyRingSize)
         assertTrue(medium.weeklyRingSize > compact.weeklyRingSize)
-        assertTrue(standard.percentFontSp > standard.resetFontSp)
+        assertTrue(standard.resetFontSp > standard.labelFontSp)
     }
 
     @Test
@@ -209,12 +209,21 @@ class WidgetStateStoreTest {
         assertEquals(360f, computeDonutArcAngles(1f, strokePx = 40f, radiusPx = 54f).second)
 
         val (tinyStart, tinySweep) = computeDonutArcAngles(0.05f, strokePx = 40f, radiusPx = 54f)
-        assertTrue(tinyStart > -90f)
-        assertEquals(0.5f, tinySweep)
+        assertEquals(-90f, tinyStart, 0.05f)
+        assertEquals(18f, tinySweep, 0.05f)
 
         val (halfStart, halfSweep) = computeDonutArcAngles(0.5f, strokePx = 40f, radiusPx = 54f)
+        assertEquals(-90f, halfStart, 0.05f)
+        assertEquals(180f, halfSweep, 0.05f)
+
+        val (roundHalfStart, roundHalfSweep) = computeDonutArcAngles(
+            fraction = 0.5f,
+            strokePx = 40f,
+            radiusPx = 54f,
+            roundCaps = true
+        )
         val capDeg = (20f / 54f) * (180f / kotlin.math.PI.toFloat())
-        assertEquals(-90f + capDeg, halfStart, 0.05f)
-        assertEquals(180f - 2f * capDeg, halfSweep, 0.05f)
+        assertEquals(-90f + capDeg, roundHalfStart, 0.05f)
+        assertEquals(180f - 2f * capDeg, roundHalfSweep, 0.05f)
     }
 }

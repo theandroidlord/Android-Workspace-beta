@@ -160,14 +160,14 @@ fun MessageBubble(
                     color = if (isDarkBubble) {
                         MaterialTheme.colorScheme.surfaceContainerHighest
                     } else {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                        MaterialTheme.colorScheme.primaryContainer
                     },
                     border = if (isDarkBubble) {
                         null
                     } else {
                         androidx.compose.foundation.BorderStroke(
                             1.dp,
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
                         )
                     },
                     tonalElevation = 0.dp,
@@ -273,7 +273,7 @@ fun MessageBubble(
                                     .clip(RoundedCornerShape(7.dp))
                                     .background(
                                         if (LocalIsDarkTheme.current) MaterialTheme.colorScheme.surfaceContainerLowest
-                                        else MaterialTheme.colorScheme.inverseSurface
+                                        else MaterialTheme.colorScheme.primary
                                     ),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -1148,7 +1148,10 @@ fun ThinkingAccordionCard(
                         modifier = Modifier
                             .size(20.dp)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(MaterialTheme.colorScheme.inverseSurface),
+                            .background(
+                                if (LocalIsDarkTheme.current) MaterialTheme.colorScheme.surfaceContainerLowest
+                                else MaterialTheme.colorScheme.primary
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Image(

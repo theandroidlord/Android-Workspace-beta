@@ -31,7 +31,7 @@ fun AntigravityLogo(
             .clip(RoundedCornerShape(size * 0.28f))
             .background(
                 if (isDark) MaterialTheme.colorScheme.surfaceContainerLowest
-                else MaterialTheme.colorScheme.inverseSurface
+                else MaterialTheme.colorScheme.primary
             ),
         contentAlignment = Alignment.Center
     ) {

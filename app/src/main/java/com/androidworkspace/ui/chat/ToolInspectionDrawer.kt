@@ -594,9 +594,10 @@ fun EditFileDiffView(
     modifier: Modifier = Modifier
 ) {
     val isDark = LocalIsDarkTheme.current
-    val emeraldBg = semanticSuccessContainerColor(isDark).copy(alpha = 0.25f)
+    val diffBgAlpha = if (isDark) 0.25f else 0.55f
+    val emeraldBg = semanticSuccessContainerColor(isDark).copy(alpha = diffBgAlpha)
     val emeraldText = semanticSuccessColor(isDark)
-    val redBg = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f)
+    val redBg = MaterialTheme.colorScheme.errorContainer.copy(alpha = diffBgAlpha)
     val redText = MaterialTheme.colorScheme.error
 
     Column(modifier = modifier.width(IntrinsicSize.Max)) {
@@ -688,11 +689,12 @@ fun UnifiedDiffOutputView(
         )
     }
     val isDark = LocalIsDarkTheme.current
-    val emeraldBg = semanticSuccessContainerColor(isDark).copy(alpha = 0.25f)
+    val diffBgAlpha = if (isDark) 0.25f else 0.55f
+    val emeraldBg = semanticSuccessContainerColor(isDark).copy(alpha = diffBgAlpha)
     val emeraldText = semanticSuccessColor(isDark)
-    val redBg = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f)
+    val redBg = MaterialTheme.colorScheme.errorContainer.copy(alpha = diffBgAlpha)
     val redText = MaterialTheme.colorScheme.error
-    val chunkBg = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.25f)
+    val chunkBg = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = diffBgAlpha)
     val chunkText = MaterialTheme.colorScheme.tertiary
     val metaText = MaterialTheme.colorScheme.onSurfaceVariant
 

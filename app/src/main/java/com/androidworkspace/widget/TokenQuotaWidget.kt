@@ -444,7 +444,7 @@ internal data class Compact2x2Spec(
     val refreshIconSize: Dp,
     val fiveHourRingSize: Dp,
     val weeklyRingSize: Dp,
-    val percentFontSp: Float,
+    val labelFontSp: Float,
     val resetFontSp: Float,
     val textLineGap: Dp,
     val metricMaxWidthDp: Float
@@ -454,8 +454,8 @@ internal fun resolveCompact2x2Spec(size: DpSize, tokenHeroText: String): Compact
     val len = tokenHeroText.length
     return when {
         size.width >= 146.dp && size.height >= 138.dp -> Compact2x2Spec(
-            outerPadding = 9.dp,
-            topGap = 5.dp,
+            outerPadding = 7.dp,
+            topGap = 3.dp,
             pillRefreshGap = 5.dp,
             pillHorizontalPad = 8.dp,
             logoWidth = 24.dp,
@@ -463,18 +463,18 @@ internal fun resolveCompact2x2Spec(size: DpSize, tokenHeroText: String): Compact
             logoTextGap = 5.dp,
             tokenFontSp = if (len <= 5) 16.5f else 15.0f,
             tokenMaxWidthDp = 52f,
-            refreshButtonSize = 28.dp,
-            refreshIconSize = 15.dp,
-            fiveHourRingSize = 36.dp,
-            weeklyRingSize = 58.dp,
-            percentFontSp = 17.0f,
-            resetFontSp = 12.0f,
+            refreshButtonSize = 26.dp,
+            refreshIconSize = 14.dp,
+            fiveHourRingSize = 44.dp,
+            weeklyRingSize = 64.dp,
+            labelFontSp = 10.0f,
+            resetFontSp = 14.0f,
             textLineGap = 2.dp,
-            metricMaxWidthDp = 60f
+            metricMaxWidthDp = 64f
         )
         size.width >= 126.dp && size.height >= 118.dp -> Compact2x2Spec(
-            outerPadding = 8.dp,
-            topGap = 4.dp,
+            outerPadding = 7.dp,
+            topGap = 3.dp,
             pillRefreshGap = 4.dp,
             pillHorizontalPad = 7.dp,
             logoWidth = 21.dp,
@@ -482,18 +482,18 @@ internal fun resolveCompact2x2Spec(size: DpSize, tokenHeroText: String): Compact
             logoTextGap = 4.dp,
             tokenFontSp = if (len <= 5) 14.0f else 12.5f,
             tokenMaxWidthDp = 42f,
-            refreshButtonSize = 26.dp,
-            refreshIconSize = 14.dp,
-            fiveHourRingSize = 30.dp,
-            weeklyRingSize = 48.dp,
-            percentFontSp = 14.0f,
-            resetFontSp = 10.5f,
-            textLineGap = 2.dp,
-            metricMaxWidthDp = 52f
+            refreshButtonSize = 24.dp,
+            refreshIconSize = 13.dp,
+            fiveHourRingSize = 38.dp,
+            weeklyRingSize = 54.dp,
+            labelFontSp = 8.5f,
+            resetFontSp = 11.5f,
+            textLineGap = 1.5.dp,
+            metricMaxWidthDp = 54f
         )
         else -> Compact2x2Spec(
-            outerPadding = 8.dp,
-            topGap = 4.dp,
+            outerPadding = 6.dp,
+            topGap = 3.dp,
             pillRefreshGap = 4.dp,
             pillHorizontalPad = 6.dp,
             logoWidth = 18.dp,
@@ -505,14 +505,14 @@ internal fun resolveCompact2x2Spec(size: DpSize, tokenHeroText: String): Compact
                 else -> 10.5f
             },
             tokenMaxWidthDp = 33f,
-            refreshButtonSize = 24.dp,
-            refreshIconSize = 13.dp,
-            fiveHourRingSize = 26.dp,
-            weeklyRingSize = 40.dp,
-            percentFontSp = 12.5f,
-            resetFontSp = 9.5f,
-            textLineGap = 1.5.dp,
-            metricMaxWidthDp = 44f
+            refreshButtonSize = 22.dp,
+            refreshIconSize = 12.dp,
+            fiveHourRingSize = 32.dp,
+            weeklyRingSize = 46.dp,
+            labelFontSp = 7.5f,
+            resetFontSp = 10.5f,
+            textLineGap = 1.dp,
+            metricMaxWidthDp = 46f
         )
     }
 }
@@ -591,8 +591,8 @@ private fun Compact2x2WidgetLayout(
         Spacer(GlanceModifier.height(spec.topGap))
 
         // Staggered Diagonal Body:
-        // Left Col  = Smaller 5h Ring (top) + Weekly % & Reset (bottom)
-        // Right Col = 5h % & Reset (top) + Bigger Weekly Ring (bottom)
+        // Left Col  = Smaller 5h Ring (top) + Weekly Reset (bottom)
+        // Right Col = 5h Reset (top) + Bigger Weekly Ring (bottom)
         Row(
             modifier = GlanceModifier
                 .fillMaxWidth()
@@ -607,7 +607,7 @@ private fun Compact2x2WidgetLayout(
                 Box(
                     modifier = GlanceModifier
                         .fillMaxWidth()
-                        .padding(top = 2.dp),
+                        .padding(top = 1.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     CircularDonutQuotaRing(
@@ -617,15 +617,16 @@ private fun Compact2x2WidgetLayout(
                 }
                 Spacer(GlanceModifier.defaultWeight())
                 CompactQuotaTextBlock(
+                    label = "Weekly Reset",
                     metric = weekly,
-                    percentFontSp = spec.percentFontSp,
+                    labelFontSp = spec.labelFontSp,
                     resetFontSp = spec.resetFontSp,
                     lineGap = spec.textLineGap,
                     maxWidthDp = spec.metricMaxWidthDp,
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = GlanceModifier
                         .fillMaxWidth()
-                        .padding(bottom = 2.dp)
+                        .padding(bottom = 1.dp)
                 )
             }
 
@@ -635,8 +636,9 @@ private fun Compact2x2WidgetLayout(
                     .fillMaxHeight()
             ) {
                 CompactQuotaTextBlock(
+                    label = "5H Reset",
                     metric = fiveHour,
-                    percentFontSp = spec.percentFontSp,
+                    labelFontSp = spec.labelFontSp,
                     resetFontSp = spec.resetFontSp,
                     lineGap = spec.textLineGap,
                     maxWidthDp = spec.metricMaxWidthDp,
@@ -662,8 +664,9 @@ private fun Compact2x2WidgetLayout(
 
 @Composable
 private fun CompactQuotaTextBlock(
+    label: String,
     metric: QuotaMetricModel,
-    percentFontSp: Float,
+    labelFontSp: Float,
     resetFontSp: Float,
     lineGap: Dp,
     maxWidthDp: Float,
@@ -680,28 +683,26 @@ private fun CompactQuotaTextBlock(
         horizontalAlignment = horizontalAlignment
     ) {
         WidgetProductSansText(
-            text = metric.percentText,
-            fontSizeSp = percentFontSp,
-            color = metric.activeColor,
+            text = label,
+            fontSizeSp = labelFontSp,
+            color = AgyaWidgetColors.resetLabelInk,
+            fontResId = R.font.product_sans_regular,
+            contentAlignment = textAlign,
+            contentDescription = null,
+            maxWidthDp = maxWidthDp,
+            tightVertical = true
+        )
+        Spacer(GlanceModifier.height(lineGap))
+        WidgetProductSansText(
+            text = metric.resetText.ifEmpty { "--" },
+            fontSizeSp = resetFontSp,
+            color = AgyaWidgetColors.titleInk,
             fontResId = R.font.product_sans_bold,
             contentAlignment = textAlign,
             contentDescription = null,
             maxWidthDp = maxWidthDp,
             tightVertical = true
         )
-        if (metric.resetText.isNotEmpty()) {
-            Spacer(GlanceModifier.height(lineGap))
-            WidgetProductSansText(
-                text = metric.resetText,
-                fontSizeSp = resetFontSp,
-                color = AgyaWidgetColors.titleInk,
-                fontResId = R.font.product_sans_bold,
-                contentAlignment = textAlign,
-                contentDescription = null,
-                maxWidthDp = maxWidthDp,
-                tightVertical = true
-            )
-        }
     }
 }
 
@@ -1094,11 +1095,15 @@ private const val DONUT_STROKE_RATIO = 0.27f
 internal fun computeDonutArcAngles(
     fraction: Float,
     strokePx: Float,
-    radiusPx: Float
+    radiusPx: Float,
+    roundCaps: Boolean = false
 ): Pair<Float, Float> {
     val clamped = fraction.coerceIn(0f, 1f)
     if (clamped <= 0f) return -90f to 0f
     if (clamped >= 0.995f) return -90f to 360f
+    if (!roundCaps) {
+        return -90f to (360f * clamped).coerceAtLeast(0.5f)
+    }
     val capAngleDeg = ((strokePx / 2f) / radiusPx.coerceAtLeast(1f)) * (180f / PI.toFloat())
     val totalSweepDeg = 360f * clamped
     val startAngle = -90f + capAngleDeg
@@ -1146,7 +1151,7 @@ private fun renderDonutCircularActiveMask(
     val canvas = Canvas(bitmap)
     val activePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
+        strokeCap = Paint.Cap.BUTT
         strokeWidth = strokePx
         color = android.graphics.Color.WHITE
     }
@@ -1154,7 +1159,8 @@ private fun renderDonutCircularActiveMask(
     val (startAngle, sweepAngle) = computeDonutArcAngles(
         fraction = clamped,
         strokePx = strokePx,
-        radiusPx = radius
+        radiusPx = radius,
+        roundCaps = false
     )
     if (sweepAngle >= 360f) {
         canvas.drawCircle(center, center, radius, activePaint)

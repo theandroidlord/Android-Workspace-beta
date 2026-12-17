@@ -1116,8 +1116,8 @@ fun ChatScreen(
                 }
             }
     ) {
-        // --- Gemini-Style Centered Top App Bar ---
-        CenterAlignedTopAppBar(
+        // --- Start-Aligned Top App Bar (full remaining width for model selector) ---
+        TopAppBar(
             windowInsets = WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Horizontal),
             navigationIcon = {
                 if (onOpenDrawer != null) {
@@ -1151,9 +1151,13 @@ fun ChatScreen(
                     onClick = { showModelSheet = true },
                     shape = RoundedCornerShape(20.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                    ),
                     modifier = Modifier
+                        .padding(end = 6.dp)
                         .defaultMinSize(minHeight = 48.dp)
-                        .widthIn(max = 196.dp)
                         .semantics(mergeDescendants = true) {
                             role = Role.Button
                             contentDescription = pillDescription
@@ -1163,7 +1167,7 @@ fun ChatScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .animateContentSize(animationSpec = AgyMotion.cardMorphIntSize())
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .padding(start = 10.dp, end = 8.dp, top = 6.dp, bottom = 6.dp)
                     ) {
                         com.androidworkspace.ui.components.EngineLogo(
                             engine = selectedEngine,
@@ -1211,7 +1215,7 @@ fun ChatScreen(
                     }
                 }
             },
-            colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
+            colors = TopAppBarDefaults.topAppBarColors(
                 containerColor = MaterialTheme.colorScheme.surface,
                 titleContentColor = MaterialTheme.colorScheme.onSurface
             ),
@@ -1251,7 +1255,7 @@ fun ChatScreen(
                                 .clip(RoundedCornerShape(11.dp))
                                 .background(
                                     if (LocalIsDarkTheme.current) MaterialTheme.colorScheme.surfaceContainerLowest
-                                    else MaterialTheme.colorScheme.inverseSurface
+                                    else MaterialTheme.colorScheme.primary
                                 )
                                 .border(
                                     width = if (hasEngineBadge) 1.5.dp else 1.dp,

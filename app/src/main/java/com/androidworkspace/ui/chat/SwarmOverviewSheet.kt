@@ -269,7 +269,7 @@ fun SwarmOverviewSheet(
                             .clip(RoundedCornerShape(10.dp))
                             .background(
                                 if (LocalIsDarkTheme.current) MaterialTheme.colorScheme.surfaceContainerLowest
-                                else MaterialTheme.colorScheme.inverseSurface
+                                else MaterialTheme.colorScheme.primary
                             )
                             .border(
                                 1.dp,
@@ -423,7 +423,7 @@ fun SwarmOverviewSheet(
                                             .clip(RoundedCornerShape(16.dp))
                                             .background(
                                                 if (LocalIsDarkTheme.current) MaterialTheme.colorScheme.surfaceContainerLowest
-                                                else MaterialTheme.colorScheme.inverseSurface
+                                                else MaterialTheme.colorScheme.primary
                                             ),
                                         contentAlignment = Alignment.Center
                                     ) {

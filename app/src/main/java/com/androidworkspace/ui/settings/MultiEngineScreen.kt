@@ -225,7 +225,7 @@ fun MultiEngineScreen(
                                 .clip(RoundedCornerShape(9.dp))
                                 .background(
                                     if (LocalIsDarkTheme.current) MaterialTheme.colorScheme.surfaceContainerLowest
-                                    else MaterialTheme.colorScheme.inverseSurface
+                                    else MaterialTheme.colorScheme.primary
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
