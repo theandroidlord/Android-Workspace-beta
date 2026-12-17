@@ -235,13 +235,13 @@ private fun Extended4x2WidgetLayout(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Image(
-                provider = ImageProvider(R.drawable.ic_agya_logo),
+                provider = ImageProvider(R.drawable.ic_widget_aw_mark),
                 contentDescription = "Android WorkSpace",
                 colorFilter = ColorFilter.tint(AgyaWidgetColors.titleInk),
                 contentScale = ContentScale.Fit,
                 modifier = GlanceModifier
-                    .width(22.dp)
-                    .height(14.dp)
+                    .width(28.dp)
+                    .height(16.dp)
             )
             Spacer(GlanceModifier.width(7.dp))
             WidgetProductSansText(
@@ -315,7 +315,7 @@ private fun Extended4x2WidgetLayout(
                     title = "5h Limit",
                     metric = fiveHour,
                     showReset = true,
-                    barWidthDp = 104f,
+                    barWidthDp = 62f,
                     modifier = GlanceModifier
                         .fillMaxWidth()
                         .defaultWeight()
@@ -325,7 +325,7 @@ private fun Extended4x2WidgetLayout(
                     title = "Weekly",
                     metric = weekly,
                     showReset = true,
-                    barWidthDp = 104f,
+                    barWidthDp = 62f,
                     modifier = GlanceModifier
                         .fillMaxWidth()
                         .defaultWeight()
@@ -356,13 +356,13 @@ private fun Medium3x2WidgetLayout(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Image(
-                provider = ImageProvider(R.drawable.ic_agya_logo),
+                provider = ImageProvider(R.drawable.ic_widget_aw_mark),
                 contentDescription = "Android WorkSpace",
                 colorFilter = ColorFilter.tint(AgyaWidgetColors.titleInk),
                 contentScale = ContentScale.Fit,
                 modifier = GlanceModifier
-                    .width(19.dp)
-                    .height(12.dp)
+                    .width(24.dp)
+                    .height(14.dp)
             )
             Spacer(GlanceModifier.width(5.dp))
             WidgetProductSansText(
@@ -411,7 +411,7 @@ private fun Medium3x2WidgetLayout(
                 title = "5h Limit",
                 metric = fiveHour,
                 showReset = false,
-                barWidthDp = 136f,
+                barWidthDp = 100f,
                 modifier = GlanceModifier
                     .fillMaxWidth()
                     .defaultWeight()
@@ -421,7 +421,7 @@ private fun Medium3x2WidgetLayout(
                 title = "Weekly",
                 metric = weekly,
                 showReset = false,
-                barWidthDp = 136f,
+                barWidthDp = 100f,
                 modifier = GlanceModifier
                     .fillMaxWidth()
                     .defaultWeight()
@@ -799,7 +799,7 @@ private fun LinearWavyQuotaCard(
                 Box(
                     modifier = GlanceModifier
                         .defaultWeight()
-                        .height(14.dp),
+                        .height(LINEAR_HEIGHT_DP.dp),
                     contentAlignment = Alignment.CenterStart
                 ) {
                     if (trackMask != null) {
@@ -810,7 +810,7 @@ private fun LinearWavyQuotaCard(
                             contentScale = ContentScale.FillBounds,
                             modifier = GlanceModifier
                                 .fillMaxWidth()
-                                .height(14.dp)
+                                .height(LINEAR_HEIGHT_DP.dp)
                         )
                     }
                     if (activeMask != null) {
@@ -821,7 +821,7 @@ private fun LinearWavyQuotaCard(
                             contentScale = ContentScale.FillBounds,
                             modifier = GlanceModifier
                                 .fillMaxWidth()
-                                .height(14.dp)
+                                .height(LINEAR_HEIGHT_DP.dp)
                         )
                     }
                 }
@@ -989,10 +989,10 @@ private fun buildRefreshButtonSpec(
     }
 }
 
-private const val LINEAR_HEIGHT_DP = 14f
+private const val LINEAR_HEIGHT_DP = 16f
 private const val LINEAR_STROKE_DP = 3.1f
 private const val LINEAR_TRACK_STROKE_DP = 2.8f
-private const val LINEAR_DOT_RADIUS_DP = 3.3f
+private const val LINEAR_DOT_RADIUS_DP = 4.0f
 private const val LINEAR_AMPLITUDE_DP = 2.4f
 private const val LINEAR_WAVELENGTH_DP = 17.5f
 

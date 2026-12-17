@@ -44,6 +44,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -129,12 +131,26 @@ import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Architecture
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -197,6 +213,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -2349,7 +2366,7 @@ fun ChatScreen(
                         },
                         leadingIcon = {
                             Icon(
-                                imageVector = Icons.Default.Bolt,
+                                imageVector = Icons.Rounded.Bolt,
                                 contentDescription = null,
                                 modifier = Modifier.size(AssistChipDefaults.IconSize)
                             )
@@ -2377,7 +2394,7 @@ fun ChatScreen(
                         },
                         leadingIcon = {
                             Icon(
-                                imageVector = Icons.Default.Check,
+                                imageVector = Icons.Rounded.Check,
                                 contentDescription = null,
                                 modifier = Modifier.size(AssistChipDefaults.IconSize)
                             )
@@ -2405,7 +2422,7 @@ fun ChatScreen(
                         },
                         leadingIcon = {
                             Icon(
-                                imageVector = Icons.Default.Info,
+                                imageVector = Icons.Rounded.Info,
                                 contentDescription = null,
                                 modifier = Modifier.size(AssistChipDefaults.IconSize)
                             )
@@ -2558,7 +2575,7 @@ fun ChatScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Schedule,
+                                imageVector = Icons.Rounded.Schedule,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(18.dp)
@@ -2578,7 +2595,7 @@ fun ChatScreen(
                                 Text("Clear all")
                             }
                             Icon(
-                                imageVector = if (isQueueExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                imageVector = if (isQueueExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                                 contentDescription = if (isQueueExpanded) "Collapse queue" else "Expand queue",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -2616,7 +2633,7 @@ fun ChatScreen(
                                             modifier = Modifier.size(48.dp)
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Default.Close,
+                                                imageVector = Icons.Rounded.Close,
                                                 contentDescription = "Cancel queued prompt",
                                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.size(18.dp)
@@ -2633,33 +2650,36 @@ fun ChatScreen(
             // Unified Gemini-Style Two-Tier Composer Surface
             val isDarkComposer = com.androidworkspace.ui.theme.LocalIsDarkTheme.current
             val isVoiceDock = liveVoiceState.isActive && liveVoiceState.isMinimized
+            var isComposerFocused by remember { mutableStateOf(false) }
             val composerColorSpec = AgyMotion.effectsDefaultSpec<Color>(reducedMotion)
             val composerSurfaceColor by animateColorAsState(
-                targetValue = when {
-                    isDarkComposer -> MaterialTheme.colorScheme.surfaceContainerHigh
-                    isVoiceDock -> MaterialTheme.colorScheme.surfaceContainerLow
-                    else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                targetValue = if (isVoiceDock) {
+                    MaterialTheme.colorScheme.surfaceContainerLow
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
                 },
                 animationSpec = composerColorSpec,
                 label = "composer_surface_color"
             )
             val composerBorderColor by animateColorAsState(
                 targetValue = when {
-                    isGenerating || isVoiceDictating -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                    isGenerating || isVoiceDictating -> MaterialTheme.colorScheme.primary.copy(alpha = 0.70f)
+                    isComposerFocused -> MaterialTheme.colorScheme.primary.copy(alpha = 0.48f)
                     isVoiceDock -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                    else -> Color.Transparent
+                    else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDarkComposer) 0.22f else 0.30f)
                 },
                 animationSpec = composerColorSpec,
                 label = "composer_border_color"
             )
+            val composerBorderWidth by animateDpAsState(
+                targetValue = if (isComposerFocused || isGenerating || isVoiceDictating) 1.5.dp else 1.dp,
+                animationSpec = AgyMotion.spatialFast(),
+                label = "composer_border_width"
+            )
             Surface(
                 shape = RoundedCornerShape(28.dp),
                 color = composerSurfaceColor,
-                border = if (composerBorderColor == Color.Transparent) {
-                    null
-                } else {
-                    BorderStroke(1.dp, composerBorderColor)
-                },
+                border = BorderStroke(composerBorderWidth, composerBorderColor),
                 shadowElevation = 0.dp,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2726,7 +2746,7 @@ fun ChatScreen(
                             modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Delete,
+                                imageVector = Icons.Rounded.DeleteOutline,
                                 contentDescription = "Cancel recording",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp)
@@ -2743,7 +2763,7 @@ fun ChatScreen(
                             modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Check,
+                                imageVector = Icons.Rounded.Check,
                                 contentDescription = "Finish recording",
                                 modifier = Modifier.size(18.dp)
                             )
@@ -2754,7 +2774,7 @@ fun ChatScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .animateContentSize(animationSpec = AgyMotion.cardMorphIntSize())
-                            .padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 2.dp)
+                            .padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 6.dp)
                     ) {
                         // Top Tier: Inline Quote & Attachment Previews
                         AnimatedVisibility(
@@ -2766,6 +2786,7 @@ fun ChatScreen(
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 6.dp, vertical = 4.dp)
@@ -2795,7 +2816,7 @@ fun ChatScreen(
                                         modifier = Modifier.size(48.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Default.Close,
+                                            imageVector = Icons.Rounded.Close,
                                             contentDescription = "Remove quoted passage",
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.size(18.dp)
@@ -2813,6 +2834,7 @@ fun ChatScreen(
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 6.dp, vertical = 4.dp)
@@ -2840,7 +2862,7 @@ fun ChatScreen(
                                         )
                                     } else {
                                         Icon(
-                                            imageVector = Icons.Default.Image,
+                                            imageVector = Icons.Rounded.Image,
                                             contentDescription = "Attached image preview",
                                             tint = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(20.dp)
@@ -2868,7 +2890,7 @@ fun ChatScreen(
                                         modifier = Modifier.size(48.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Default.Close,
+                                            imageVector = Icons.Rounded.Close,
                                             contentDescription = "Remove attached image",
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.size(18.dp)
@@ -2890,6 +2912,7 @@ fun ChatScreen(
                                 Surface(
                                     shape = RoundedCornerShape(16.dp),
                                     color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 6.dp, vertical = 4.dp)
@@ -2899,7 +2922,7 @@ fun ChatScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Default.Audiotrack,
+                                            imageVector = Icons.Rounded.Audiotrack,
                                             contentDescription = "Recorded Audio",
                                             tint = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(18.dp)
@@ -2917,7 +2940,7 @@ fun ChatScreen(
                                             modifier = Modifier.size(48.dp)
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Default.PlayArrow,
+                                                imageVector = Icons.Rounded.PlayArrow,
                                                 contentDescription = "Play recording",
                                                 tint = MaterialTheme.colorScheme.primary,
                                                 modifier = Modifier.size(18.dp)
@@ -2937,7 +2960,7 @@ fun ChatScreen(
                                             modifier = Modifier.size(48.dp)
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Default.Close,
+                                                imageVector = Icons.Rounded.Close,
                                                 contentDescription = "Remove recording",
                                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.size(18.dp)
@@ -2973,7 +2996,7 @@ fun ChatScreen(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .defaultMinSize(minHeight = 40.dp),
+                                        .defaultMinSize(minHeight = 44.dp),
                                     contentAlignment = Alignment.CenterStart
                                 ) {
                                     if (inputText.text.isEmpty()) {
@@ -2993,8 +3016,9 @@ fun ChatScreen(
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 4.dp)
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
                                 .focusRequester(composerFocusRequester)
+                                .onFocusChanged { isComposerFocused = it.isFocused }
                                 .semantics {
                                     contentDescription = "Message prompt"
                                 }
@@ -3027,7 +3051,7 @@ fun ChatScreen(
                             scaleIn(initialScale = 0.82f, animationSpec = AgyMotion.quickBounce())
                         val toolbarExit = fadeOut(AgyMotion.subtleFadeSpec()) +
                             shrinkHorizontally(AgyMotion.cardMorphIntSize()) +
-                            scaleOut(targetScale = 0.82f)
+                            scaleOut(targetScale = 0.82f, animationSpec = AgyMotion.effectsFast())
 
                         Row(
                             modifier = Modifier
@@ -3036,15 +3060,29 @@ fun ChatScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             // '+' Attach Image (disabled when voice note is attached)
+                            val attachInteractionSource = remember { MutableInteractionSource() }
+                            val isAttachPressed by attachInteractionSource.collectIsPressedAsState()
+                            val attachScale by animateFloatAsState(
+                                targetValue = if (isAttachPressed && !reducedMotion) 0.90f else 1f,
+                                animationSpec = AgyMotion.buttonSquish(),
+                                label = "attach_press_scale"
+                            )
                             IconButton(
                                 onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     val request = androidx.activity.result.PickVisualMediaRequest.Builder()
                                         .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                         .build()
                                     photoPickerLauncher.launch(request)
                                 },
                                 enabled = attachedAudioPath == null,
-                                modifier = Modifier.size(48.dp)
+                                interactionSource = attachInteractionSource,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .graphicsLayer {
+                                        scaleX = attachScale
+                                        scaleY = attachScale
+                                    }
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Add,
@@ -3054,7 +3092,7 @@ fun ChatScreen(
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
                                     },
-                                    modifier = Modifier.size(26.dp)
+                                    modifier = Modifier.size(24.dp)
                                 )
                             }
 
@@ -3065,9 +3103,23 @@ fun ChatScreen(
                                 exit = toolbarExit
                             ) {
                                 val starScale by animateFloatAsState(
-                                    targetValue = if (showQuickTools) 1.08f else 1f,
+                                    targetValue = if (showQuickTools && !reducedMotion) 1.08f else 1f,
                                     animationSpec = AgyMotion.buttonSquish(),
                                     label = "quick_tools_star_scale"
+                                )
+                                val starRotation by animateFloatAsState(
+                                    targetValue = if (showQuickTools && !reducedMotion) 18f else 0f,
+                                    animationSpec = AgyMotion.quickBounce(),
+                                    label = "quick_tools_star_rotation"
+                                )
+                                val starContainerColor by animateColorAsState(
+                                    targetValue = if (showQuickTools) {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                    } else {
+                                        Color.Transparent
+                                    },
+                                    animationSpec = AgyMotion.effectsFast(),
+                                    label = "quick_tools_star_bg"
                                 )
                                 val starTint by animateColorAsState(
                                     targetValue = if (showQuickTools) {
@@ -3075,12 +3127,15 @@ fun ChatScreen(
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant
                                     },
-                                    animationSpec = AgyMotion.specOrSnap(tween<Color>(200), reducedMotion),
+                                    animationSpec = AgyMotion.effectsFast(),
                                     label = "quick_tools_star_tint"
                                 )
                                 IconToggleButton(
                                     checked = showQuickTools,
-                                    onCheckedChange = { showQuickTools = it },
+                                    onCheckedChange = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        showQuickTools = it
+                                    },
                                     modifier = Modifier
                                         .size(48.dp)
                                         .graphicsLayer {
@@ -3088,12 +3143,24 @@ fun ChatScreen(
                                             scaleY = starScale
                                         }
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.AutoAwesome,
-                                        contentDescription = "Quick swarm & slash commands",
-                                        tint = starTint,
-                                        modifier = Modifier.size(22.dp)
-                                    )
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = starContainerColor,
+                                        modifier = Modifier.size(38.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.AutoAwesome,
+                                                contentDescription = "Quick swarm & slash commands",
+                                                tint = starTint,
+                                                modifier = Modifier
+                                                    .size(22.dp)
+                                                    .graphicsLayer {
+                                                        rotationZ = starRotation
+                                                    }
+                                            )
+                                        }
+                                    }
                                 }
                             }
 
@@ -3109,18 +3176,44 @@ fun ChatScreen(
                                     "plan" -> "Plan"
                                     else -> "Default"
                                 }
+                                val modeIcon = when (executionMode) {
+                                    "accept-edits" -> Icons.Rounded.Edit
+                                    "auto" -> Icons.Rounded.Bolt
+                                    "plan" -> Icons.Rounded.Architecture
+                                    else -> Icons.Rounded.Tune
+                                }
+                                val modeFadeSpec = AgyMotion.effectsFast<Float>()
                                 FilterChip(
                                     selected = executionMode.isNotEmpty(),
                                     onClick = {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         viewModel.cycleExecutionMode()
                                     },
-                                    label = {
-                                        Text(
-                                            text = modeLabel,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            maxLines = 1
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = modeIcon,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
                                         )
+                                    },
+                                    label = {
+                                        AnimatedContent(
+                                            targetState = modeLabel,
+                                            transitionSpec = {
+                                                if (reducedMotion) {
+                                                    EnterTransition.None togetherWith ExitTransition.None
+                                                } else {
+                                                    fadeIn(modeFadeSpec) togetherWith fadeOut(modeFadeSpec)
+                                                }
+                                            },
+                                            label = "execution_mode_label"
+                                        ) { labelText ->
+                                            Text(
+                                                text = labelText,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                maxLines = 1
+                                            )
+                                        }
                                     },
                                     modifier = Modifier
                                         .padding(horizontal = 4.dp)
@@ -3227,16 +3320,31 @@ fun ChatScreen(
                                 enter = toolbarEnter,
                                 exit = toolbarExit
                             ) {
+                                val stopInteractionSource = remember { MutableInteractionSource() }
+                                val isStopPressed by stopInteractionSource.collectIsPressedAsState()
+                                val stopScale by animateFloatAsState(
+                                    targetValue = if (isStopPressed && !reducedMotion) 0.90f else 1f,
+                                    animationSpec = AgyMotion.buttonSquish(),
+                                    label = "adjacent_stop_scale"
+                                )
                                 FilledIconButton(
-                                    onClick = { viewModel.stopGeneration() },
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        viewModel.stopGeneration()
+                                    },
                                     shape = RoundedCornerShape(12.dp),
                                     colors = IconButtonDefaults.filledIconButtonColors(
                                         containerColor = MaterialTheme.colorScheme.secondaryContainer,
                                         contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                                     ),
+                                    interactionSource = stopInteractionSource,
                                     modifier = Modifier
                                         .padding(end = 6.dp)
                                         .size(48.dp)
+                                        .graphicsLayer {
+                                            scaleX = stopScale
+                                            scaleY = stopScale
+                                        }
                                 ) {
                                     Box(
                                         contentAlignment = Alignment.Center,
@@ -3263,11 +3371,26 @@ fun ChatScreen(
                                 enter = toolbarEnter,
                                 exit = toolbarExit
                             ) {
+                                val micInteractionSource = remember { MutableInteractionSource() }
+                                val isMicPressed by micInteractionSource.collectIsPressedAsState()
+                                val micScale by animateFloatAsState(
+                                    targetValue = if (isMicPressed && !reducedMotion) 0.90f else 1f,
+                                    animationSpec = AgyMotion.buttonSquish(),
+                                    label = "mic_press_scale"
+                                )
                                 IconButton(
-                                    onClick = { toggleVoiceInput() },
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        toggleVoiceInput()
+                                    },
+                                    interactionSource = micInteractionSource,
                                     modifier = Modifier
                                         .padding(end = 2.dp)
                                         .size(48.dp)
+                                        .graphicsLayer {
+                                            scaleX = micScale
+                                            scaleY = micScale
+                                        }
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Mic,
@@ -3298,16 +3421,10 @@ fun ChatScreen(
                                     ComposerActionMode.SEND,
                                     ComposerActionMode.LIVE_VOICE -> 24.dp
                                 },
-                                animationSpec = AgyMotion.specOrSnap(
-                                    spring<Dp>(
-                                        dampingRatio = 0.60f,
-                                        stiffness = Spring.StiffnessHigh
-                                    ),
-                                    reducedMotion
-                                ),
+                                animationSpec = AgyMotion.spatialFast(),
                                 label = "composer_action_corner"
                             )
-                            val actionColorSpec = AgyMotion.specOrSnap(tween<Color>(200), reducedMotion)
+                            val actionColorSpec = AgyMotion.effectsFast<Color>()
                             val actionContainerColor by animateColorAsState(
                                 targetValue = when {
                                     actionMode == ComposerActionMode.STOP_GENERATING -> MaterialTheme.colorScheme.secondaryContainer
@@ -3331,8 +3448,11 @@ fun ChatScreen(
                                 label = "composer_action_content"
                             )
 
+                            val actionInteractionSource = remember { MutableInteractionSource() }
+                            val isActionPressed by actionInteractionSource.collectIsPressedAsState()
+                            val baseActionScale = if (actionMode == ComposerActionMode.SEND && hasContent) 1.04f else 1.0f
                             val actionScale by animateFloatAsState(
-                                targetValue = if (actionMode == ComposerActionMode.SEND && hasContent) 1.04f else 1.0f,
+                                targetValue = if (isActionPressed && !reducedMotion) 0.90f else baseActionScale,
                                 animationSpec = AgyMotion.buttonSquish(),
                                 label = "composer_action_scale"
                             )
@@ -3355,6 +3475,7 @@ fun ChatScreen(
                                     disabledContainerColor = actionContainerColor,
                                     disabledContentColor = actionContentColor
                                 ),
+                                interactionSource = actionInteractionSource,
                                 modifier = Modifier
                                     .size(48.dp)
                                     .graphicsLayer {
