@@ -447,7 +447,8 @@ internal data class Compact2x2Spec(
     val labelFontSp: Float,
     val resetFontSp: Float,
     val textLineGap: Dp,
-    val metricMaxWidthDp: Float
+    val metricMaxWidthDp: Float,
+    val fiveHourTextMaxWidthDp: Float
 )
 
 internal fun resolveCompact2x2Spec(size: DpSize, tokenHeroText: String): Compact2x2Spec {
@@ -465,12 +466,13 @@ internal fun resolveCompact2x2Spec(size: DpSize, tokenHeroText: String): Compact
             tokenMaxWidthDp = 52f,
             refreshButtonSize = 26.dp,
             refreshIconSize = 14.dp,
-            fiveHourRingSize = 44.dp,
-            weeklyRingSize = 64.dp,
+            fiveHourRingSize = 52.dp,
+            weeklyRingSize = 86.dp,
             labelFontSp = 10.0f,
-            resetFontSp = 14.0f,
-            textLineGap = 2.dp,
-            metricMaxWidthDp = 64f
+            resetFontSp = 13.5f,
+            textLineGap = 1.5.dp,
+            metricMaxWidthDp = 44f,
+            fiveHourTextMaxWidthDp = 72f
         )
         size.width >= 126.dp && size.height >= 118.dp -> Compact2x2Spec(
             outerPadding = 7.dp,
@@ -484,12 +486,13 @@ internal fun resolveCompact2x2Spec(size: DpSize, tokenHeroText: String): Compact
             tokenMaxWidthDp = 42f,
             refreshButtonSize = 24.dp,
             refreshIconSize = 13.dp,
-            fiveHourRingSize = 38.dp,
-            weeklyRingSize = 54.dp,
+            fiveHourRingSize = 42.dp,
+            weeklyRingSize = 70.dp,
             labelFontSp = 8.5f,
             resetFontSp = 11.5f,
             textLineGap = 1.5.dp,
-            metricMaxWidthDp = 54f
+            metricMaxWidthDp = 40f,
+            fiveHourTextMaxWidthDp = 62f
         )
         else -> Compact2x2Spec(
             outerPadding = 6.dp,
@@ -507,12 +510,13 @@ internal fun resolveCompact2x2Spec(size: DpSize, tokenHeroText: String): Compact
             tokenMaxWidthDp = 33f,
             refreshButtonSize = 22.dp,
             refreshIconSize = 12.dp,
-            fiveHourRingSize = 32.dp,
-            weeklyRingSize = 46.dp,
+            fiveHourRingSize = 36.dp,
+            weeklyRingSize = 60.dp,
             labelFontSp = 7.5f,
-            resetFontSp = 10.5f,
+            resetFontSp = 10.0f,
             textLineGap = 1.dp,
-            metricMaxWidthDp = 46f
+            metricMaxWidthDp = 34f,
+            fiveHourTextMaxWidthDp = 52f
         )
     }
 }
@@ -590,50 +594,33 @@ private fun Compact2x2WidgetLayout(
 
         Spacer(GlanceModifier.height(spec.topGap))
 
-        // Staggered Diagonal Body:
-        // Left Col  = Smaller 5h Ring (top) + Weekly Reset (bottom)
-        // Right Col = 5h Reset (top) + Bigger Weekly Ring (bottom)
-        Row(
+        // Staggered Diagonal Body (unconstrained Box so Weekly ring can span >50% width):
+        // TopStart    = Smaller 5h Ring
+        // TopEnd      = 5h Reset Time
+        // BottomStart = Weekly Reset Time
+        // BottomEnd   = Large Weekly Ring
+        Box(
             modifier = GlanceModifier
                 .fillMaxWidth()
                 .defaultWeight()
         ) {
-            Column(
+            Box(
                 modifier = GlanceModifier
-                    .defaultWeight()
-                    .fillMaxHeight(),
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .fillMaxSize()
+                    .padding(start = 2.dp, top = 2.dp),
+                contentAlignment = Alignment.TopStart
             ) {
-                Box(
-                    modifier = GlanceModifier
-                        .fillMaxWidth()
-                        .padding(top = 1.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularDonutQuotaRing(
-                        metric = fiveHour,
-                        ringSize = spec.fiveHourRingSize
-                    )
-                }
-                Spacer(GlanceModifier.defaultWeight())
-                CompactQuotaTextBlock(
-                    label = "Weekly Reset",
-                    metric = weekly,
-                    labelFontSp = spec.labelFontSp,
-                    resetFontSp = spec.resetFontSp,
-                    lineGap = spec.textLineGap,
-                    maxWidthDp = spec.metricMaxWidthDp,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = GlanceModifier
-                        .fillMaxWidth()
-                        .padding(bottom = 1.dp)
+                CircularDonutQuotaRing(
+                    metric = fiveHour,
+                    ringSize = spec.fiveHourRingSize
                 )
             }
 
-            Column(
+            Box(
                 modifier = GlanceModifier
-                    .defaultWeight()
-                    .fillMaxHeight()
+                    .fillMaxSize()
+                    .padding(top = 4.dp, end = 2.dp),
+                contentAlignment = Alignment.TopEnd
             ) {
                 CompactQuotaTextBlock(
                     label = "5H Reset",
@@ -641,22 +628,36 @@ private fun Compact2x2WidgetLayout(
                     labelFontSp = spec.labelFontSp,
                     resetFontSp = spec.resetFontSp,
                     lineGap = spec.textLineGap,
-                    maxWidthDp = spec.metricMaxWidthDp,
-                    horizontalAlignment = Alignment.Start,
-                    modifier = GlanceModifier
-                        .fillMaxWidth()
-                        .padding(start = 2.dp, top = 1.dp)
+                    maxWidthDp = spec.fiveHourTextMaxWidthDp,
+                    horizontalAlignment = Alignment.End
                 )
-                Spacer(GlanceModifier.defaultWeight())
-                Box(
-                    modifier = GlanceModifier.fillMaxWidth(),
-                    contentAlignment = Alignment.BottomEnd
-                ) {
-                    CircularDonutQuotaRing(
-                        metric = weekly,
-                        ringSize = spec.weeklyRingSize
-                    )
-                }
+            }
+
+            Box(
+                modifier = GlanceModifier
+                    .fillMaxSize()
+                    .padding(start = 2.dp, bottom = 4.dp),
+                contentAlignment = Alignment.BottomStart
+            ) {
+                CompactQuotaTextBlock(
+                    label = "Weekly",
+                    metric = weekly,
+                    labelFontSp = spec.labelFontSp,
+                    resetFontSp = spec.resetFontSp,
+                    lineGap = spec.textLineGap,
+                    maxWidthDp = spec.metricMaxWidthDp,
+                    horizontalAlignment = Alignment.Start
+                )
+            }
+
+            Box(
+                modifier = GlanceModifier.fillMaxSize(),
+                contentAlignment = Alignment.BottomEnd
+            ) {
+                CircularDonutQuotaRing(
+                    metric = weekly,
+                    ringSize = spec.weeklyRingSize
+                )
             }
         }
     }
@@ -673,10 +674,10 @@ private fun CompactQuotaTextBlock(
     horizontalAlignment: Alignment.Horizontal,
     modifier: GlanceModifier = GlanceModifier
 ) {
-    val textAlign = if (horizontalAlignment == Alignment.CenterHorizontally) {
-        Alignment.Center
-    } else {
-        Alignment.CenterStart
+    val textAlign = when (horizontalAlignment) {
+        Alignment.CenterHorizontally -> Alignment.Center
+        Alignment.End -> Alignment.CenterEnd
+        else -> Alignment.CenterStart
     }
     Column(
         modifier = modifier.semantics { contentDescription = metric.semanticDesc },
