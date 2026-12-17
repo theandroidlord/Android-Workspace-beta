@@ -15,6 +15,7 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -211,6 +212,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -2446,34 +2448,45 @@ fun ChatScreen(
                 modifier = Modifier.padding(bottom = 6.dp)
             )
 
+            val isDarkComposer = com.androidworkspace.ui.theme.LocalIsDarkTheme.current
+
             // Expandable Quick Teamwork & Swarm Commands Toolbar (Agya only)
             AnimatedVisibility(
                 visible = !selectedEngine.isExternalCli && showQuickTools,
-                enter = fadeIn(AgyMotion.subtleFadeSpec()) + expandVertically(AgyMotion.cardMorphIntSize()),
-                exit = fadeOut(AgyMotion.subtleFadeSpec()) + shrinkVertically(AgyMotion.cardMorphIntSize())
+                enter = liquidGlassTrayEnter(reducedMotion),
+                exit = liquidGlassTrayExit(reducedMotion)
             ) {
-                SwarmQuickBar(
-                    onCommandClick = { cmd ->
-                        val existing = inputText.text.trimStart()
-                        val nextText = when {
-                            existing.isEmpty() -> cmd
-                            existing.startsWith("/") -> {
-                                val spaceIdx = existing.indexOfFirst { it.isWhitespace() }
-                                val rest = if (spaceIdx >= 0) existing.substring(spaceIdx).trimStart() else ""
-                                if (rest.isNotEmpty()) "${cmd.trim()} $rest" else cmd
+                val quickToolsShape = RoundedCornerShape(16.dp)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 6.dp)
+                        .clip(quickToolsShape)
+                        .background(liquidGlassPillContainer(isDarkComposer))
+                        .border(0.5.dp, liquidGlassPillRim(isDarkComposer), quickToolsShape)
+                ) {
+                    SwarmQuickBar(
+                        onCommandClick = { cmd ->
+                            val existing = inputText.text.trimStart()
+                            val nextText = when {
+                                existing.isEmpty() -> cmd
+                                existing.startsWith("/") -> {
+                                    val spaceIdx = existing.indexOfFirst { it.isWhitespace() }
+                                    val rest = if (spaceIdx >= 0) existing.substring(spaceIdx).trimStart() else ""
+                                    if (rest.isNotEmpty()) "${cmd.trim()} $rest" else cmd
+                                }
+                                else -> "${cmd.trim()} $existing"
                             }
-                            else -> "${cmd.trim()} $existing"
+                            cancelOrClearVoice()
+                            inputText = TextFieldValue(nextText, TextRange(nextText.length))
+                            composerFocusRequester.requestFocus()
+                        },
+                        onOpenSwarmBoard = {
+                            swarmSheetInitialTab = 1
+                            showSwarmSheet = true
                         }
-                        cancelOrClearVoice()
-                        inputText = TextFieldValue(nextText, TextRange(nextText.length))
-                        composerFocusRequester.requestFocus()
-                    },
-                    onOpenSwarmBoard = {
-                        swarmSheetInitialTab = 1
-                        showSwarmSheet = true
-                    },
-                    modifier = Modifier.padding(bottom = 6.dp)
-                )
+                    )
+                }
             }
 
             fun submitComposer() {
@@ -2550,13 +2563,13 @@ fun ChatScreen(
             // Collapsible Queued Prompts Bar
             AnimatedVisibility(
                 visible = queuedPrompts.isNotEmpty(),
-                enter = fadeIn(AgyMotion.subtleFadeSpec()) + expandVertically(AgyMotion.cardMorphIntSize()),
-                exit = fadeOut(AgyMotion.subtleFadeSpec()) + shrinkVertically(AgyMotion.cardMorphIntSize())
+                enter = liquidGlassTrayEnter(reducedMotion),
+                exit = liquidGlassTrayExit(reducedMotion)
             ) {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                    color = liquidGlassPillContainer(isDarkComposer),
+                    border = BorderStroke(0.5.dp, liquidGlassPillRim(isDarkComposer)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 6.dp)
@@ -2647,42 +2660,64 @@ fun ChatScreen(
                 }
             }
 
-            // Unified Gemini-Style Two-Tier Composer Surface
-            val isDarkComposer = com.androidworkspace.ui.theme.LocalIsDarkTheme.current
+            // Unified Liquid Glass Two-Tier Composer Surface
             val isVoiceDock = liveVoiceState.isActive && liveVoiceState.isMinimized
             var isComposerFocused by remember { mutableStateOf(false) }
-            val composerColorSpec = AgyMotion.effectsDefaultSpec<Color>(reducedMotion)
-            val composerSurfaceColor by animateColorAsState(
-                targetValue = if (isVoiceDock) {
-                    MaterialTheme.colorScheme.surfaceContainerLow
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerHigh
-                },
-                animationSpec = composerColorSpec,
-                label = "composer_surface_color"
-            )
-            val composerBorderColor by animateColorAsState(
-                targetValue = when {
-                    isGenerating || isVoiceDictating -> MaterialTheme.colorScheme.primary.copy(alpha = 0.70f)
-                    isComposerFocused -> MaterialTheme.colorScheme.primary.copy(alpha = 0.48f)
-                    isVoiceDock -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                    else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDarkComposer) 0.22f else 0.30f)
-                },
-                animationSpec = composerColorSpec,
-                label = "composer_border_color"
+            val isComposerActive = isGenerating || isVoiceDictating
+            val breathAlpha = if (isComposerActive && !reducedMotion) {
+                val infiniteTransition = rememberInfiniteTransition(label = "composer_breath")
+                infiniteTransition.animateFloat(
+                    initialValue = 0.45f,
+                    targetValue = 1.0f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 1400, easing = FastOutSlowInEasing),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "composer_breath_alpha"
+                ).value
+            } else {
+                0.85f
+            }
+            val composerShape = RoundedCornerShape(28.dp)
+            val composerShadowElevation by animateDpAsState(
+                targetValue = if (isComposerFocused) 12.dp else 8.dp,
+                animationSpec = AgyMotion.spatialFast(),
+                label = "composer_shadow_elevation"
             )
             val composerBorderWidth by animateDpAsState(
-                targetValue = if (isComposerFocused || isGenerating || isVoiceDictating) 1.5.dp else 1.dp,
+                targetValue = if (isComposerFocused || isComposerActive) 1.5.dp else 1.dp,
                 animationSpec = AgyMotion.spatialFast(),
                 label = "composer_border_width"
             )
+            val composerContainerBrush = liquidGlassContainerBrush(
+                isDark = isDarkComposer,
+                isVoiceDock = isVoiceDock,
+                isFocused = isComposerFocused
+            )
+            val composerRimBrush = liquidGlassRimBrush(
+                isDark = isDarkComposer,
+                isFocused = isComposerFocused,
+                isActive = isComposerActive,
+                breathAlpha = breathAlpha
+            )
             Surface(
-                shape = RoundedCornerShape(28.dp),
-                color = composerSurfaceColor,
-                border = BorderStroke(composerBorderWidth, composerBorderColor),
+                shape = composerShape,
+                color = Color.Transparent,
+                contentColor = MaterialTheme.colorScheme.onSurface,
                 shadowElevation = 0.dp,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .shadow(
+                        elevation = composerShadowElevation,
+                        shape = composerShape,
+                        ambientColor = MaterialTheme.colorScheme.primary.copy(
+                            alpha = if (isComposerActive) 0.26f else 0.10f
+                        ),
+                        spotColor = Color.Black.copy(alpha = if (isDarkComposer) 0.45f else 0.16f)
+                    )
+                    .background(brush = composerContainerBrush, shape = composerShape)
+                    .border(width = composerBorderWidth, brush = composerRimBrush, shape = composerShape)
+                    .liquidGlassInnerSheen(isDark = isDarkComposer, shape = composerShape)
                     .animateContentSize(animationSpec = AgyMotion.emphasizedMorph())
             ) {
                 if (liveVoiceState.isActive && liveVoiceState.isMinimized) {
@@ -2779,14 +2814,14 @@ fun ChatScreen(
                         // Top Tier: Inline Quote & Attachment Previews
                         AnimatedVisibility(
                             visible = quotedPassage != null,
-                            enter = fadeIn(AgyMotion.subtleFadeSpec()) + expandVertically(AgyMotion.cardMorphIntSize()),
-                            exit = fadeOut(AgyMotion.subtleFadeSpec()) + shrinkVertically(AgyMotion.cardMorphIntSize())
+                            enter = liquidGlassTrayEnter(reducedMotion),
+                            exit = liquidGlassTrayExit(reducedMotion)
                         ) {
                             val activeQuote = quotedPassage.orEmpty()
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                                color = liquidGlassPillContainer(isDarkComposer),
+                                border = BorderStroke(0.5.dp, liquidGlassPillRim(isDarkComposer)),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 6.dp, vertical = 4.dp)
@@ -2828,13 +2863,13 @@ fun ChatScreen(
 
                         AnimatedVisibility(
                             visible = currentImagePath != null,
-                            enter = fadeIn(AgyMotion.subtleFadeSpec()) + expandVertically(AgyMotion.cardMorphIntSize()),
-                            exit = fadeOut(AgyMotion.subtleFadeSpec()) + shrinkVertically(AgyMotion.cardMorphIntSize())
+                            enter = liquidGlassTrayEnter(reducedMotion),
+                            exit = liquidGlassTrayExit(reducedMotion)
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                                color = liquidGlassPillContainer(isDarkComposer),
+                                border = BorderStroke(0.5.dp, liquidGlassPillRim(isDarkComposer)),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 6.dp, vertical = 4.dp)
@@ -2902,8 +2937,8 @@ fun ChatScreen(
 
                         AnimatedVisibility(
                             visible = attachedAudioPath != null,
-                            enter = fadeIn(AgyMotion.subtleFadeSpec()) + expandVertically(AgyMotion.cardMorphIntSize()),
-                            exit = fadeOut(AgyMotion.subtleFadeSpec()) + shrinkVertically(AgyMotion.cardMorphIntSize())
+                            enter = liquidGlassTrayEnter(reducedMotion),
+                            exit = liquidGlassTrayExit(reducedMotion)
                         ) {
                             val currentAudioPath = attachedAudioPath
                             if (currentAudioPath != null) {
@@ -2911,8 +2946,8 @@ fun ChatScreen(
                                 val durationText = formatAudioDuration(attachedAudioDurationSeconds)
                                 Surface(
                                     shape = RoundedCornerShape(16.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                                    color = liquidGlassPillContainer(isDarkComposer),
+                                    border = BorderStroke(0.5.dp, liquidGlassPillRim(isDarkComposer)),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 6.dp, vertical = 4.dp)
@@ -3060,39 +3095,26 @@ fun ChatScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             // '+' Attach Image (disabled when voice note is attached)
-                            val attachInteractionSource = remember { MutableInteractionSource() }
-                            val isAttachPressed by attachInteractionSource.collectIsPressedAsState()
-                            val attachScale by animateFloatAsState(
-                                targetValue = if (isAttachPressed && !reducedMotion) 0.90f else 1f,
-                                animationSpec = AgyMotion.buttonSquish(),
-                                label = "attach_press_scale"
-                            )
-                            IconButton(
+                            LiquidGlassIconPill(
                                 onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     val request = androidx.activity.result.PickVisualMediaRequest.Builder()
                                         .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                         .build()
                                     photoPickerLauncher.launch(request)
                                 },
+                                isDark = isDarkComposer,
                                 enabled = attachedAudioPath == null,
-                                interactionSource = attachInteractionSource,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .graphicsLayer {
-                                        scaleX = attachScale
-                                        scaleY = attachScale
-                                    }
+                                contentDescription = if (attachedAudioPath == null) "Attach image" else "Remove voice note to attach image"
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Add,
-                                    contentDescription = if (attachedAudioPath == null) "Attach image" else "Remove voice note to attach image",
+                                    contentDescription = null,
                                     tint = if (attachedAudioPath == null) {
                                         MaterialTheme.colorScheme.onSurfaceVariant
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
                                     },
-                                    modifier = Modifier.size(24.dp)
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
 
@@ -3114,9 +3136,9 @@ fun ChatScreen(
                                 )
                                 val starContainerColor by animateColorAsState(
                                     targetValue = if (showQuickTools) {
-                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                        liquidGlassPillContainer(isDarkComposer, isSelected = true)
                                     } else {
-                                        Color.Transparent
+                                        liquidGlassPillContainer(isDarkComposer, isSelected = false)
                                     },
                                     animationSpec = AgyMotion.effectsFast(),
                                     label = "quick_tools_star_bg"
@@ -3130,37 +3152,27 @@ fun ChatScreen(
                                     animationSpec = AgyMotion.effectsFast(),
                                     label = "quick_tools_star_tint"
                                 )
-                                IconToggleButton(
-                                    checked = showQuickTools,
-                                    onCheckedChange = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        showQuickTools = it
-                                    },
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .graphicsLayer {
-                                            scaleX = starScale
-                                            scaleY = starScale
-                                        }
-                                ) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = starContainerColor,
-                                        modifier = Modifier.size(38.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.AutoAwesome,
-                                                contentDescription = "Quick swarm & slash commands",
-                                                tint = starTint,
-                                                modifier = Modifier
-                                                    .size(22.dp)
-                                                    .graphicsLayer {
-                                                        rotationZ = starRotation
-                                                    }
-                                            )
-                                        }
+                                LiquidGlassIconPill(
+                                    onClick = { showQuickTools = !showQuickTools },
+                                    isDark = isDarkComposer,
+                                    isSelected = showQuickTools,
+                                    containerColor = starContainerColor,
+                                    contentDescription = "Quick swarm & slash commands",
+                                    modifier = Modifier.graphicsLayer {
+                                        scaleX = starScale
+                                        scaleY = starScale
                                     }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = starTint,
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .graphicsLayer {
+                                                rotationZ = starRotation
+                                            }
+                                    )
                                 }
                             }
 
@@ -3182,19 +3194,47 @@ fun ChatScreen(
                                     "plan" -> Icons.Rounded.Architecture
                                     else -> Icons.Rounded.Tune
                                 }
-                                val modeFadeSpec = AgyMotion.effectsFast<Float>()
+                                val isModeSelected = executionMode.isNotEmpty()
+                                val modeFadeSpec = AgyMotion.effectsFastSpec<Float>(reducedMotion)
+                                val modeIconSpring = AgyMotion.quickBounce()
                                 FilterChip(
-                                    selected = executionMode.isNotEmpty(),
+                                    selected = isModeSelected,
                                     onClick = {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         viewModel.cycleExecutionMode()
                                     },
+                                    shape = RoundedCornerShape(18.dp),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        containerColor = liquidGlassPillContainer(isDarkComposer, isSelected = false),
+                                        selectedContainerColor = liquidGlassPillContainer(isDarkComposer, isSelected = true),
+                                        labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        selectedLeadingIconColor = MaterialTheme.colorScheme.primary
+                                    ),
+                                    border = BorderStroke(
+                                        width = 0.75.dp,
+                                        brush = liquidGlassPillRim(isDarkComposer, isSelected = isModeSelected)
+                                    ),
                                     leadingIcon = {
-                                        Icon(
-                                            imageVector = modeIcon,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
-                                        )
+                                        AnimatedContent(
+                                            targetState = modeIcon,
+                                            transitionSpec = {
+                                                if (reducedMotion) {
+                                                    EnterTransition.None togetherWith ExitTransition.None
+                                                } else {
+                                                    (fadeIn(modeFadeSpec) + scaleIn(initialScale = 0.80f, animationSpec = modeIconSpring)) togetherWith
+                                                        (fadeOut(modeFadeSpec) + scaleOut(targetScale = 0.80f, animationSpec = modeFadeSpec))
+                                                }
+                                            },
+                                            label = "execution_mode_icon"
+                                        ) { iconVector ->
+                                            Icon(
+                                                imageVector = iconVector,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
                                     },
                                     label = {
                                         AnimatedContent(
@@ -3235,8 +3275,8 @@ fun ChatScreen(
                                 val extractColorSpec = AgyMotion.effectsDefaultSpec<Color>(reducedMotion)
                                 val extractContainerColor by animateColorAsState(
                                     targetValue = when {
-                                        isExtractingTodos -> MaterialTheme.colorScheme.primaryContainer
-                                        canExtract -> MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f)
+                                        isExtractingTodos -> liquidGlassPillContainer(isDarkComposer, isSelected = true)
+                                        canExtract -> liquidGlassPillContainer(isDarkComposer, isSelected = false)
                                         else -> Color.Transparent
                                     },
                                     animationSpec = extractColorSpec,
@@ -3253,56 +3293,45 @@ fun ChatScreen(
                                 )
                                 val extractIconSpring = AgyMotion.quickBounce()
                                 val extractFadeSpec = AgyMotion.effectsFastSpec<Float>(reducedMotion)
-                                IconButton(
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        triggerExtractTodos()
-                                    },
+                                LiquidGlassIconPill(
+                                    onClick = { triggerExtractTodos() },
                                     enabled = canExtract && !isExtractingTodos,
+                                    isDark = isDarkComposer,
+                                    isSelected = isExtractingTodos,
+                                    containerColor = extractContainerColor,
+                                    contentDescription = "Extract To-Dos from chat",
                                     modifier = Modifier
                                         .padding(horizontal = 2.dp)
-                                        .size(48.dp)
                                         .graphicsLayer {
                                             scaleX = extractReadyScale
                                             scaleY = extractReadyScale
                                         }
-                                        .semantics {
-                                            contentDescription = "Extract To-Dos from chat"
-                                        }
                                 ) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = extractContainerColor,
-                                        modifier = Modifier.size(38.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            AnimatedContent(
-                                                targetState = isExtractingTodos,
-                                                transitionSpec = {
-                                                    if (reducedMotion) {
-                                                        EnterTransition.None togetherWith ExitTransition.None
-                                                    } else {
-                                                        (fadeIn(extractFadeSpec) + scaleIn(initialScale = 0.8f, animationSpec = extractIconSpring)) togetherWith
-                                                            (fadeOut(extractFadeSpec) + scaleOut(targetScale = 0.8f, animationSpec = extractFadeSpec))
-                                                    }
-                                                },
-                                                label = "todo_extractor_icon"
-                                            ) { extracting ->
-                                                if (extracting) {
-                                                    LoadingMorphIndicator(
-                                                        size = 18.dp,
-                                                        color = extractTint,
-                                                        contentDescription = null
-                                                    )
-                                                } else {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.EditNote,
-                                                        contentDescription = null,
-                                                        tint = extractTint,
-                                                        modifier = Modifier.size(22.dp)
-                                                    )
-                                                }
+                                    AnimatedContent(
+                                        targetState = isExtractingTodos,
+                                        transitionSpec = {
+                                            if (reducedMotion) {
+                                                EnterTransition.None togetherWith ExitTransition.None
+                                            } else {
+                                                (fadeIn(extractFadeSpec) + scaleIn(initialScale = 0.8f, animationSpec = extractIconSpring)) togetherWith
+                                                    (fadeOut(extractFadeSpec) + scaleOut(targetScale = 0.8f, animationSpec = extractFadeSpec))
                                             }
+                                        },
+                                        label = "todo_extractor_icon"
+                                    ) { extracting ->
+                                        if (extracting) {
+                                            LoadingMorphIndicator(
+                                                size = 18.dp,
+                                                color = extractTint,
+                                                contentDescription = null
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Rounded.EditNote,
+                                                contentDescription = null,
+                                                tint = extractTint,
+                                                modifier = Modifier.size(20.dp)
+                                            )
                                         }
                                     }
                                 }
@@ -3320,45 +3349,34 @@ fun ChatScreen(
                                 enter = toolbarEnter,
                                 exit = toolbarExit
                             ) {
-                                val stopInteractionSource = remember { MutableInteractionSource() }
-                                val isStopPressed by stopInteractionSource.collectIsPressedAsState()
-                                val stopScale by animateFloatAsState(
-                                    targetValue = if (isStopPressed && !reducedMotion) 0.90f else 1f,
-                                    animationSpec = AgyMotion.buttonSquish(),
-                                    label = "adjacent_stop_scale"
-                                )
-                                FilledIconButton(
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        viewModel.stopGeneration()
-                                    },
+                                LiquidGlassIconPill(
+                                    onClick = { viewModel.stopGeneration() },
+                                    isDark = isDarkComposer,
                                     shape = RoundedCornerShape(12.dp),
-                                    colors = IconButtonDefaults.filledIconButtonColors(
-                                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                    containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
+                                    rimBrush = liquidGlassRimBrush(
+                                        isDark = isDarkComposer,
+                                        isFocused = false,
+                                        isActive = true,
+                                        breathAlpha = breathAlpha
                                     ),
-                                    interactionSource = stopInteractionSource,
-                                    modifier = Modifier
-                                        .padding(end = 6.dp)
-                                        .size(48.dp)
-                                        .graphicsLayer {
-                                            scaleX = stopScale
-                                            scaleY = stopScale
-                                        }
+                                    contentDescription = "Stop generation",
+                                    modifier = Modifier.padding(end = 4.dp)
                                 ) {
                                     Box(
                                         contentAlignment = Alignment.Center,
-                                        modifier = Modifier.size(36.dp)
+                                        modifier = Modifier.size(34.dp)
                                     ) {
                                         CircularProgressIndicator(
-                                            modifier = Modifier.size(34.dp),
+                                            modifier = Modifier.size(30.dp),
                                             strokeWidth = 2.5.dp,
                                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                                             trackColor = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.22f)
                                         )
                                         Icon(
                                             imageVector = Icons.Rounded.Stop,
-                                            contentDescription = "Stop generation",
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
                                             modifier = Modifier.size(16.dp)
                                         )
                                     }
@@ -3371,32 +3389,17 @@ fun ChatScreen(
                                 enter = toolbarEnter,
                                 exit = toolbarExit
                             ) {
-                                val micInteractionSource = remember { MutableInteractionSource() }
-                                val isMicPressed by micInteractionSource.collectIsPressedAsState()
-                                val micScale by animateFloatAsState(
-                                    targetValue = if (isMicPressed && !reducedMotion) 0.90f else 1f,
-                                    animationSpec = AgyMotion.buttonSquish(),
-                                    label = "mic_press_scale"
-                                )
-                                IconButton(
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        toggleVoiceInput()
-                                    },
-                                    interactionSource = micInteractionSource,
-                                    modifier = Modifier
-                                        .padding(end = 2.dp)
-                                        .size(48.dp)
-                                        .graphicsLayer {
-                                            scaleX = micScale
-                                            scaleY = micScale
-                                        }
+                                LiquidGlassIconPill(
+                                    onClick = { toggleVoiceInput() },
+                                    isDark = isDarkComposer,
+                                    contentDescription = "Voice dictation",
+                                    modifier = Modifier.padding(end = 2.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Mic,
-                                        contentDescription = "Voice dictation",
+                                        contentDescription = null,
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(22.dp)
+                                        modifier = Modifier.size(20.dp)
                                     )
                                 }
                             }
@@ -3424,18 +3427,8 @@ fun ChatScreen(
                                 animationSpec = AgyMotion.spatialFast(),
                                 label = "composer_action_corner"
                             )
+                            val actionShape = RoundedCornerShape(actionCornerRadius)
                             val actionColorSpec = AgyMotion.effectsFast<Color>()
-                            val actionContainerColor by animateColorAsState(
-                                targetValue = when {
-                                    actionMode == ComposerActionMode.STOP_GENERATING -> MaterialTheme.colorScheme.secondaryContainer
-                                    actionMode == ComposerActionMode.STOP_VOICE -> MaterialTheme.colorScheme.tertiaryContainer
-                                    actionMode == ComposerActionMode.SEND && hasContent -> MaterialTheme.colorScheme.primary
-                                    actionMode == ComposerActionMode.SEND -> MaterialTheme.colorScheme.surfaceContainerHighest
-                                    else -> MaterialTheme.colorScheme.primaryContainer
-                                },
-                                animationSpec = actionColorSpec,
-                                label = "composer_action_container"
-                            )
                             val actionContentColor by animateColorAsState(
                                 targetValue = when {
                                     actionMode == ComposerActionMode.STOP_GENERATING -> MaterialTheme.colorScheme.onSecondaryContainer
@@ -3447,6 +3440,45 @@ fun ChatScreen(
                                 animationSpec = actionColorSpec,
                                 label = "composer_action_content"
                             )
+                            val actionBackgroundBrush = when (actionMode) {
+                                ComposerActionMode.SEND -> liquidGlassSendBrush(
+                                    enabled = hasContent,
+                                    primary = MaterialTheme.colorScheme.primary,
+                                    tertiary = MaterialTheme.colorScheme.tertiary,
+                                    muted = MaterialTheme.colorScheme.surfaceContainerHighest
+                                )
+                                ComposerActionMode.LIVE_VOICE -> liquidGlassLiveVoiceBrush(
+                                    primaryContainer = MaterialTheme.colorScheme.primaryContainer,
+                                    tertiaryContainer = MaterialTheme.colorScheme.tertiaryContainer
+                                )
+                                ComposerActionMode.STOP_GENERATING -> SolidColor(
+                                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f)
+                                )
+                                ComposerActionMode.STOP_VOICE -> SolidColor(
+                                    MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.85f)
+                                )
+                            }
+                            val actionRimBrush = when {
+                                actionMode == ComposerActionMode.SEND && hasContent -> Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = if (isDarkComposer) 0.35f else 0.70f),
+                                        Color.Transparent
+                                    )
+                                )
+                                actionMode == ComposerActionMode.STOP_GENERATING ||
+                                actionMode == ComposerActionMode.STOP_VOICE -> liquidGlassRimBrush(
+                                    isDark = isDarkComposer,
+                                    isFocused = false,
+                                    isActive = true,
+                                    breathAlpha = breathAlpha
+                                )
+                                actionMode == ComposerActionMode.LIVE_VOICE -> liquidGlassPillRim(
+                                    isDark = isDarkComposer,
+                                    isSelected = true
+                                )
+                                else -> liquidGlassPillRim(isDark = isDarkComposer, isSelected = false)
+                            }
+                            val actionRimWidth = if (actionMode == ComposerActionMode.SEND && hasContent) 1.dp else 0.75.dp
 
                             val actionInteractionSource = remember { MutableInteractionSource() }
                             val isActionPressed by actionInteractionSource.collectIsPressedAsState()
@@ -3457,89 +3489,101 @@ fun ChatScreen(
                                 label = "composer_action_scale"
                             )
 
-                            FilledIconButton(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    when (actionMode) {
-                                        ComposerActionMode.STOP_GENERATING -> viewModel.stopGeneration()
-                                        ComposerActionMode.STOP_VOICE -> toggleVoiceInput()
-                                        ComposerActionMode.SEND -> if (hasContent) submitComposer()
-                                        ComposerActionMode.LIVE_VOICE -> launchLiveVoice()
-                                    }
-                                },
-                                enabled = isPrimaryActionEnabled,
-                                shape = RoundedCornerShape(actionCornerRadius),
-                                colors = IconButtonDefaults.filledIconButtonColors(
-                                    containerColor = actionContainerColor,
-                                    contentColor = actionContentColor,
-                                    disabledContainerColor = actionContainerColor,
-                                    disabledContentColor = actionContentColor
-                                ),
-                                interactionSource = actionInteractionSource,
+                            Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .size(48.dp)
                                     .graphicsLayer {
                                         scaleX = actionScale
                                         scaleY = actionScale
                                     }
+                                    .clip(actionShape)
+                                    .clickable(
+                                        interactionSource = actionInteractionSource,
+                                        indication = androidx.compose.foundation.LocalIndication.current,
+                                        enabled = isPrimaryActionEnabled,
+                                        role = Role.Button,
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            when (actionMode) {
+                                                ComposerActionMode.STOP_GENERATING -> viewModel.stopGeneration()
+                                                ComposerActionMode.STOP_VOICE -> toggleVoiceInput()
+                                                ComposerActionMode.SEND -> if (hasContent) submitComposer()
+                                                ComposerActionMode.LIVE_VOICE -> launchLiveVoice()
+                                            }
+                                        }
+                                    )
                             ) {
-                                val actionIconSpring = AgyMotion.quickBounce()
-                                val actionFadeSpec = AgyMotion.effectsFastSpec<Float>(reducedMotion)
-                                AnimatedContent(
-                                    targetState = actionMode,
-                                    transitionSpec = {
-                                        if (reducedMotion) {
-                                            EnterTransition.None togetherWith ExitTransition.None
-                                        } else {
-                                            (fadeIn(actionFadeSpec) + scaleIn(initialScale = 0.78f, animationSpec = actionIconSpring)) togetherWith
-                                                (fadeOut(actionFadeSpec) + scaleOut(targetScale = 0.78f, animationSpec = actionFadeSpec))
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .clip(actionShape)
+                                        .background(brush = actionBackgroundBrush, shape = actionShape)
+                                        .border(width = actionRimWidth, brush = actionRimBrush, shape = actionShape)
+                                ) {
+                                    val actionIconSpring = AgyMotion.quickBounce()
+                                    val actionFadeSpec = AgyMotion.effectsFastSpec<Float>(reducedMotion)
+                                    AnimatedContent(
+                                        targetState = actionMode,
+                                        transitionSpec = {
+                                            if (reducedMotion) {
+                                                EnterTransition.None togetherWith ExitTransition.None
+                                            } else {
+                                                (fadeIn(actionFadeSpec) + scaleIn(initialScale = 0.78f, animationSpec = actionIconSpring)) togetherWith
+                                                    (fadeOut(actionFadeSpec) + scaleOut(targetScale = 0.78f, animationSpec = actionFadeSpec))
+                                            }
+                                        },
+                                        label = "composer_action_icon"
+                                    ) { mode ->
+                                        when (mode) {
+                                            ComposerActionMode.STOP_GENERATING -> Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier.size(36.dp)
+                                            ) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(32.dp),
+                                                    strokeWidth = 2.5.dp,
+                                                    color = actionContentColor,
+                                                    trackColor = actionContentColor.copy(alpha = 0.22f)
+                                                )
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Stop,
+                                                    contentDescription = "Stop generation",
+                                                    tint = actionContentColor,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                            ComposerActionMode.STOP_VOICE -> Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier.size(36.dp)
+                                            ) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(32.dp),
+                                                    strokeWidth = 2.5.dp,
+                                                    color = actionContentColor,
+                                                    trackColor = actionContentColor.copy(alpha = 0.22f)
+                                                )
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Stop,
+                                                    contentDescription = "Stop voice dictation",
+                                                    tint = actionContentColor,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                            ComposerActionMode.SEND -> Icon(
+                                                imageVector = Icons.Rounded.ArrowUpward,
+                                                contentDescription = "Send message",
+                                                tint = actionContentColor,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                            ComposerActionMode.LIVE_VOICE -> Icon(
+                                                imageVector = Icons.Rounded.GraphicEq,
+                                                contentDescription = "Start Live Voice",
+                                                tint = actionContentColor,
+                                                modifier = Modifier.size(24.dp)
+                                            )
                                         }
-                                    },
-                                    label = "composer_action_icon"
-                                ) { mode ->
-                                    when (mode) {
-                                        ComposerActionMode.STOP_GENERATING -> Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier.size(36.dp)
-                                        ) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(34.dp),
-                                                strokeWidth = 2.5.dp,
-                                                color = actionContentColor,
-                                                trackColor = actionContentColor.copy(alpha = 0.22f)
-                                            )
-                                            Icon(
-                                                imageVector = Icons.Rounded.Stop,
-                                                contentDescription = "Stop generation",
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                        ComposerActionMode.STOP_VOICE -> Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier.size(36.dp)
-                                        ) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(34.dp),
-                                                strokeWidth = 2.5.dp,
-                                                color = actionContentColor,
-                                                trackColor = actionContentColor.copy(alpha = 0.22f)
-                                            )
-                                            Icon(
-                                                imageVector = Icons.Rounded.Stop,
-                                                contentDescription = "Stop voice dictation",
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                        ComposerActionMode.SEND -> Icon(
-                                            imageVector = Icons.Rounded.ArrowUpward,
-                                            contentDescription = "Send message",
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                        ComposerActionMode.LIVE_VOICE -> Icon(
-                                            imageVector = Icons.Rounded.GraphicEq,
-                                            contentDescription = "Start Live Voice",
-                                            modifier = Modifier.size(24.dp)
-                                        )
                                     }
                                 }
                             }

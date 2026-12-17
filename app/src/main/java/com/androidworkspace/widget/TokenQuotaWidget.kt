@@ -992,7 +992,7 @@ private fun buildRefreshButtonSpec(
 private const val LINEAR_HEIGHT_DP = 16f
 private const val LINEAR_STROKE_DP = 3.1f
 private const val LINEAR_TRACK_STROKE_DP = 2.8f
-private const val LINEAR_DOT_RADIUS_DP = 4.0f
+private const val LINEAR_DOT_RADIUS_DP = 3.2f
 private const val LINEAR_AMPLITUDE_DP = 2.4f
 private const val LINEAR_WAVELENGTH_DP = 17.5f
 
@@ -1017,7 +1017,7 @@ private fun renderWavyLinearActiveMask(
     val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
 
-    val waveEndX = (dotX - dotRadiusPx * 0.2f).coerceAtLeast(leftPad)
+    val waveEndX = (dotX - dotRadiusPx - 4.0f * scale).coerceAtLeast(leftPad)
     if (waveEndX > leftPad + 1f) {
         val taperDist = (6f * scale).coerceAtMost((waveEndX - leftPad) * 0.45f)
         val path = Path()
@@ -1071,7 +1071,7 @@ private fun renderWavyLinearTrackMask(
     val dotX = (leftPad + usableWidth * clamped).coerceIn(leftPad, widthPx - rightPad)
 
     val trackStartX = if (clamped > 0f) {
-        dotX + dotRadiusPx + 4.5f * scale
+        dotX + dotRadiusPx + 4.0f * scale
     } else {
         leftPad
     }
