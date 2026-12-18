@@ -170,6 +170,7 @@ fun ModelPickerSheet(
             "max" to "Max"
         ).filter { (effortId, _) -> effortId in allowed }
     }
+    var skipCliDraftDisposeCommit by remember(selectedEngine) { mutableStateOf(false) }
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = sheetState,
@@ -442,9 +443,11 @@ fun ModelPickerSheet(
 
                             DisposableEffect(selectedEngine) {
                                 onDispose {
-                                    val trimmed = currentDraft.trim()
-                                    if (trimmed != currentSaved) {
-                                        currentOnUpdate(trimmed)
+                                    if (!skipCliDraftDisposeCommit) {
+                                        val trimmed = currentDraft.trim()
+                                        if (trimmed != currentSaved) {
+                                            currentOnUpdate(trimmed)
+                                        }
                                     }
                                 }
                             }
@@ -617,8 +620,7 @@ fun ModelPickerSheet(
                         val isSelected = openCodeModel.equals(model.id, ignoreCase = true)
                         Surface(
                             onClick = {
-                                draftModel = model.id
-                                lastSyncedModel = model.id
+                                skipCliDraftDisposeCommit = true
                                 onUpdateOpenCodeModel(model.id)
                                 onDismissRequest()
                             },

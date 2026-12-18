@@ -1536,7 +1536,7 @@ fun ChatScreen(
 
                     val lastMsg = messages.lastOrNull()
                     val lastAgent = lastMsg as? com.androidworkspace.model.ChatMessage.Agent
-                    if (isGenerating && (messages.isEmpty() || lastMsg is com.androidworkspace.model.ChatMessage.User || (lastAgent != null && lastAgent.content.isBlank() && lastAgent.thinking.isBlank()))) {
+                    if (isGenerating && (messages.isEmpty() || lastMsg is com.androidworkspace.model.ChatMessage.User || (lastAgent != null && lastAgent.content.isBlank() && lastAgent.thinking.isNullOrBlank()))) {
                         item(key = "deep_thinking_indicator") {
                             ThinkingIndicatorBubble(
                                 modelName = if (selectedEngine.isExternalCli) {

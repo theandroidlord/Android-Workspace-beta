@@ -122,24 +122,6 @@ class ConversationManager(private val context: Context) {
         }
     }
 
-    private fun resolveTranscriptFile(conversationDir: File): File? {
-        val nested = File(conversationDir, ".system_generated/logs/transcript.jsonl")
-        val candidate = if (nested.exists()) nested else File(conversationDir, "transcript.jsonl")
-        if (!candidate.exists() || !candidate.isFile || Files.isSymbolicLink(candidate.toPath())) {
-            return null
-        }
-        return try {
-            val canonicalDir = conversationDir.canonicalFile.toPath()
-            val canonicalCandidate = candidate.canonicalFile
-            if (!canonicalCandidate.toPath().startsWith(canonicalDir)) {
-                return null
-            }
-            canonicalCandidate
-        } catch (_: Exception) {
-            null
-        }
-    }
-
     /**
      * Converts a conversation transcript into formatted Markdown text for export or sharing.
      */
@@ -244,6 +226,24 @@ class ConversationManager(private val context: Context) {
     }
 
     companion object {
+        private fun resolveTranscriptFile(conversationDir: File): File? {
+            val nested = File(conversationDir, ".system_generated/logs/transcript.jsonl")
+            val candidate = if (nested.exists()) nested else File(conversationDir, "transcript.jsonl")
+            if (!candidate.exists() || !candidate.isFile || Files.isSymbolicLink(candidate.toPath())) {
+                return null
+            }
+            return try {
+                val canonicalDir = conversationDir.canonicalFile.toPath()
+                val canonicalCandidate = candidate.canonicalFile
+                if (!canonicalCandidate.toPath().startsWith(canonicalDir)) {
+                    return null
+                }
+                canonicalCandidate
+            } catch (_: Exception) {
+                null
+            }
+        }
+
         internal fun parseTranscriptMessages(transcriptFile: File): List<ChatMessage> {
             if (!transcriptFile.exists() || transcriptFile.length() == 0L) {
                 return emptyList()

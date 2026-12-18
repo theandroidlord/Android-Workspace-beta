@@ -620,7 +620,7 @@ EOF
                                 } catch (_: Exception) { "" }
 
                                 val q = { s: String -> "'" + s.replace("'", "'\\''") + "'" }
-                                if (name.any { it == '\n' || it == '\r' || it == '\u0000' || it == '/' }) continue
+                                if (name.any { it == '\n' || it == '\r' || it == '\u0000' || it == '/' }) return@forEach
                                 val execCommand = when {
                                     isBusybox ->
                                         "exec ${q(ldMusl.absolutePath)} --library-path ${q(libDirs)} ${q("${targetAlpineDir.absolutePath}/bin/busybox")} ${q(name)} \"${'$'}@\""

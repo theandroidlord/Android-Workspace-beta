@@ -161,7 +161,7 @@ object SafUriUtils {
                     }
                 }
             }
-            if (resolvedPath != null) {
+            return if (resolvedPath != null) {
                 val canonicalResolved = runCatching { File(resolvedPath).canonicalFile.toPath() }.getOrNull()
                 val appDataRootPath = runCatching { context.filesDir?.parentFile?.canonicalFile?.toPath() }.getOrNull()
                 val appExternalRootPath = runCatching {
