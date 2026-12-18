@@ -149,6 +149,13 @@ internal fun resolveSafeChildFile(baseDir: File, relativeName: String): File? {
     return if (targetCanonical.startsWith(prefix)) File(targetCanonical) else null
 }
 
+private fun JSONObject.optNonNullString(key: String, fallback: String = ""): String {
+    if (!has(key) || isNull(key) || opt(key) === JSONObject.NULL) {
+        return fallback
+    }
+    return optString(key, fallback)
+}
+
 internal fun parseMcpListOutput(output: String): List<McpServerItem> {
     val trimmed = output.trim()
     if (trimmed.isEmpty() || trimmed.contains("No MCP servers configured", ignoreCase = true)) {
@@ -164,18 +171,20 @@ internal fun parseMcpListOutput(output: String): List<McpServerItem> {
             val parsed = mutableListOf<McpServerItem>()
             for (i in 0 until array.length()) {
                 val obj = array.optJSONObject(i) ?: continue
-                val name = obj.optString("name", "").trim()
+                val name = obj.optNonNullString("name").trim()
                 if (name.isBlank()) continue
-                val url = obj.optString("url", "").trim()
-                val command = obj.optString("command", "").trim()
-                val transport = obj.optString("type", obj.optString("transport", if (url.isNotBlank()) "http" else "stdio"))
+                val url = obj.optNonNullString("url").trim()
+                val command = obj.optNonNullString("command").trim()
+                val transport = obj.optNonNullString("type").trim()
+                    .ifBlank { obj.optNonNullString("transport").trim() }
+                    .ifBlank { if (url.isNotBlank()) "http" else "stdio" }
                 val enabled = if (obj.has("enabled")) obj.optBoolean("enabled", true) else !obj.optBoolean("disabled", false)
                 parsed += McpServerItem(
                     name = name,
                     transport = transport,
                     target = url.ifBlank { command },
                     enabled = enabled,
-                    statusText = obj.optString("status", "")
+                    statusText = obj.optNonNullString("status")
                 )
             }
             return parsed
@@ -311,11 +320,11 @@ internal fun parsePluginListJson(jsonStr: String): List<PluginItem> {
         val list = mutableListOf<PluginItem>()
         for (i in 0 until array.length()) {
             val obj = array.optJSONObject(i) ?: continue
-            val name = obj.optString("name", obj.optString("id", "")).trim()
+            val name = obj.optNonNullString("name").ifBlank { obj.optNonNullString("id") }.trim()
             if (name.isBlank()) continue
-            val marketplace = obj.optString("marketplace", obj.optString("source", "")).trim()
-            val version = obj.optString("version", "").trim()
-            val description = obj.optString("description", "").trim()
+            val marketplace = obj.optNonNullString("marketplace").ifBlank { obj.optNonNullString("source") }.trim()
+            val version = obj.optNonNullString("version").trim()
+            val description = obj.optNonNullString("description").trim()
             val enabled = if (obj.has("enabled")) {
                 obj.optBoolean("enabled", true)
             } else {
@@ -667,18 +676,24 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    private val isInstallingAgya = java.util.concurrent.atomic.AtomicBoolean(false)
+
     fun installAgya(onComplete: (Boolean) -> Unit = {}) {
-        if (isDownloadingAgya.value) return
+        if (isDownloadingAgya.value || !isInstallingAgya.compareAndSet(false, true)) return
         viewModelScope.launch {
-            _agyaDownloadError.value = null
-            val res = updateManager.ensureEngineInstalled()
-            val installed = withContext(Dispatchers.IO) { glibcManager.isEngineInstalled() }
-            _isAgyaInstalled.value = installed
-            if (res.isFailure) {
-                _agyaDownloadError.value = res.exceptionOrNull()?.message ?: "Failed to install Antigravity engine"
+            try {
+                _agyaDownloadError.value = null
+                val res = updateManager.ensureEngineInstalled()
+                val installed = withContext(Dispatchers.IO) { glibcManager.isEngineInstalled() }
+                _isAgyaInstalled.value = installed
+                if (res.isFailure) {
+                    _agyaDownloadError.value = res.exceptionOrNull()?.message ?: "Failed to install Antigravity engine"
+                }
+                refreshStorageInfo()
+                onComplete(res.isSuccess && installed)
+            } finally {
+                isInstallingAgya.set(false)
             }
-            refreshStorageInfo()
-            onComplete(res.isSuccess && installed)
         }
     }
 
@@ -1023,13 +1038,17 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                     appSettings.setCodexModel("")
                     appSettings.setCachedEngineVersion(EngineUpdateManager.CURRENT_ENGINE_VERSION)
                     _isAlpineInstalled.value = false
+                    _openCodeAuthEntries.value = emptyList()
+                    _codexAuthPreview.value = null
                     openCodeInstallManager.refreshStatus()
+                    codexInstallManager.refreshStatus()
 
                     ChatLogger.getInstance(app).clear()
                     updateManager.clearUpdateState()
 
                     EnvironmentBootstrapper(app).setupFilesystem()
                     GlibcSymlinkManager(app).ensureSymlinks()
+                    _isAgyaInstalled.value = glibcManager.isEngineInstalled()
                 }
                 dynamicModelRepo.clearCache()
                 refreshStorageInfo()
@@ -1060,12 +1079,17 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         loadMcpServers(engine)
     }
 
-    fun loadMcpServers(targetEngine: EngineType = _mcpTargetEngine.value) {
+    fun loadMcpServers(
+        targetEngine: EngineType = _mcpTargetEngine.value,
+        clearStatus: Boolean = true
+    ) {
         mcpLoadJob?.cancel()
         val seq = mcpLoadSeq.incrementAndGet()
         mcpLoadJob = viewModelScope.launch {
             _isLoadingMcp.update { true }
-            _mcpStatusMessage.update { null }
+            if (clearStatus) {
+                _mcpStatusMessage.update { null }
+            }
             try {
                 if (targetEngine.isExternalCli) {
                     val result = withContext(Dispatchers.IO) {
@@ -1244,7 +1268,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 _mcpActionInProgress.update { false }
             }
             if (anySuccess) {
-                loadMcpServers(targetEngine)
+                loadMcpServers(targetEngine, clearStatus = false)
             }
             onComplete(anySuccess)
         }
@@ -1293,7 +1317,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 _mcpActionInProgress.update { false }
             }
             if (success) {
-                loadMcpServers(targetEngine)
+                loadMcpServers(targetEngine, clearStatus = false)
             }
         }
     }
@@ -1336,7 +1360,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 _mcpActionInProgress.update { false }
             }
             if (success) {
-                loadMcpServers(targetEngine)
+                loadMcpServers(targetEngine, clearStatus = false)
             }
         }
     }
@@ -1366,13 +1390,20 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         _pluginStatusMessage.update { null }
     }
 
-    fun loadPlugins() {
-        if (_isLoadingPlugins.value) return
-        viewModelScope.launch {
+    private var pluginsLoadJob: Job? = null
+    private val pluginsLoadSeq = java.util.concurrent.atomic.AtomicLong(0L)
+
+    fun loadPlugins(clearStatus: Boolean = true) {
+        pluginsLoadJob?.cancel()
+        val seq = pluginsLoadSeq.incrementAndGet()
+        pluginsLoadJob = viewModelScope.launch {
             _isLoadingPlugins.update { true }
-            _pluginStatusMessage.update { null }
+            if (clearStatus) {
+                _pluginStatusMessage.update { null }
+            }
             try {
                 val isAgyInstalled = withContext(Dispatchers.IO) { glibcManager.isEngineInstalled() }
+                if (pluginsLoadSeq.get() != seq) return@launch
                 if (!isAgyInstalled) {
                     _plugins.update { emptyList() }
                     _pluginStatusMessage.update {
@@ -1381,6 +1412,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                     return@launch
                 }
                 val result = processManager.executeWithTimeout(30_000L, "plugin", "list", "--json")
+                if (pluginsLoadSeq.get() != seq) return@launch
                 if (result.exitCode == 0) {
                     _plugins.update { parsePluginListJson(result.stdout) }
                 } else {
@@ -1388,10 +1420,16 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                         result.stderr.ifBlank { result.stdout }.ifBlank { "Failed to list plugins (exit ${result.exitCode})" }
                     }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                _pluginStatusMessage.update { e.message ?: "Failed to list plugins" }
+                if (pluginsLoadSeq.get() == seq) {
+                    _pluginStatusMessage.update { e.message ?: "Failed to list plugins" }
+                }
             } finally {
-                _isLoadingPlugins.update { false }
+                if (pluginsLoadSeq.get() == seq) {
+                    _isLoadingPlugins.update { false }
+                }
             }
         }
     }
@@ -1428,7 +1466,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 _pluginActionInProgress.update { false }
             }
             if (success) {
-                loadPlugins()
+                loadPlugins(clearStatus = false)
             }
             onComplete(success)
         }
@@ -1463,7 +1501,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 _pluginActionInProgress.update { false }
             }
             if (success) {
-                loadPlugins()
+                loadPlugins(clearStatus = false)
             }
         }
     }
@@ -1494,7 +1532,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 _pluginActionInProgress.update { false }
             }
             if (success) {
-                loadPlugins()
+                loadPlugins(clearStatus = false)
             }
         }
     }
@@ -1516,11 +1554,17 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         return wsCanonical != homeCanonical
     }
 
-    fun loadEcosystemConfigs() {
-        if (_isLoadingConfigs.value) return
-        viewModelScope.launch {
+    private var ecosystemConfigsLoadJob: Job? = null
+    private val ecosystemConfigsLoadSeq = java.util.concurrent.atomic.AtomicLong(0L)
+
+    fun loadEcosystemConfigs(clearStatus: Boolean = true) {
+        ecosystemConfigsLoadJob?.cancel()
+        val seq = ecosystemConfigsLoadSeq.incrementAndGet()
+        ecosystemConfigsLoadJob = viewModelScope.launch {
             _isLoadingConfigs.update { true }
-            _configStatusMessage.update { null }
+            if (clearStatus) {
+                _configStatusMessage.update { null }
+            }
             try {
                 val items = withContext(Dispatchers.IO) {
                     val app = getApplication<Application>()
@@ -1641,11 +1685,19 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
                     collected
                 }
-                _ecosystemConfigs.update { items }
+                if (ecosystemConfigsLoadSeq.get() == seq) {
+                    _ecosystemConfigs.update { items }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                _configStatusMessage.update { e.message ?: "Failed to scan configuration files" }
+                if (ecosystemConfigsLoadSeq.get() == seq) {
+                    _configStatusMessage.update { e.message ?: "Failed to scan configuration files" }
+                }
             } finally {
-                _isLoadingConfigs.update { false }
+                if (ecosystemConfigsLoadSeq.get() == seq) {
+                    _isLoadingConfigs.update { false }
+                }
             }
         }
     }
@@ -1689,7 +1741,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                     require(isAllowed) { "Path traversal rejected" }
                     file.parentFile?.mkdirs()
                     file.writeText(content)
-                    if (file.name.equals("AGENTS.md", ignoreCase = true)) {
+                    if (file.name.equals("AGENTS.md", ignoreCase = true) && item.scope != "Workspace") {
                         val app = getApplication<Application>()
                         val alpineInstruction = if (appSettings.useAlpineEnvironment.value) {
                             com.androidworkspace.runtime.EnvironmentBootstrapper.ALPINE_ENVIRONMENT_BODY
@@ -1704,7 +1756,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             }
             if (result.isSuccess) {
                 _configStatusMessage.update { "Saved ${item.name}" }
-                loadEcosystemConfigs()
+                loadEcosystemConfigs(clearStatus = false)
                 onComplete(true, null)
             } else {
                 val msg = result.exceptionOrNull()?.message ?: "Failed to save file"
@@ -1811,6 +1863,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                         }
                     }
 
+                    if (targetFile.exists()) {
+                        throw IllegalStateException("$displayName already exists")
+                    }
                     targetFile.writeText(initialContent)
                     if (targetFile.name.equals("AGENTS.md", ignoreCase = true) && !effectiveWorkspaceScope) {
                         val alpineInstruction = if (appSettings.useAlpineEnvironment.value) {
@@ -1838,7 +1893,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             if (result.isSuccess) {
                 val created = result.getOrThrow()
                 _configStatusMessage.update { "Created ${created.name}" }
-                loadEcosystemConfigs()
+                loadEcosystemConfigs(clearStatus = false)
                 onComplete(true, created, null)
             } else {
                 val msg = result.exceptionOrNull()?.message ?: "Failed to create file"
@@ -1872,7 +1927,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                             parent.delete()
                         }
                     }
-                    if (file.name.equals("AGENTS.md", ignoreCase = true)) {
+                    if (file.name.equals("AGENTS.md", ignoreCase = true) && item.scope != "Workspace") {
                         val app = getApplication<Application>()
                         val alpineInstruction = if (appSettings.useAlpineEnvironment.value) {
                             com.androidworkspace.runtime.EnvironmentBootstrapper.ALPINE_ENVIRONMENT_BODY
@@ -1887,7 +1942,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             }
             if (result.isSuccess) {
                 _configStatusMessage.update { "Deleted ${item.name}" }
-                loadEcosystemConfigs()
+                loadEcosystemConfigs(clearStatus = false)
                 onComplete(true, null)
             } else {
                 val msg = result.exceptionOrNull()?.message ?: "Failed to delete file"

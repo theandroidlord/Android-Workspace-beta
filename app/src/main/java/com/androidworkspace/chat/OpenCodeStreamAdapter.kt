@@ -17,6 +17,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -117,7 +118,7 @@ class OpenCodeStreamAdapter(private val context: Context) {
             if (!has(key) || isNull(key) || opt(key) === JSONObject.NULL) {
                 return ""
             }
-            return optString(key, "").let { if (it == "null") "" else it }
+            return optString(key, "")
         }
 
         internal fun resolvePartDelta(
@@ -596,7 +597,13 @@ class OpenCodeStreamAdapter(private val context: Context) {
                 }
 
                 val exitCode = proc.waitFor()
-                val stderrText = stderrDeferred.await()
+                val stderrText = withTimeoutOrNull(2000L) {
+                    stderrDeferred.await()
+                } ?: run {
+                    runCatching { proc.errorStream.close() }
+                    stderrDeferred.cancel()
+                    ""
+                }
 
                 if (exitCode != 0 && errorMessage == null && !turnControl.manuallyStopped.get()) {
                     val fallbackErr = stderrText.ifBlank { "OpenCode exited with code $exitCode" }
@@ -663,11 +670,21 @@ class OpenCodeStreamAdapter(private val context: Context) {
 
                     coroutineScope {
                         val stderrDeferred = async(Dispatchers.IO) {
+                            val sb = StringBuilder()
                             runCatching {
                                 BufferedReader(InputStreamReader(proc.errorStream, Charsets.UTF_8)).use { r ->
-                                    r.readText().trim()
+                                    val buf = CharArray(1024)
+                                    while (isActive) {
+                                        val read = r.read(buf)
+                                        if (read < 0) break
+                                        sb.append(buf, 0, read)
+                                        if (sb.length > 8192) {
+                                            sb.delete(0, sb.length - 8192)
+                                        }
+                                    }
                                 }
-                            }.getOrDefault("")
+                            }
+                            sb.toString().trim()
                         }
 
                         BufferedReader(InputStreamReader(proc.inputStream, Charsets.UTF_8)).use { reader ->
@@ -693,7 +710,13 @@ class OpenCodeStreamAdapter(private val context: Context) {
                         }
 
                         val exitCode = proc.waitFor()
-                        val stderrText = stderrDeferred.await()
+                        val stderrText = withTimeoutOrNull(2000L) {
+                            stderrDeferred.await()
+                        } ?: run {
+                            runCatching { proc.errorStream.close() }
+                            stderrDeferred.cancel()
+                            ""
+                        }
                         if (eventError != null) {
                             throw IllegalStateException(eventError)
                         }

@@ -67,6 +67,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -120,6 +121,13 @@ fun DiagnosticsScreen(
     val scrollState = rememberScrollState()
     val snackbarHostState = remember { SnackbarHostState() }
     var inputCommand by rememberSaveable { mutableStateOf("") }
+
+    DisposableEffect(viewModel) {
+        viewModel.ensureServiceBound()
+        onDispose {
+            viewModel.releaseResources()
+        }
+    }
 
     LaunchedEffect(uiState.clipboardNotice) {
         uiState.clipboardNotice?.let { msg ->
@@ -414,6 +422,8 @@ fun OutputPanel(
     onCopy: (String) -> Unit
 ) {
     val rawOutputText = when {
+        result.stdout.isNotBlank() && result.stderr.isNotBlank() ->
+            "${result.stdout.trimEnd()}\n\n[stderr]\n${result.stderr.trimEnd()}"
         result.stdout.isNotBlank() -> result.stdout
         result.stderr.isNotBlank() -> result.stderr
         else -> "(No standard output received)"

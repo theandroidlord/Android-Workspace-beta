@@ -27,6 +27,7 @@ import com.androidworkspace.runtime.ProotRunner
 import com.androidworkspace.runtime.PtyNative
 import com.androidworkspace.runtime.PtySession
 import com.androidworkspace.service.voice.LiveVoiceRuntimeBridge
+import com.androidworkspace.service.voice.LiveVoiceUiState
 import com.androidworkspace.service.voice.VoiceSystemOverlayManager
 import com.androidworkspace.ui.terminal.TerminalSessionManager
 import kotlinx.coroutines.CoroutineScope
@@ -34,7 +35,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.dropWhile
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.UUID
@@ -66,6 +69,8 @@ class AgySessionService : Service() {
         @Volatile
         private var instance: AgySessionService? = null
 
+        private val pendingStartSessionIds = ConcurrentHashMap.newKeySet<String>()
+
         fun isRunning(): Boolean = instance != null
 
         fun getActiveSessionCount(): Int {
@@ -96,6 +101,7 @@ class AgySessionService : Service() {
 
         fun registerSession(context: Context, sessionId: String, name: String = "Session") {
             instance?.registerInternalSession(sessionId, name) ?: run {
+                pendingStartSessionIds.add(sessionId)
                 val intent = Intent(context, AgySessionService::class.java).apply {
                     action = ACTION_SESSION_STARTED
                     putExtra(EXTRA_SESSION_ID, sessionId)
@@ -108,13 +114,31 @@ class AgySessionService : Service() {
                         context.startService(intent)
                     }
                 } catch (e: Exception) {
+                    pendingStartSessionIds.remove(sessionId)
                     Log.w(TAG, "Cannot start foreground service for session $sessionId: ${e.message}")
                 }
             }
         }
 
         fun unregisterSession(context: Context, sessionId: String) {
-            instance?.unregisterInternalSession(sessionId)
+            val svc = instance
+            if (svc != null && !pendingStartSessionIds.remove(sessionId)) {
+                svc.unregisterInternalSession(sessionId)
+            } else if (svc != null || pendingStartSessionIds.remove(sessionId)) {
+                val intent = Intent(context, AgySessionService::class.java).apply {
+                    action = ACTION_SESSION_STOPPED
+                    putExtra(EXTRA_SESSION_ID, sessionId)
+                }
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        context.startForegroundService(intent)
+                    } else {
+                        context.startService(intent)
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Cannot deliver session stop for $sessionId: ${e.message}")
+                }
+            }
         }
 
         @Volatile
@@ -122,6 +146,12 @@ class AgySessionService : Service() {
 
         fun setOnStopAllCallback(callback: (() -> Unit)?) {
             onStopAllCallback = callback
+        }
+
+        fun clearOnStopAllCallbackIf(callback: () -> Unit) {
+            if (onStopAllCallback === callback) {
+                onStopAllCallback = null
+            }
         }
 
         fun setLiveVoiceActive(context: Context, active: Boolean) {
@@ -204,16 +234,32 @@ class AgySessionService : Service() {
         }
 
         // Host system-wide floating Live Voice pill when voice is active and app is backgrounded
+        val appSettings = AppSettings.getInstance(this)
         voiceOverlayManager = VoiceSystemOverlayManager(this)
         serviceScope.launch(Dispatchers.Main.immediate) {
+            val overlayVoiceState = LiveVoiceRuntimeBridge.voiceState
+                .map { state ->
+                    LiveVoiceUiState(
+                        isActive = state.isActive,
+                        state = state.state,
+                        isMuted = state.isMuted,
+                        statusLabel = state.statusLabel
+                    )
+                }
+                .distinctUntilChanged()
             combine(
-                LiveVoiceRuntimeBridge.voiceState,
-                LiveVoiceRuntimeBridge.isAppInForeground
-            ) { voiceState, isAppInForeground ->
+                overlayVoiceState,
+                LiveVoiceRuntimeBridge.isAppInForeground,
+                appSettings.themeMode,
+                appSettings.themePalette
+            ) { voiceState, isAppInForeground, _, _ ->
                 voiceState to isAppInForeground
             }.collect { (voiceState, isAppInForeground) ->
                 val manager = voiceOverlayManager ?: return@collect
-                if (voiceState.isActive && !isAppInForeground && Settings.canDrawOverlays(this@AgySessionService)) {
+                val canDraw = runCatching {
+                    Settings.canDrawOverlays(this@AgySessionService)
+                }.getOrDefault(false)
+                if (voiceState.isActive && !isAppInForeground && canDraw) {
                     manager.showOrUpdate(voiceState)
                 } else {
                     manager.hide()
@@ -248,11 +294,16 @@ class AgySessionService : Service() {
                 val id = intent.getStringExtra(EXTRA_SESSION_ID) ?: UUID.randomUUID().toString()
                 val name = intent.getStringExtra(EXTRA_SESSION_NAME) ?: "Session"
                 registerInternalSession(id, name)
+                pendingStartSessionIds.remove(id)
             }
             ACTION_SESSION_STOPPED -> {
                 val id = intent.getStringExtra(EXTRA_SESSION_ID)
-                if (id != null && !isStopping) {
-                    unregisterInternalSession(id)
+                if (!isStopping) {
+                    if (id != null && activeSessionTags.containsKey(id)) {
+                        unregisterInternalSession(id)
+                    } else if (getTotalSessionCount() == 0) {
+                        checkAndStopIfIdle()
+                    }
                 }
             }
             else -> {
@@ -594,7 +645,7 @@ class AgySessionService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         instance = null
-        voiceOverlayManager?.hide()
+        voiceOverlayManager?.release()
         voiceOverlayManager = null
         serviceScope.cancel()
         if (isForegroundActive) {

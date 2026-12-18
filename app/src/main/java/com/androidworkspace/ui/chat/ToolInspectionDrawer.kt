@@ -766,10 +766,11 @@ fun Modifier.drawInspectionScrollbars(
     drawContent()
 
     // Draw vertical scrollbar if content exceeds vertical viewport
-    if (verticalScrollState.maxValue > 0) {
+    if (verticalScrollState.maxValue > 0 && size.height > 0f) {
         val viewHeight = size.height
         val totalHeight = viewHeight + verticalScrollState.maxValue
-        val thumbHeight = (viewHeight / totalHeight * viewHeight).coerceIn(16.dp.toPx(), viewHeight)
+        val minThumbHeight = 16.dp.toPx().coerceAtMost(viewHeight)
+        val thumbHeight = (viewHeight / totalHeight * viewHeight).coerceIn(minThumbHeight, viewHeight)
         val scrollProgress = verticalScrollState.value.toFloat() / verticalScrollState.maxValue
         val thumbOffsetY = scrollProgress * (viewHeight - thumbHeight)
 
@@ -782,10 +783,11 @@ fun Modifier.drawInspectionScrollbars(
     }
 
     // Draw horizontal scrollbar if content exceeds horizontal viewport
-    if (horizontalScrollState.maxValue > 0) {
+    if (horizontalScrollState.maxValue > 0 && size.width > 0f) {
         val viewWidth = size.width
         val totalWidth = viewWidth + horizontalScrollState.maxValue
-        val thumbWidth = (viewWidth / totalWidth * viewWidth).coerceIn(16.dp.toPx(), viewWidth)
+        val minThumbWidth = 16.dp.toPx().coerceAtMost(viewWidth)
+        val thumbWidth = (viewWidth / totalWidth * viewWidth).coerceIn(minThumbWidth, viewWidth)
         val scrollProgress = horizontalScrollState.value.toFloat() / horizontalScrollState.maxValue
         val thumbOffsetX = scrollProgress * (viewWidth - thumbWidth)
 

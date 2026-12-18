@@ -167,6 +167,8 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
 
     private var credentialMonitorJob: Job? = null
     private val isStartingAuthSession = AtomicBoolean(false)
+    private val isInstallingOpenCode = AtomicBoolean(false)
+    private val isInstallingCodex = AtomicBoolean(false)
     private val stageSyncMutex = Mutex()
 
     @Volatile
@@ -307,7 +309,7 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
     fun startAlpineInstall() {
         viewModelScope.launch {
             logger.logProcess("SETUP_ALPINE", "startAlpineInstall invoked")
-            if (alpineManager.isInstalled()) {
+            if (withContext(Dispatchers.IO) { alpineManager.isInstalled() }) {
                 completeAlpineStageAndAdvance()
                 return@launch
             }
@@ -401,31 +403,41 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun installOpenCodeInternal(): Boolean {
-        logger.logProcess("SETUP_ENGINE", "Starting OpenCode CLI download...")
-        val res = openCodeInstallManager.install()
-        if (res.isSuccess) {
-            appSettings.setAlpineInstalled(true)
-            appSettings.setUseAlpineEnvironment(true)
-            logger.logProcess("SETUP_ENGINE", "OpenCode CLI installed (${res.getOrNull()}).")
-            return true
+        if (!isInstallingOpenCode.compareAndSet(false, true)) return false
+        try {
+            logger.logProcess("SETUP_ENGINE", "Starting OpenCode CLI download...")
+            val res = openCodeInstallManager.install()
+            if (res.isSuccess) {
+                appSettings.setAlpineInstalled(true)
+                appSettings.setUseAlpineEnvironment(true)
+                logger.logProcess("SETUP_ENGINE", "OpenCode CLI installed (${res.getOrNull()}).")
+                return true
+            }
+            val err = res.exceptionOrNull()
+            logger.logError("SETUP_ENGINE", "OpenCode install failed: ${err?.message}", err)
+            return false
+        } finally {
+            isInstallingOpenCode.set(false)
         }
-        val err = res.exceptionOrNull()
-        logger.logError("SETUP_ENGINE", "OpenCode install failed: ${err?.message}", err)
-        return false
     }
 
     private suspend fun installCodexInternal(): Boolean {
-        logger.logProcess("SETUP_ENGINE", "Starting Codex CLI download...")
-        val res = codexInstallManager.install()
-        if (res.isSuccess) {
-            appSettings.setAlpineInstalled(true)
-            appSettings.setUseAlpineEnvironment(true)
-            logger.logProcess("SETUP_ENGINE", "Codex CLI installed.")
-            return true
+        if (!isInstallingCodex.compareAndSet(false, true)) return false
+        try {
+            logger.logProcess("SETUP_ENGINE", "Starting Codex CLI download...")
+            val res = codexInstallManager.install()
+            if (res.isSuccess) {
+                appSettings.setAlpineInstalled(true)
+                appSettings.setUseAlpineEnvironment(true)
+                logger.logProcess("SETUP_ENGINE", "Codex CLI installed.")
+                return true
+            }
+            val err = res.exceptionOrNull()
+            logger.logError("SETUP_ENGINE", "Codex install failed: ${err?.message}", err)
+            return false
+        } finally {
+            isInstallingCodex.set(false)
         }
-        val err = res.exceptionOrNull()
-        logger.logError("SETUP_ENGINE", "Codex install failed: ${err?.message}", err)
-        return false
     }
 
     fun continueFromEngineSelect() {

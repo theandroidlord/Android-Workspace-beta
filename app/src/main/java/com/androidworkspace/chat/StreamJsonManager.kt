@@ -203,7 +203,8 @@ class StreamJsonManager private constructor(
 
     private val _turnTokenUsageEvents = MutableSharedFlow<Pair<TokenUsage, String>>(extraBufferCapacity = 16)
     val turnTokenUsageEvents: SharedFlow<Pair<TokenUsage, String>> = _turnTokenUsageEvents.asSharedFlow()
-    private var lastEmittedTurnUsageKey: String? = null
+    private val emittedUsageTotalsByMessageId = HashMap<String, TokenUsage>()
+    private val usageEmitLock = Any()
 
     private val _artifacts = MutableStateFlow<List<ArtifactItem>>(emptyList())
     val artifacts: StateFlow<List<ArtifactItem>> = _artifacts.asStateFlow()
@@ -734,6 +735,7 @@ class StreamJsonManager private constructor(
                     val convMgr = ConversationManager(context)
                     val history = convMgr.loadConversationMessages(targetConv)
                     if (history.isNotEmpty()) {
+                        seedEmittedUsageFromHistory(history)
                         updateMessages { history }
                         recalculateSessionTokenUsage()
                         logger.logProcess("LOAD_HISTORY", "Preloaded ${history.size} historical messages for conversation $targetConv")
@@ -1486,6 +1488,7 @@ class StreamJsonManager private constructor(
                         }
                     }
 
+                    val hasError = status == "ERROR" || errorMsg.isNotBlank()
                     if (finalResponse.isNotBlank()) {
                         val turnMessages = scopeMessagesToCurrentTurn(_messages.value)
                         val lastAgent = turnMessages.lastOrNull { it is ChatMessage.Agent } as? ChatMessage.Agent
@@ -1529,7 +1532,8 @@ class StreamJsonManager private constructor(
                                 isThinking = false
                             )
                         }
-                    } else if (status == "ERROR" || errorMsg.isNotBlank()) {
+                    }
+                    if (hasError) {
                         val displayErr = if (errorMsg.isNotBlank()) errorMsg else "Engine returned error status: $status"
                         logger.logUiState("SHOW_ERROR_NOTICE", "Emitting system error notice: $displayErr")
                         val hasUserMessage = _messages.value.any { it is ChatMessage.User }
@@ -1608,10 +1612,8 @@ class StreamJsonManager private constructor(
                     val needsModeRestart = currentActiveMode != null && appSettings.executionMode.value != currentActiveMode
                     val needsSandboxRestart = activeSandbox != null && appSettings.sandboxMode.value != activeSandbox
                     val needsAlpineRestart = activeAlpine != null && appSettings.useAlpineEnvironment.value != activeAlpine
-                    val needsWorkspaceRestart = deferredWorkspaceSwitchPending ||
-                        (activeWorkspace != null && appSettings.activeWorkspace.value != activeWorkspace)
-                    val needsEngineSwitch = deferredEngineSwitchPending ||
-                        appSettings.selectedEngine.value != activeEngineType
+                    val needsWorkspaceRestart = activeWorkspace != null && appSettings.activeWorkspace.value != activeWorkspace
+                    val needsEngineSwitch = appSettings.selectedEngine.value != activeEngineType
                     val shouldRestart = deferredRestartPending || needsEngineSwitch || needsModelRestart || needsEffortRestart || needsModeRestart || needsSandboxRestart || needsAlpineRestart || needsWorkspaceRestart
                     val hasQueued = _queuedPrompts.value.isNotEmpty()
 
@@ -1625,10 +1627,8 @@ class StreamJsonManager private constructor(
                             try {
                                 sessionMutex.withLock {
                                     if (sessionGeneration.get() != resultGeneration) return@withLock
-                                    val wasWorkspaceSwitch = deferredWorkspaceSwitchPending ||
-                                        (activeWorkspace != null && appSettings.activeWorkspace.value != activeWorkspace)
-                                    val wasEngineSwitch = deferredEngineSwitchPending ||
-                                        appSettings.selectedEngine.value != activeEngineType
+                                    val wasWorkspaceSwitch = activeWorkspace != null && appSettings.activeWorkspace.value != activeWorkspace
+                                    val wasEngineSwitch = appSettings.selectedEngine.value != activeEngineType
                                     deferredRestartPending = false
                                     deferredWorkspaceSwitchPending = false
                                     deferredEngineSwitchPending = false
@@ -1979,8 +1979,14 @@ class StreamJsonManager private constructor(
             } else {
                 list.indices.findLast { i ->
                     i >= searchStart && list[i] is ChatMessage.Tool &&
-                            ((list[i] as ChatMessage.Tool).toolCall.isExecuting ||
-                             (list[i] as ChatMessage.Tool).toolCall.toolName == toolName)
+                            (list[i] as ChatMessage.Tool).toolCall.isExecuting &&
+                            (list[i] as ChatMessage.Tool).toolCall.toolName == toolName
+                } ?: list.indices.findLast { i ->
+                    i >= searchStart && list[i] is ChatMessage.Tool &&
+                            (list[i] as ChatMessage.Tool).toolCall.isExecuting
+                } ?: list.indices.findLast { i ->
+                    i >= searchStart && list[i] is ChatMessage.Tool &&
+                            (list[i] as ChatMessage.Tool).toolCall.toolName == toolName
                 } ?: -1
             }
 
@@ -2098,7 +2104,7 @@ class StreamJsonManager private constructor(
                             val brief = json.optString("brief")
                             val model = json.optString("model")
                             val ws = json.optString("workspace", "inherit")
-                            val n = json.optInt("n", 1)
+                            val n = json.optInt("n", 1).coerceIn(1, 32)
                             val tasks = json.optJSONArray("tasks")
 
                             if (baseName.isNotBlank()) {
@@ -2308,7 +2314,7 @@ class StreamJsonManager private constructor(
                                 seq = nextSeq,
                                 sender = "coordinator",
                                 text = messageText,
-                                targetMention = recipient.ifEmpty { null }
+                                targetMention = recipient.removePrefix("@").ifEmpty { null }
                             )
                             var updatedWorkers = current.workers
                             if (recipient.isNotBlank()) {
@@ -2419,9 +2425,10 @@ class StreamJsonManager private constructor(
     }
 
     private fun ensureSwarmWatcherStarted() {
-        if (swarmWatcherJob?.isActive == true) return
-        val watcherGeneration = synchronized(swarmSessionLock) { swarmSessionGeneration }
-        swarmWatcherJob = scope.launch(Dispatchers.IO) {
+        synchronized(swarmSessionLock) {
+            if (swarmWatcherJob?.isActive == true) return
+            val watcherGeneration = swarmSessionGeneration
+            swarmWatcherJob = scope.launch(Dispatchers.IO) {
             val bootstrapper = EnvironmentBootstrapper(context)
             val transcriptCache = mutableMapOf<String, SubagentTranscriptReader.CachedTranscript>()
             while (isActive) {
@@ -2597,6 +2604,7 @@ class StreamJsonManager private constructor(
                 }
                 if (shouldStopPolling) break
             }
+        }
         }
     }
 
@@ -2860,6 +2868,7 @@ class StreamJsonManager private constructor(
             if (!agyConversationId.isNullOrBlank()) {
                 val convMgr = ConversationManager(context)
                 val history = convMgr.loadConversationMessages(agyConversationId)
+                seedEmittedUsageFromHistory(history)
                 updateMessages { history }
                 recalculateSessionTokenUsage()
                 preloadSwarmSnapshotFromDisk(agyConversationId, allowActiveFromDisk = false)
@@ -3058,6 +3067,7 @@ class StreamJsonManager private constructor(
 
     private fun clearTranscriptStateLocked() {
         clearMessages()
+        synchronized(usageEmitLock) { emittedUsageTotalsByMessageId.clear() }
         _liveSteps.value = emptyList()
         _artifacts.value = emptyList()
         cleanupPendingAudio(deletePreserved = true)
@@ -3202,6 +3212,9 @@ class StreamJsonManager private constructor(
 
         openCodeTurnJob = scope.launch(Dispatchers.IO) {
             try {
+                if (sessionGeneration.get() != generation) {
+                    return@launch
+                }
                 var turnUsage: TokenUsage? = null
                 var turnFinalResponse = ""
                 var turnIsError = false
@@ -3314,7 +3327,8 @@ class StreamJsonManager private constructor(
                     EngineType.AGY -> Unit
                 }
 
-                val durationSec = resolveTurnDurationSeconds(0.0, turnStartNs.getAndSet(0L))
+                val startNs = if (sessionGeneration.get() == generation) turnStartNs.getAndSet(0L) else 0L
+                val durationSec = resolveTurnDurationSeconds(0.0, startNs)
                 var completedTodoToEmit: Pair<String, String>? = null
 
                 sessionMutex.withLock {
@@ -3429,7 +3443,7 @@ class StreamJsonManager private constructor(
                     }
                 }
             } finally {
-                if (!deferredEngineSwitchPending && _engineSwitchState.value.isSwitching) {
+                if (sessionGeneration.get() == generation && !deferredEngineSwitchPending && _engineSwitchState.value.isSwitching) {
                     _engineSwitchState.value = EngineSwitchState()
                 }
             }
@@ -3584,25 +3598,53 @@ class StreamJsonManager private constructor(
         return calculated
     }
 
+    private fun seedEmittedUsageFromHistory(history: List<ChatMessage>) {
+        synchronized(usageEmitLock) {
+            emittedUsageTotalsByMessageId.clear()
+            for (msg in history) {
+                if (msg is ChatMessage.Agent) {
+                    val u = msg.usage
+                    if (u != null && u.totalTokens > 0) {
+                        emittedUsageTotalsByMessageId[msg.id] = u
+                    }
+                }
+            }
+        }
+    }
+
     private fun emitCompletedTurnUsageIfNew() {
         val latestAgent = _messages.value.lastOrNull {
             it is ChatMessage.Agent && (it.usage?.totalTokens ?: 0) > 0
         } as? ChatMessage.Agent ?: return
         val usage = latestAgent.usage ?: return
-        val key = "${latestAgent.id}:${usage.totalTokens}"
-        if (key != lastEmittedTurnUsageKey) {
-            lastEmittedTurnUsageKey = key
-            val modelName = _activeModel.value?.takeIf { it.isNotBlank() }
-                ?: AppSettings.getInstance(context).let {
-                    val eng = it.selectedEngine.value
-                    if (eng.isExternalCli) {
-                        it.modelForEngine(eng).ifBlank { "${eng.id}-default" }
-                    } else {
-                        it.selectedModel.value
-                    }
+        val delta = synchronized(usageEmitLock) {
+            val prev = emittedUsageTotalsByMessageId[latestAgent.id]
+            val deltaInput = (usage.inputTokens - (prev?.inputTokens ?: 0)).coerceAtLeast(0)
+            val deltaOutput = (usage.outputTokens - (prev?.outputTokens ?: 0)).coerceAtLeast(0)
+            val deltaThinking = (usage.thinkingTokens - (prev?.thinkingTokens ?: 0)).coerceAtLeast(0)
+            val deltaTotal = (usage.totalTokens - (prev?.totalTokens ?: 0)).coerceAtLeast(0)
+            if (deltaTotal <= 0 && deltaInput <= 0 && deltaOutput <= 0 && deltaThinking <= 0) {
+                null
+            } else {
+                emittedUsageTotalsByMessageId[latestAgent.id] = usage
+                TokenUsage(
+                    inputTokens = deltaInput,
+                    outputTokens = deltaOutput,
+                    thinkingTokens = deltaThinking,
+                    totalTokens = deltaTotal
+                )
+            }
+        } ?: return
+        val modelName = _activeModel.value?.takeIf { it.isNotBlank() }
+            ?: AppSettings.getInstance(context).let {
+                val eng = it.selectedEngine.value
+                if (eng.isExternalCli) {
+                    it.modelForEngine(eng).ifBlank { "${eng.id}-default" }
+                } else {
+                    it.selectedModel.value
                 }
-            _turnTokenUsageEvents.tryEmit(usage to modelName)
-        }
+            }
+        _turnTokenUsageEvents.tryEmit(delta to modelName)
     }
 
     private fun isProcessAlive(p: Process?): Boolean {

@@ -42,46 +42,53 @@ class McpConfigManager(context: Context) {
         extraArgs: List<String>,
         envOrHeaders: List<Pair<String, String>>
     ): Result<Unit> = runCatching {
-        when (engine) {
-            EngineType.OPENCODE -> addOpenCodeServer(
-                file = openCodeConfigFile(),
-                name = name,
-                transport = transport,
-                commandOrUrl = commandOrUrl,
-                extraArgs = extraArgs,
-                envOrHeaders = envOrHeaders
-            )
-            EngineType.CODEX -> addCodexServer(
-                file = codexConfigFile(),
-                name = name,
-                transport = transport,
-                commandOrUrl = commandOrUrl,
-                extraArgs = extraArgs,
-                envOrHeaders = envOrHeaders
-            )
-            EngineType.AGY -> error("Antigravity MCP uses agy CLI")
+        synchronized(configLock) {
+            when (engine) {
+                EngineType.OPENCODE -> addOpenCodeServer(
+                    file = openCodeConfigFile(),
+                    name = name,
+                    transport = transport,
+                    commandOrUrl = commandOrUrl,
+                    extraArgs = extraArgs,
+                    envOrHeaders = envOrHeaders
+                )
+                EngineType.CODEX -> addCodexServer(
+                    file = codexConfigFile(),
+                    name = name,
+                    transport = transport,
+                    commandOrUrl = commandOrUrl,
+                    extraArgs = extraArgs,
+                    envOrHeaders = envOrHeaders
+                )
+                EngineType.AGY -> error("Antigravity MCP uses agy CLI")
+            }
         }
     }
 
     fun toggleServer(engine: EngineType, name: String, enable: Boolean): Result<Unit> = runCatching {
-        when (engine) {
-            EngineType.OPENCODE -> toggleOpenCodeServer(openCodeConfigFile(), name, enable)
-            EngineType.CODEX -> toggleCodexServer(codexConfigFile(), name, enable)
-            EngineType.AGY -> error("Antigravity MCP uses agy CLI")
+        synchronized(configLock) {
+            when (engine) {
+                EngineType.OPENCODE -> toggleOpenCodeServer(openCodeConfigFile(), name, enable)
+                EngineType.CODEX -> toggleCodexServer(codexConfigFile(), name, enable)
+                EngineType.AGY -> error("Antigravity MCP uses agy CLI")
+            }
         }
     }
 
     fun removeServer(engine: EngineType, name: String): Result<Unit> = runCatching {
-        when (engine) {
-            EngineType.OPENCODE -> removeOpenCodeServer(openCodeConfigFile(), name)
-            EngineType.CODEX -> removeCodexServer(codexConfigFile(), name)
-            EngineType.AGY -> error("Antigravity MCP uses agy CLI")
+        synchronized(configLock) {
+            when (engine) {
+                EngineType.OPENCODE -> removeOpenCodeServer(openCodeConfigFile(), name)
+                EngineType.CODEX -> removeCodexServer(codexConfigFile(), name)
+                EngineType.AGY -> error("Antigravity MCP uses agy CLI")
+            }
         }
     }
 
     companion object {
         private val BARE_TOML_KEY_REGEX = Regex("""^[A-Za-z0-9_-]+$""")
-        private val SECTION_HEADER_REGEX = Regex("""^\s*\[([^\[\]]+)]\s*(?:#.*)?$""")
+        private val SECTION_HEADER_REGEX = Regex("""^\s*\[\[?([^\[\]]+)]]\s*(?:#.*)?$""")
+        private val configLock = Any()
 
         // =====================================================================
         // OpenCode (`opencode.json`)
@@ -493,10 +500,16 @@ class McpConfigManager(context: Context) {
                     when (ch) {
                         '\\' -> append("\\\\")
                         '"' -> append("\\\"")
+                        '\b' -> append("\\b")
+                        '\u000C' -> append("\\f")
                         '\n' -> append("\\n")
                         '\r' -> append("\\r")
                         '\t' -> append("\\t")
-                        else -> append(ch)
+                        else -> if (ch.code in 0x00..0x1F || ch.code == 0x7F) {
+                            append("\\u%04x".format(ch.code))
+                        } else {
+                            append(ch)
+                        }
                     }
                 }
             }

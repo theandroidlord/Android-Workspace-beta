@@ -75,12 +75,33 @@ class OpenCodeAuthManager(private val context: Context) {
             for ((k, v) in prootEnv) env[k] = v
             pb.redirectErrorStream(true)
             val proc = pb.start()
-            val output = proc.inputStream.bufferedReader().use { it.readText() }
+            runCatching { proc.outputStream.close() }
+            val captured = ByteArrayOutputStreamCap(64 * 1024)
+            val readerThread = Thread({
+                runCatching {
+                    val buf = ByteArray(2048)
+                    proc.inputStream.use { input ->
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read < 0) break
+                            captured.append(buf, read)
+                        }
+                    }
+                }
+            }, "opencode-auth-verify-reader").apply {
+                isDaemon = true
+                start()
+            }
             val finished = proc.waitFor(12L, java.util.concurrent.TimeUnit.SECONDS)
             if (!finished) {
                 proc.destroyForcibly()
+                runCatching { proc.waitFor(2L, java.util.concurrent.TimeUnit.SECONDS) }
+                runCatching { proc.inputStream.close() }
+                runCatching { readerThread.join(1000L) }
                 error("Timed out verifying OpenCode credentials")
             }
+            runCatching { readerThread.join(1000L) }
+            val output = captured.asUtf8String()
             val code = proc.exitValue()
             if (code != 0) {
                 error("OpenCode verification failed (exit $code): ${output.trim().take(120)}")
@@ -90,6 +111,19 @@ class OpenCodeAuthManager(private val context: Context) {
     }
 
     companion object {
+        private class ByteArrayOutputStreamCap(private val maxBytes: Int) {
+            private val out = java.io.ByteArrayOutputStream()
+            @Synchronized
+            fun append(buf: ByteArray, len: Int) {
+                val remaining = maxBytes - out.size()
+                if (remaining > 0) {
+                    out.write(buf, 0, minOf(len, remaining))
+                }
+            }
+            @Synchronized
+            fun asUtf8String(): String = out.toString(Charsets.UTF_8.name())
+        }
+
         const val RELATIVE_AUTH_PATH = "root/.local/share/opencode/auth.json"
         private const val MIN_API_KEY_LENGTH = 8
         private const val MAX_API_KEY_LENGTH = 512

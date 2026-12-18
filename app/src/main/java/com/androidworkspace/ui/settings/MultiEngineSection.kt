@@ -149,8 +149,11 @@ fun MultiEngineSection(
     var showRemoveConfirmDialog by rememberSaveable { mutableStateOf(false) }
     var showOpenCodePrivacyDialog by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(openCodeInstallState, isAgyaInstalled) {
-        if (openCodeInstallState is OpenCodeInstallState.Ready || isAgyaInstalled) {
+    LaunchedEffect(openCodeInstallState, codexInstallState, isAgyaInstalled) {
+        if (openCodeInstallState is OpenCodeInstallState.Ready ||
+            codexInstallState is CodexInstallState.Ready ||
+            isAgyaInstalled
+        ) {
             showInstallGuidance = false
         }
     }
@@ -1255,7 +1258,6 @@ private fun SimpleCliRuntimeCard(
     onOpenAuthScreen: (() -> Unit)? = null
 ) {
     val focusManager = LocalFocusManager.current
-    var draftModel by remember(model) { mutableStateOf(model) }
     var showAuthDialog by rememberSaveable { mutableStateOf(false) }
 
     Surface(
@@ -1340,11 +1342,18 @@ private fun SimpleCliRuntimeCard(
             }
 
             if (isInstalling) {
-                LinearProgressIndicator(
-                    progress = { installProgress.coerceIn(0f, 1f) },
-                    strokeCap = StrokeCap.Round,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                if (installProgress >= 0f) {
+                    LinearProgressIndicator(
+                        progress = { installProgress.coerceIn(0f, 1f) },
+                        strokeCap = StrokeCap.Round,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        strokeCap = StrokeCap.Round,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
                 Text(
                     text = installStatusLabel,
                     style = MaterialTheme.typography.bodySmall,
@@ -1392,6 +1401,43 @@ private fun SimpleCliRuntimeCard(
                     }
                 }
             } else {
+                var draftModel by rememberSaveable { mutableStateOf(model) }
+                var lastSyncedModel by rememberSaveable { mutableStateOf(model) }
+                var hadFocus by remember { mutableStateOf(false) }
+
+                LaunchedEffect(model) {
+                    if (model != lastSyncedModel) {
+                        lastSyncedModel = model
+                        if (model != draftModel.trim()) {
+                            draftModel = model
+                        }
+                    }
+                }
+
+                val currentDraft by rememberUpdatedState(draftModel)
+                val currentSaved by rememberUpdatedState(model)
+                val currentOnModelChange by rememberUpdatedState(onModelChange)
+
+                val commitDraftModel = {
+                    val trimmed = currentDraft.trim()
+                    if (trimmed != currentDraft) {
+                        draftModel = trimmed
+                    }
+                    lastSyncedModel = trimmed
+                    if (trimmed != currentSaved) {
+                        currentOnModelChange(trimmed)
+                    }
+                }
+
+                DisposableEffect(Unit) {
+                    onDispose {
+                        val trimmed = currentDraft.trim()
+                        if (trimmed != currentSaved) {
+                            currentOnModelChange(trimmed)
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = draftModel,
                     onValueChange = { draftModel = it },
@@ -1402,16 +1448,17 @@ private fun SimpleCliRuntimeCard(
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(
                         onDone = {
-                            onModelChange(draftModel.trim())
+                            commitDraftModel()
                             focusManager.clearFocus()
                         }
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .onFocusChanged { state ->
-                            if (!state.isFocused && draftModel.trim() != model) {
-                                onModelChange(draftModel.trim())
+                            if (hadFocus && !state.isFocused) {
+                                commitDraftModel()
                             }
+                            hadFocus = state.isFocused
                         }
                 )
 
@@ -1421,6 +1468,7 @@ private fun SimpleCliRuntimeCard(
                 ) {
                     FilledTonalButton(
                         onClick = {
+                            commitDraftModel()
                             if (onOpenAuthScreen != null) {
                                 onOpenAuthScreen()
                             } else {

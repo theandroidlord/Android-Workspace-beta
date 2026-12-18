@@ -129,8 +129,9 @@ class ConversationManager(private val context: Context) {
             return null
         }
         return try {
+            val canonicalDir = conversationDir.canonicalFile.toPath()
             val canonicalCandidate = candidate.canonicalFile
-            if (!canonicalCandidate.toPath().startsWith(conversationDir.toPath())) {
+            if (!canonicalCandidate.toPath().startsWith(canonicalDir)) {
                 return null
             }
             canonicalCandidate
@@ -446,11 +447,8 @@ class ConversationManager(private val context: Context) {
                     continue
                 }
 
-                val transcriptFile = File(dir, ".system_generated/logs/transcript.jsonl").let {
-                    if (it.exists()) it else File(dir, "transcript.jsonl")
-                }
-
-                if (!transcriptFile.exists() || transcriptFile.length() == 0L) {
+                val transcriptFile = resolveTranscriptFile(dir) ?: continue
+                if (transcriptFile.length() == 0L) {
                     continue
                 }
 

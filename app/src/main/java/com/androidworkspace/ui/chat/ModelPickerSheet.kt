@@ -617,6 +617,8 @@ fun ModelPickerSheet(
                         val isSelected = openCodeModel.equals(model.id, ignoreCase = true)
                         Surface(
                             onClick = {
+                                draftModel = model.id
+                                lastSyncedModel = model.id
                                 onUpdateOpenCodeModel(model.id)
                                 onDismissRequest()
                             },
@@ -1239,7 +1241,8 @@ private fun ModelOptionRow(
                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
                     color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
                 if (isSelected && isAvailable) {
                     Surface(

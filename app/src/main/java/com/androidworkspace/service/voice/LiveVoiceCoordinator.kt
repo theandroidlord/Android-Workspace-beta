@@ -93,10 +93,14 @@ class LiveVoiceCoordinator(
     private var launchCommandsJob: Job? = null
     private var startupWatchdogJob: Job? = null
     private var retryJob: Job? = null
+    private var postConnectJob: Job? = null
     private var closingJob: Job? = null
     private var transcriptSyncJob: Job? = null
+    private val sessionGeneration = java.util.concurrent.atomic.AtomicLong(0L)
     @Volatile
     private var voiceLiveCommandSent = false
+    @Volatile
+    private var cliMuteSent = false
     private var voiceLiveRetryCount = 0
     @Volatile
     private var cliModelReady = false
@@ -208,8 +212,11 @@ class LiveVoiceCoordinator(
         startupWatchdogJob = null
         retryJob?.cancel()
         retryJob = null
+        postConnectJob?.cancel()
+        postConnectJob = null
         transcriptSyncJob?.cancel()
         transcriptSyncJob = null
+        sessionGeneration.incrementAndGet()
         lastSyncedTranscriptFingerprint = null
         voicePtySession?.let { old ->
             runCatching { old.terminate() }
@@ -217,13 +224,13 @@ class LiveVoiceCoordinator(
         voicePtySession = null
         ttsPlayer.stopImmediate()
         voiceLiveCommandSent = false
+        cliMuteSent = false
         voiceLiveRetryCount = 0
         cliModelReady = false
         liveCallConnected = false
         liveSessionConvId = streamManager.conversationId.value
             ?: appSettings.targetConversationId.value
         sessionStartTimeMs = System.currentTimeMillis()
-        lastSyncedTranscriptFingerprint = null
         lastOnboardingEnterAtMs = 0L
         lastLoggedPtyLine = ""
 
@@ -278,6 +285,8 @@ class LiveVoiceCoordinator(
             delay(25_000L)
             if (_uiState.value.isActive && !liveCallConnected && _uiState.value.state != LiveVoiceState.ERROR) {
                 chatLogger.logVoice("STARTUP_TIMEOUT", "Timed out waiting 25s for /voice live connection")
+                audioServer.stop()
+                AgySessionService.setLiveVoiceActive(context, false)
                 updateUiState {
                     it.copy(
                         state = LiveVoiceState.ERROR,
@@ -385,6 +394,8 @@ class LiveVoiceCoordinator(
                             if (voicePtySession === session && _uiState.value.isActive && _uiState.value.state != LiveVoiceState.ERROR) {
                                 startupWatchdogJob?.cancel()
                                 startupWatchdogJob = null
+                                audioServer.stop()
+                                AgySessionService.setLiveVoiceActive(context, false)
                                 updateUiState {
                                     it.copy(
                                         state = LiveVoiceState.ERROR,
@@ -478,6 +489,8 @@ class LiveVoiceCoordinator(
             }
         } catch (e: Exception) {
             chatLogger.logVoice("PTY_SPAWN_ERR", "${e.message}")
+            audioServer.stop()
+            AgySessionService.setLiveVoiceActive(context, false)
             updateUiState {
                 it.copy(
                     isActive = true,
@@ -517,13 +530,16 @@ class LiveVoiceCoordinator(
             if (newlyConnected) {
                 chatLogger.logVoice("LIVE_CONNECTED", "Native /voice live call connected")
                 startTranscriptSyncLoop()
-                scope.launch {
+                val session = voicePtySession
+                postConnectJob?.cancel()
+                postConnectJob = scope.launch {
                     delay(300L)
-                    if (liveCallConnected && _uiState.value.isActive) {
+                    if (liveCallConnected && _uiState.value.isActive && voicePtySession === session) {
                         sendCliCommand(if (_uiState.value.handsFreeDuplex) "/voice duplex on" else "/voice duplex off")
-                        if (_uiState.value.isMuted) {
+                        if (_uiState.value.isMuted && !cliMuteSent) {
                             delay(250L)
-                            if (liveCallConnected && _uiState.value.isActive) {
+                            if (liveCallConnected && _uiState.value.isActive && voicePtySession === session && _uiState.value.isMuted && !cliMuteSent) {
+                                cliMuteSent = true
                                 sendCliCommand("/voice mute")
                             }
                         }
@@ -558,6 +574,8 @@ class LiveVoiceCoordinator(
                 } else {
                     startupWatchdogJob?.cancel()
                     startupWatchdogJob = null
+                    audioServer.stop()
+                    AgySessionService.setLiveVoiceActive(context, false)
                     chatLogger.logVoice("CLI_UNAVAILABLE", line)
                     updateUiState {
                         it.copy(
@@ -577,6 +595,8 @@ class LiveVoiceCoordinator(
                 (voiceLiveCommandSent && !liveCallConnected && lower.contains("not signed in")) -> {
                 startupWatchdogJob?.cancel()
                 startupWatchdogJob = null
+                audioServer.stop()
+                AgySessionService.setLiveVoiceActive(context, false)
                 chatLogger.logVoice("CLI_UNAVAILABLE", line)
                 updateUiState {
                     it.copy(
@@ -595,6 +615,8 @@ class LiveVoiceCoordinator(
             }
             liveCallConnected && (lower.contains("disconnected") || lower.contains("connection lost") || lower.contains("timed out")) -> {
                 chatLogger.logVoice("CLI_DISCONNECTED", line)
+                audioServer.stop()
+                AgySessionService.setLiveVoiceActive(context, false)
                 updateUiState {
                     if (it.state != LiveVoiceState.ERROR) {
                         it.copy(
@@ -668,13 +690,17 @@ class LiveVoiceCoordinator(
         startupWatchdogJob = null
         retryJob?.cancel()
         retryJob = null
+        postConnectJob?.cancel()
+        postConnectJob = null
         transcriptSyncJob?.cancel()
         transcriptSyncJob = null
         lastSyncedTranscriptFingerprint = null
 
+        val gen = sessionGeneration.incrementAndGet()
         val closingSession = voicePtySession
         voicePtySession = null
         voiceLiveCommandSent = false
+        cliMuteSent = false
         liveCallConnected = false
         liveSessionConvId = null
 
@@ -689,20 +715,24 @@ class LiveVoiceCoordinator(
                 while (closingSession.isAlive && System.currentTimeMillis() < waitDeadline) {
                     delay(100L)
                 }
-                val finalConvId = convToSync
-                    ?: ConversationManager(context).findLatestConversationIdSince(startedAtMs)
-                if (!finalConvId.isNullOrBlank()) {
-                    runCatching { streamManager.switchConversation(finalConvId) }
+                if (sessionGeneration.get() == gen) {
+                    val finalConvId = convToSync
+                        ?: ConversationManager(context).findLatestConversationIdSince(startedAtMs)
+                    if (!finalConvId.isNullOrBlank()) {
+                        runCatching { streamManager.switchConversation(finalConvId) }
+                    }
                 }
             }
         } else {
             closingJob = scope.launch {
-                val finalConvId = convToSync
-                    ?: if (startedAtMs > 0L) {
-                        ConversationManager(context).findLatestConversationIdSince(startedAtMs)
-                    } else null
-                if (!finalConvId.isNullOrBlank()) {
-                    runCatching { streamManager.switchConversation(finalConvId) }
+                if (sessionGeneration.get() == gen) {
+                    val finalConvId = convToSync
+                        ?: if (startedAtMs > 0L) {
+                            ConversationManager(context).findLatestConversationIdSince(startedAtMs)
+                        } else null
+                    if (!finalConvId.isNullOrBlank()) {
+                        runCatching { streamManager.switchConversation(finalConvId) }
+                    }
                 }
             }
         }
@@ -769,9 +799,10 @@ class LiveVoiceCoordinator(
     }
 
     fun setMuted(muted: Boolean) {
-        if (!_uiState.value.isActive) return
+        if (!_uiState.value.isActive || _uiState.value.state == LiveVoiceState.ERROR) return
         audioServer.setMuted(muted)
-        if (_uiState.value.isMuted != muted && voiceLiveCommandSent) {
+        if (voiceLiveCommandSent && cliMuteSent != muted) {
+            cliMuteSent = muted
             sendCliCommand("/voice mute")
         }
         chatLogger.logVoice("MUTE_TOGGLE", "muted=$muted")
@@ -845,9 +876,27 @@ class LiveVoiceCoordinator(
     fun release() {
         AgySessionService.setOnStopAllCallback(null)
         LiveVoiceRuntimeBridge.clearActions()
+        val activeSession = voicePtySession
         stopLiveSession()
         ttsPlayer.setOnPlaybackIdleListener(null)
         ttsPlayer.shutdown()
+        if (activeSession != null) {
+            val pid = activeSession.pid
+            // Signal & close on an independent background thread because scope.cancel() below
+            // cancels both closingJob and PtySession's internal terminationJob.
+            CoroutineScope(Dispatchers.IO).launch {
+                runCatching {
+                    if (activeSession.isAlive) {
+                        PtyNative.sendSignal(pid, 15) // SIGTERM
+                        delay(400L)
+                    }
+                    if (activeSession.isAlive) {
+                        PtyNative.sendSignal(pid, 9) // SIGKILL
+                    }
+                }
+                runCatching { activeSession.closeDescriptors() }
+            }
+        }
         scope.cancel()
         LiveVoiceRuntimeBridge.updateVoiceState(LiveVoiceUiState())
     }

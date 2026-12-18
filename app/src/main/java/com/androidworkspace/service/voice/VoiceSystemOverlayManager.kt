@@ -41,6 +41,7 @@ import androidx.core.graphics.ColorUtils
 import com.androidworkspace.R
 import com.androidworkspace.service.AppSettings
 import com.androidworkspace.ui.theme.AppThemePalette
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -78,8 +79,10 @@ class VoiceSystemOverlayManager(context: Context) {
             super.onConfigurationChanged(newConfig)
             snapAnimator?.cancel()
             snapAnimator = null
-            currentState?.let { applyThemeAndState(it) }
-            mainHandler.post { repositionAfterResizeOrRotation() }
+            refreshReducedMotionCache()
+            currentState?.let { applyThemeAndState(it, newConfig) }
+            val gen = overlayGeneration.get()
+            mainHandler.post { repositionAfterResizeOrRotation(gen) }
         }
     }
 
@@ -108,16 +111,23 @@ class VoiceSystemOverlayManager(context: Context) {
     private var endRipple: RippleDrawable? = null
     private var layoutParams: WindowManager.LayoutParams? = null
 
+    private val overlayGeneration = AtomicLong(0L)
+    @Volatile
+    private var isReleased = false
     private var isAdded = false
     private var currentState: LiveVoiceUiState? = null
     private var lastMutedVisual: Boolean? = null
     private var lastTitleText: String? = null
     private var lastSublineText: String? = null
+    private var lastVoiceStateForMotion: LiveVoiceState? = null
+    private var cachedReducedMotion = false
+    private var hasReducedMotionCache = false
     private var currentPulseMode = PulseMode.NONE
     private var orbPulseAnimator: ObjectAnimator? = null
     private var snapAnimator: ValueAnimator? = null
 
     private var isDragging = false
+    private var activePointerId = MotionEvent.INVALID_POINTER_ID
     private var downRawX = 0f
     private var downRawY = 0f
     private var initialWindowX = 0
@@ -135,33 +145,55 @@ class VoiceSystemOverlayManager(context: Context) {
             val oldH = oldBottom - oldTop
             if (newW > 0 && newH > 0 && (newW != oldW || newH != oldH)) {
                 if (isAdded && !isDragging && snapAnimator?.isRunning != true) {
-                    mainHandler.post { repositionAfterResizeOrRotation() }
+                    val gen = overlayGeneration.get()
+                    mainHandler.post { repositionAfterResizeOrRotation(gen) }
                 }
             }
         }
 
     fun showOrUpdate(state: LiveVoiceUiState) {
+        if (isReleased) return
+        val gen = overlayGeneration.get()
         if (Looper.myLooper() == Looper.getMainLooper()) {
-            showOrUpdateOnMain(state)
+            showOrUpdateOnMain(state, gen)
         } else {
-            mainHandler.post { showOrUpdateOnMain(state) }
+            mainHandler.post { showOrUpdateOnMain(state, gen) }
         }
     }
 
     fun hide() {
+        val gen = overlayGeneration.incrementAndGet()
+        mainHandler.removeCallbacksAndMessages(null)
         if (Looper.myLooper() == Looper.getMainLooper()) {
             hideOnMain()
         } else {
-            mainHandler.post { hideOnMain() }
+            mainHandler.post {
+                if (overlayGeneration.get() == gen) {
+                    hideOnMain()
+                }
+            }
         }
     }
 
-    private fun showOrUpdateOnMain(state: LiveVoiceUiState) {
-        if (!state.isActive || !Settings.canDrawOverlays(appContext)) {
+    fun release() {
+        isReleased = true
+        hide()
+    }
+
+    private fun canDrawOverlays(): Boolean =
+        runCatching { Settings.canDrawOverlays(appContext) }.getOrDefault(false)
+
+    @SuppressLint("RtlHardcoded")
+    private fun showOrUpdateOnMain(state: LiveVoiceUiState, expectedGen: Long) {
+        if (isReleased || expectedGen != overlayGeneration.get()) return
+        if (!state.isActive || !canDrawOverlays()) {
             hideOnMain()
             return
         }
 
+        if (!isAdded) {
+            refreshReducedMotionCache()
+        }
         currentState = state
         val root = ensureViews()
         applyThemeAndState(state)
@@ -191,7 +223,7 @@ class VoiceSystemOverlayManager(context: Context) {
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT
             ).apply {
-                gravity = Gravity.TOP or Gravity.START
+                gravity = Gravity.TOP or Gravity.LEFT
                 x = initialX
                 y = initialY
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -200,7 +232,7 @@ class VoiceSystemOverlayManager(context: Context) {
                 }
             }
 
-            if (!Settings.canDrawOverlays(appContext)) {
+            if (isReleased || expectedGen != overlayGeneration.get() || !canDrawOverlays()) {
                 return
             }
 
@@ -222,10 +254,12 @@ class VoiceSystemOverlayManager(context: Context) {
     }
 
     private fun hideOnMain() {
+        mainHandler.removeCallbacksAndMessages(null)
         snapAnimator?.cancel()
         snapAnimator = null
         stopOrbPulse()
         isDragging = false
+        activePointerId = MotionEvent.INVALID_POINTER_ID
         currentState = null
 
         val root = rootContainer
@@ -249,6 +283,8 @@ class VoiceSystemOverlayManager(context: Context) {
         lastMutedVisual = null
         lastTitleText = null
         lastSublineText = null
+        lastVoiceStateForMotion = null
+        hasReducedMotionCache = false
         currentPulseMode = PulseMode.NONE
         layoutParams = null
         rootContainer = null
@@ -436,12 +472,20 @@ class VoiceSystemOverlayManager(context: Context) {
         return container
     }
 
-    private fun applyThemeAndState(state: LiveVoiceUiState) {
+    private fun applyThemeAndState(
+        state: LiveVoiceUiState,
+        configuration: Configuration? = null
+    ) {
+        if (lastVoiceStateForMotion != state.state) {
+            lastVoiceStateForMotion = state.state
+            refreshReducedMotionCache()
+        }
         val settings = AppSettings.getInstance(appContext)
         val themeMode = settings.themeMode.value
         val palette = AppThemePalette.fromId(settings.themePalette.value)
+        val activeConfig = configuration ?: appContext.resources.configuration
         val isSystemDark =
-            (appContext.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            (activeConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
                 Configuration.UI_MODE_NIGHT_YES
         val isDark = when (themeMode) {
             "dark" -> true
@@ -460,18 +504,18 @@ class VoiceSystemOverlayManager(context: Context) {
             setStroke(dp(1), strokeColor)
         }
 
-        val (orbBgColor, orbFgColor) = when (state.state) {
-            LiveVoiceState.LISTENING ->
-                scheme.primaryContainer.toArgb() to scheme.onPrimaryContainer.toArgb()
-            LiveVoiceState.SPEAKING ->
-                scheme.tertiaryContainer.toArgb() to scheme.onTertiaryContainer.toArgb()
-            LiveVoiceState.THINKING, LiveVoiceState.INTERRUPTING ->
-                scheme.secondaryContainer.toArgb() to scheme.onSecondaryContainer.toArgb()
-            LiveVoiceState.MUTED ->
+        val (orbBgColor, orbFgColor) = when {
+            state.isMuted || state.state == LiveVoiceState.MUTED ->
                 scheme.surfaceContainerHighest.toArgb() to scheme.onSurfaceVariant.toArgb()
-            LiveVoiceState.ERROR ->
+            state.state == LiveVoiceState.LISTENING ->
+                scheme.primaryContainer.toArgb() to scheme.onPrimaryContainer.toArgb()
+            state.state == LiveVoiceState.SPEAKING ->
+                scheme.tertiaryContainer.toArgb() to scheme.onTertiaryContainer.toArgb()
+            state.state == LiveVoiceState.THINKING || state.state == LiveVoiceState.INTERRUPTING ->
+                scheme.secondaryContainer.toArgb() to scheme.onSecondaryContainer.toArgb()
+            state.state == LiveVoiceState.ERROR ->
                 scheme.errorContainer.toArgb() to scheme.onErrorContainer.toArgb()
-            LiveVoiceState.IDLE ->
+            else ->
                 scheme.surfaceContainerHighest.toArgb() to scheme.onSurfaceVariant.toArgb()
         }
         orbBackground?.setColor(orbBgColor)
@@ -527,9 +571,10 @@ class VoiceSystemOverlayManager(context: Context) {
         endRipple?.setColor(ColorStateList.valueOf(ColorUtils.setAlphaComponent(endFgColor, 44)))
         endButton?.setColorFilter(endFgColor, PorterDuff.Mode.SRC_IN)
 
-        val targetPulse = when (state.state) {
-            LiveVoiceState.SPEAKING -> PulseMode.SPEAKING
-            LiveVoiceState.LISTENING -> PulseMode.LISTENING
+        val targetPulse = when {
+            state.isMuted -> PulseMode.NONE
+            state.state == LiveVoiceState.SPEAKING -> PulseMode.SPEAKING
+            state.state == LiveVoiceState.LISTENING -> PulseMode.LISTENING
             else -> PulseMode.NONE
         }
         updateOrbPulse(targetPulse)
@@ -579,17 +624,25 @@ class VoiceSystemOverlayManager(context: Context) {
             MotionEvent.ACTION_DOWN -> {
                 snapAnimator?.cancel()
                 snapAnimator = null
-                downRawX = event.rawX
-                downRawY = event.rawY
+                activePointerId = event.getPointerId(0)
+                downRawX = event.getRawX(0)
+                downRawY = event.getRawY(0)
                 initialWindowX = params.x
                 initialWindowY = params.y
                 isDragging = false
                 return true
             }
 
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                return true
+            }
+
             MotionEvent.ACTION_MOVE -> {
-                val dx = event.rawX - downRawX
-                val dy = event.rawY - downRawY
+                if (activePointerId == MotionEvent.INVALID_POINTER_ID) return false
+                val pointerIndex = event.findPointerIndex(activePointerId)
+                if (pointerIndex < 0) return false
+                val dx = event.getRawX(pointerIndex) - downRawX
+                val dy = event.getRawY(pointerIndex) - downRawY
                 if (!isDragging && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
                     isDragging = true
                     view.isPressed = false
@@ -606,7 +659,26 @@ class VoiceSystemOverlayManager(context: Context) {
                 return true
             }
 
+            MotionEvent.ACTION_POINTER_UP -> {
+                val liftedIndex = event.actionIndex
+                val liftedId = event.getPointerId(liftedIndex)
+                if (liftedId == activePointerId) {
+                    val newIndex = if (liftedIndex == 0) 1 else 0
+                    if (newIndex < event.pointerCount) {
+                        activePointerId = event.getPointerId(newIndex)
+                        downRawX = event.getRawX(newIndex)
+                        downRawY = event.getRawY(newIndex)
+                        initialWindowX = params.x
+                        initialWindowY = params.y
+                    } else {
+                        activePointerId = MotionEvent.INVALID_POINTER_ID
+                    }
+                }
+                return true
+            }
+
             MotionEvent.ACTION_UP -> {
+                activePointerId = MotionEvent.INVALID_POINTER_ID
                 if (!isDragging) {
                     view.performClick()
                 } else {
@@ -618,6 +690,7 @@ class VoiceSystemOverlayManager(context: Context) {
             }
 
             MotionEvent.ACTION_CANCEL -> {
+                activePointerId = MotionEvent.INVALID_POINTER_ID
                 if (isDragging) {
                     hasUserPositioned = true
                     snapToNearestHorizontalEdge()
@@ -668,7 +741,8 @@ class VoiceSystemOverlayManager(context: Context) {
         }
     }
 
-    private fun repositionAfterResizeOrRotation() {
+    private fun repositionAfterResizeOrRotation(expectedGen: Long) {
+        if (isReleased || expectedGen != overlayGeneration.get()) return
         val root = rootContainer ?: return
         val params = layoutParams ?: return
         if (!isAdded || !root.isAttachedToWindow || isDragging || snapAnimator?.isRunning == true) {
@@ -763,15 +837,23 @@ class VoiceSystemOverlayManager(context: Context) {
         }
     }
 
-    private fun isReducedMotionEnabled(): Boolean = try {
-        Settings.Global.getFloat(
-            appContext.contentResolver,
-            Settings.Global.ANIMATOR_DURATION_SCALE,
-            1f
-        ) == 0f
-    } catch (_: Exception) {
-        false
+    private fun refreshReducedMotionCache(): Boolean {
+        val enabled = try {
+            Settings.Global.getFloat(
+                appContext.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f
+            ) == 0f
+        } catch (_: Exception) {
+            false
+        }
+        cachedReducedMotion = enabled
+        hasReducedMotionCache = true
+        return enabled
     }
+
+    private fun isReducedMotionEnabled(): Boolean =
+        if (hasReducedMotionCache) cachedReducedMotion else refreshReducedMotionCache()
 
     private fun dp(value: Int): Int =
         (value * appContext.resources.displayMetrics.density).roundToInt()

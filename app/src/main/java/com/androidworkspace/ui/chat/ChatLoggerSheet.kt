@@ -378,7 +378,9 @@ fun ChatLoggerSheet(
                             SmallFloatingActionButton(
                                 onClick = {
                                     scope.launch {
-                                        listState.animateScrollToItem(filteredLogs.size - 1)
+                                        if (filteredLogs.isNotEmpty()) {
+                                            listState.animateScrollToItem(filteredLogs.size - 1)
+                                        }
                                     }
                                 },
                                 containerColor = MaterialTheme.colorScheme.primaryContainer,

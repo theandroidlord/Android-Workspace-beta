@@ -2,13 +2,20 @@ package com.androidworkspace.runtime
 
 import android.content.Context
 import android.util.Log
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import com.androidworkspace.service.AppSettings
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
 import java.util.concurrent.TimeUnit
 
 /**
@@ -18,6 +25,35 @@ import java.util.concurrent.TimeUnit
 object ProotRunner {
 
     private const val TAG = "ProotRunner"
+    private const val MAX_OUTPUT_BYTES = 4 * 1024 * 1024
+
+    private fun readBoundedStream(inputStream: InputStream, maxBytes: Int): String {
+        return runCatching {
+            inputStream.use { stream ->
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                var totalStored = 0
+                var truncated = false
+                while (true) {
+                    val n = stream.read(buf)
+                    if (n < 0) break
+                    if (n > 0) {
+                        val remaining = maxBytes - totalStored
+                        if (remaining > 0) {
+                            val toWrite = minOf(n, remaining)
+                            out.write(buf, 0, toWrite)
+                            totalStored += toWrite
+                            if (toWrite < n) truncated = true
+                        } else {
+                            truncated = true
+                        }
+                    }
+                }
+                val text = out.toString(Charsets.UTF_8.name())
+                if (truncated) "$text\n... [output truncated at ${maxBytes / (1024 * 1024)} MB]" else text
+            }
+        }.getOrDefault("")
+    }
 
     fun getProotBinary(context: Context): File {
         val nativeLib = File(context.applicationInfo.nativeLibraryDir, "libproot.so")
@@ -734,13 +770,15 @@ object ProotRunner {
             }
         }
 
+        var stdoutDeferred: Deferred<String>? = null
+        var stderrDeferred: Deferred<String>? = null
         try {
             // Concurrently drain stdout and stderr to prevent pipe buffer deadlock
-            val stdoutDeferred = async(Dispatchers.IO) {
-                runCatching { proc.inputStream.bufferedReader().use { it.readText() } }.getOrDefault("")
+            stdoutDeferred = async(Dispatchers.IO) {
+                readBoundedStream(proc.inputStream, MAX_OUTPUT_BYTES)
             }
-            val stderrDeferred = async(Dispatchers.IO) {
-                runCatching { proc.errorStream.bufferedReader().use { it.readText() } }.getOrDefault("")
+            stderrDeferred = async(Dispatchers.IO) {
+                readBoundedStream(proc.errorStream, MAX_OUTPUT_BYTES)
             }
 
             val finished = try {
@@ -749,14 +787,25 @@ object ProotRunner {
                 if (proc.isAlive) proc.destroyForcibly()
                 throw t
             }
+            currentCoroutineContext().ensureActive()
             if (!finished) {
                 Log.w(TAG, "PRoot process timed out after ${timeoutMs}ms, destroying forcibly")
                 proc.destroyForcibly()
                 proc.waitFor(5000, TimeUnit.MILLISECONDS)
                 stdoutDeferred.cancel()
                 stderrDeferred.cancel()
-                val stdout = try { stdoutDeferred.await() } catch (_: Exception) { "" }
-                val stderr = try { stderrDeferred.await() } catch (_: Exception) { "PRoot process timed out after ${timeoutMs}ms" }
+                val stdout = try {
+                    withTimeoutOrNull(1500L) { stdoutDeferred.await() } ?: ""
+                } catch (e: CancellationException) {
+                    if (!isActive) throw e
+                    ""
+                } catch (_: Exception) { "" }
+                val stderr = try {
+                    withTimeoutOrNull(1500L) { stderrDeferred.await() } ?: "PRoot process timed out after ${timeoutMs}ms"
+                } catch (e: CancellationException) {
+                    if (!isActive) throw e
+                    "PRoot process timed out after ${timeoutMs}ms"
+                } catch (_: Exception) { "PRoot process timed out after ${timeoutMs}ms" }
                 return@withContext CommandResult(
                     command = fullArgs,
                     stdout = stdout,
@@ -766,8 +815,14 @@ object ProotRunner {
                 )
             }
 
-            val stdout = runCatching { stdoutDeferred.await() }.getOrDefault("")
-            val stderr = runCatching { stderrDeferred.await() }.getOrDefault("")
+            val stdout = withTimeoutOrNull(2000L) { stdoutDeferred.await() } ?: run {
+                runCatching { proc.inputStream.close() }
+                ""
+            }
+            val stderr = withTimeoutOrNull(2000L) { stderrDeferred.await() } ?: run {
+                runCatching { proc.errorStream.close() }
+                ""
+            }
             val exitCode = proc.exitValue()
             val duration = System.currentTimeMillis() - startTime
 
@@ -782,6 +837,11 @@ object ProotRunner {
             )
         } finally {
             cancelHandle?.dispose()
+            if (proc.isAlive) {
+                runCatching { proc.destroyForcibly() }
+            }
+            stdoutDeferred?.cancel()
+            stderrDeferred?.cancel()
         }
     }
 }

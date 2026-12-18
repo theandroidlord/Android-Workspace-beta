@@ -611,9 +611,10 @@ private fun splitTableRow(trimmedLine: String): List<String> {
 suspend fun saveImageToPictures(context: Context, sourceFilePath: String) {
     val (message, duration) = withContext(Dispatchers.IO) {
         val cleanPath = sourceFilePath.removePrefix("file://")
-        val sourceFile = resolveImageFile(context, cleanPath) ?: File(cleanPath)
-        if (!sourceFile.exists()) {
-            return@withContext "Image file not found at: ${sourceFile.name}" to Toast.LENGTH_SHORT
+        val sourceFile = resolveImageFile(context, cleanPath)
+            ?: return@withContext "Image file not found or inaccessible" to Toast.LENGTH_SHORT
+        if (!sourceFile.exists() || !sourceFile.isFile) {
+            return@withContext "Image file not found or inaccessible" to Toast.LENGTH_SHORT
         }
 
         try {
@@ -637,15 +638,22 @@ suspend fun saveImageToPictures(context: Context, sourceFilePath: String) {
 
                 val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, contentValues)
                 if (uri != null) {
-                    context.contentResolver.openOutputStream(uri)?.use { out ->
-                        sourceFile.inputStream().use { inp ->
-                            inp.copyTo(out)
+                    try {
+                        val outputStream = context.contentResolver.openOutputStream(uri)
+                            ?: throw IllegalStateException("Unable to open output stream for MediaStore URI")
+                        outputStream.use { out ->
+                            sourceFile.inputStream().use { inp ->
+                                inp.copyTo(out)
+                            }
                         }
+                        contentValues.clear()
+                        contentValues.put(MediaStore.Images.Media.IS_PENDING, 0)
+                        context.contentResolver.update(uri, contentValues, null, null)
+                        return@withContext "Saved to Pictures/AndroidWorkspace/$fileName" to Toast.LENGTH_LONG
+                    } catch (e: Exception) {
+                        runCatching { context.contentResolver.delete(uri, null, null) }
+                        throw e
                     }
-                    contentValues.clear()
-                    contentValues.put(MediaStore.Images.Media.IS_PENDING, 0)
-                    context.contentResolver.update(uri, contentValues, null, null)
-                    return@withContext "Saved to Pictures/AndroidWorkspace/$fileName" to Toast.LENGTH_LONG
                 }
             }
 
@@ -748,8 +756,8 @@ fun ImageCard(
         key3 = targetMaxHeightPx
     ) {
         value = withContext(Dispatchers.IO) {
-            val resolvedFile = resolveImageFile(context, cleanPath) ?: File(cleanPath)
-            val exists = resolvedFile.exists()
+            val resolvedFile = resolveImageFile(context, cleanPath)
+            val exists = resolvedFile?.exists() == true
             val decoded = decodeSampledImageBitmap(
                 context = context,
                 file = resolvedFile,

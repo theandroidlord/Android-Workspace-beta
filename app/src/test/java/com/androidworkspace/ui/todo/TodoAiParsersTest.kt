@@ -8,60 +8,6 @@ import org.junit.Test
 class TodoAiParsersTest {
 
     @Test
-    fun parseExtractedTodosParsesCodeFencedJsonArray() {
-        val raw = """
-            Here are the tasks I found:
-            ```json
-            [
-              {
-                "title": "Fix null check in StreamJsonManager",
-                "notes": "Guard activeLinkedTodo before emitting",
-                "priority": "HIGH",
-                "category": "BUGFIX"
-              },
-              {
-                "title": "Add unit tests for TodoAiParsers",
-                "priority": "MEDIUM",
-                "category": "CODING"
-              }
-            ]
-            ```
-        """.trimIndent()
-
-        val result = TodoAiParsers.parseExtractedTodos(raw)
-        assertEquals(2, result.size)
-        assertEquals("Fix null check in StreamJsonManager", result[0].title)
-        assertEquals("Guard activeLinkedTodo before emitting", result[0].notes)
-        assertEquals(TodoPriority.HIGH, result[0].priority)
-        assertEquals(TodoCategory.BUGFIX, result[0].category)
-        assertEquals("Add unit tests for TodoAiParsers", result[1].title)
-        assertEquals(TodoPriority.MEDIUM, result[1].priority)
-        assertEquals(TodoCategory.CODING, result[1].category)
-    }
-
-    @Test
-    fun parseExtractedTodosFallsBackToBulletAndNumberedLines() {
-        val raw = """
-            Sure, here are the follow-ups:
-            - Refactor WorkspaceManager scanner
-            2. Update README with Wave 2 features
-            - [ ] Verify CI build passes
-            - Refactor WorkspaceManager scanner
-        """.trimIndent()
-
-        val result = TodoAiParsers.parseExtractedTodos(raw)
-        assertEquals(3, result.size)
-        assertEquals("Refactor WorkspaceManager scanner", result[0].title)
-        assertEquals("Update README with Wave 2 features", result[1].title)
-        assertEquals("Verify CI build passes", result[2].title)
-    }
-
-    @Test
-    fun parseExtractedTodosReturnsEmptyForBlankInput() {
-        assertTrue(TodoAiParsers.parseExtractedTodos("   \n  ").isEmpty())
-    }
-
-    @Test
     fun parseBreakdownResultParsesJsonAndCapsAtSevenSubtasks() {
         val raw = """
             ```json

@@ -32,10 +32,7 @@ import com.androidworkspace.runtime.OpenCodeModelRepository
 import com.androidworkspace.runtime.PtyAuthManager
 import com.androidworkspace.runtime.QuotaInfo
 import com.androidworkspace.service.AppSettings
-import com.androidworkspace.service.ConversationManager
 import com.androidworkspace.service.EngineType
-import com.androidworkspace.ui.todo.ExtractedTodoCandidate
-import com.androidworkspace.ui.todo.TodoAiParsers
 import com.androidworkspace.service.voice.LiveVoiceCoordinator
 import com.androidworkspace.service.voice.LiveVoiceUiState
 import com.androidworkspace.service.voice.VoiceAudioRoute
@@ -617,20 +614,28 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         streamManager.clearQueuedPrompts()
     }
 
+    private var transcriptJob: Job? = null
+
     fun openSubagentTranscript(workerName: String, logUri: String) {
+        transcriptJob?.cancel()
         _transcriptWorkerName.value = workerName
+        _transcriptEntries.value = emptyList()
         _isLoadingTranscript.value = true
-        viewModelScope.launch {
+        transcriptJob = viewModelScope.launch {
             val entries = withContext(Dispatchers.IO) {
                 val file = SubagentTranscriptReader.resolveTranscriptFile(logUri, homeDir)
                 SubagentTranscriptReader.readTranscriptEntries(file)
             }
-            _transcriptEntries.value = entries
-            _isLoadingTranscript.value = false
+            if (_transcriptWorkerName.value == workerName) {
+                _transcriptEntries.value = entries
+                _isLoadingTranscript.value = false
+            }
         }
     }
 
     fun dismissSubagentTranscript() {
+        transcriptJob?.cancel()
+        transcriptJob = null
         _transcriptWorkerName.value = null
         _transcriptEntries.value = emptyList()
         _isLoadingTranscript.value = false
@@ -1322,6 +1327,17 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                     }
                                 }
                             } catch (e: CancellationException) {
+                                streamManager.updateMessageById(btwId) { msg ->
+                                    if (msg is ChatMessage.Btw && msg.isLoading) {
+                                        msg.copy(
+                                            answer = "Request cancelled.",
+                                            isLoading = false,
+                                            isError = true
+                                        )
+                                    } else {
+                                        msg
+                                    }
+                                }
                                 throw e
                             } catch (error: Exception) {
                                 if (streamManager.conversationId.value == targetConvId) {
@@ -1717,106 +1733,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         clipboard.setPrimaryClip(ClipData.newPlainText("Agy Response", textToCopy))
         streamManager.addSystemNotice("Copied $label to clipboard (${textToCopy.length} chars).")
     }
-
-    suspend fun extractTodosFromConversation(
-        sourceMessageText: String? = null
-    ): Result<List<ExtractedTodoCandidate>> =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val singleMessageSource = sourceMessageText?.trim()?.takeIf { it.isNotBlank() }
-                val isSingleMessage = singleMessageSource != null
-                val sourceText = if (singleMessageSource != null) {
-                    singleMessageSource
-                } else {
-                    val convId = streamManager.conversationId.value
-                    val exported = if (!convId.isNullOrBlank()) {
-                        runCatching {
-                            ConversationManager(getApplication()).exportTranscriptMarkdown(convId)
-                        }.getOrDefault("")
-                    } else {
-                        ""
-                    }
-
-                    exported.ifBlank {
-                        messages.value.mapNotNull { msg ->
-                            when (msg) {
-                                is ChatMessage.User -> "User:\n${msg.content}"
-                                is ChatMessage.Agent -> if (msg.content.isNotBlank()) "Assistant:\n${msg.content}" else null
-                                is ChatMessage.Btw -> if (msg.answer.isNotBlank()) "Side Q: ${msg.question}\nSide A: ${msg.answer}" else null
-                                else -> null
-                            }
-                        }.joinToString("\n\n")
-                    }.trim()
-                }
-
-                if (sourceText.isBlank()) {
-                    throw IllegalStateException("No conversation messages to extract tasks from.")
-                }
-
-                val boundedSource = if (sourceText.length > 12_000) {
-                    if (isSingleMessage) sourceText.take(12_000) else sourceText.takeLast(12_000)
-                } else {
-                    sourceText
-                }
-
-                val prompt = buildString {
-                    if (isSingleMessage) {
-                        appendLine("Extract actionable to-do tasks, follow-ups, or bugfixes from the assistant response below.")
-                    } else {
-                        appendLine("Extract actionable to-do tasks, follow-ups, or bugfixes from the conversation transcript below.")
-                    }
-                    appendLine("Return ONLY a JSON array of objects with fields:")
-                    appendLine("""[{"title": "short imperative task", "notes": "optional context", "priority": "LOW|MEDIUM|HIGH|URGENT", "category": "GENERAL|CODING|BUGFIX|REVIEW|IDEAS"}]""")
-                    appendLine("If there are no actionable tasks, return [].")
-                    appendLine()
-                    appendLine(if (isSingleMessage) "Response:" else "Transcript:")
-                    append(boundedSource)
-                }
-
-                val wsDir = File(appSettings.activeWorkspace.value).takeIf { it.exists() && it.isDirectory }
-                    ?: bootstrapper.homeDir
-
-                val activeEngine = appSettings.selectedEngine.value
-                if (activeEngine.isExternalCli) {
-                    if (!isExternalCliInstalled(activeEngine)) {
-                        throw IllegalStateException("${activeEngine.displayName} is not installed. Tap the Aw logo in Chat to install it.")
-                    }
-                    val cliModel = appSettings.modelForEngine(activeEngine)
-                    val output = when (activeEngine) {
-                        EngineType.OPENCODE -> OpenCodeStreamAdapter(getApplication()).runOneShot(
-                            prompt = prompt,
-                            model = cliModel,
-                            workingDir = wsDir.absolutePath
-                        ).getOrElse { err ->
-                            throw IllegalStateException(err.message ?: "OpenCode task extraction failed", err)
-                        }
-                        EngineType.CODEX -> CodexStreamAdapter(getApplication()).runOneShot(
-                            prompt = prompt,
-                            model = cliModel,
-                            workingDir = wsDir.absolutePath
-                        )
-                        EngineType.AGY -> ""
-                    }
-                    return@runCatching TodoAiParsers.parseExtractedTodos(output)
-                }
-
-                val result = processManager.runPrintPrompt(
-                    prompt = prompt,
-                    model = appSettings.selectedModel.value,
-                    workingDir = wsDir,
-                    timeoutMs = 45_000L
-                )
-                val output = result.stdout.trim().ifBlank { result.stderr.trim() }
-                if (result.exitCode != 0 && result.stdout.isBlank()) {
-                    throw IllegalStateException(
-                        output.ifBlank { "Task extraction failed with exit code ${result.exitCode}" }
-                    )
-                }
-                TodoAiParsers.parseExtractedTodos(result.stdout.ifBlank { output })
-            }.onFailure { err ->
-                if (err is CancellationException) throw err
-            }
-        }
 
     override fun onCleared() {
         btwJob?.cancel()

@@ -106,6 +106,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -113,6 +114,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.androidworkspace.service.AgySessionService
 import com.androidworkspace.service.AppSettings
@@ -850,6 +852,8 @@ fun MainAppScaffold(
             label = "floating_voice_pill_offset_y"
         )
 
+        val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+        val currentIsRtl by rememberUpdatedState(isRtl)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -892,7 +896,7 @@ fun MainAppScaffold(
                                     requireUnconsumed = false,
                                     pass = PointerEventPass.Initial
                                 )
-                                val startRootPos = pillCoords?.localToRoot(down.position) ?: down.position
+                                val startRootPos = pillCoords?.takeIf { it.isAttached }?.localToRoot(down.position) ?: down.position
                                 var lastRootPos = startRootPos
                                 var dragging = false
                                 val pointerId = down.id
@@ -907,7 +911,7 @@ fun MainAppScaffold(
                                             }
                                             break
                                         }
-                                        val currentRootPos = pillCoords?.localToRoot(change.position) ?: change.position
+                                        val currentRootPos = pillCoords?.takeIf { it.isAttached }?.localToRoot(change.position) ?: change.position
                                         if (!dragging) {
                                             val dx = currentRootPos.x - startRootPos.x
                                             val dy = currentRootPos.y - startRootPos.y
@@ -918,7 +922,8 @@ fun MainAppScaffold(
                                                 change.consume()
                                             }
                                         } else {
-                                            val stepX = currentRootPos.x - lastRootPos.x
+                                            val rawStepX = currentRootPos.x - lastRootPos.x
+                                            val stepX = if (currentIsRtl) -rawStepX else rawStepX
                                             val stepY = currentRootPos.y - lastRootPos.y
                                             lastRootPos = currentRootPos
                                             pillOffsetX = (pillOffsetX + stepX).coerceIn(currentMinOffsetX, 0f)
@@ -1267,26 +1272,6 @@ private fun MainTabContent(
                         onSwitchToTerminal = { onSelectTab(AppTab.TERMINAL) },
                         onOpenDrawer = onOpenDrawer,
                         onMarkTodoDone = { todoId -> todoViewModel.markDone(todoId) },
-                        onAddToTodo = { title, notes ->
-                            todoViewModel.addTodo(
-                                title = title,
-                                notes = notes,
-                                workspacePath = chatViewModel.activeWorkspace.value
-                            )
-                        },
-                        onImportExtractedTodos = { candidates ->
-                            val ws = chatViewModel.activeWorkspace.value
-                            candidates.forEach { candidate ->
-                                todoViewModel.addTodo(
-                                    title = candidate.title,
-                                    notes = candidate.notes,
-                                    priority = candidate.priority,
-                                    category = candidate.category,
-                                    workspacePath = ws
-                                )
-                            }
-                        },
-                        onNavigateToTodo = { onSelectTab(AppTab.TODO) },
                         onOpenEngineHub = onOpenEngineHub
                     )
                 }

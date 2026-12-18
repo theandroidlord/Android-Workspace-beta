@@ -874,11 +874,7 @@ fun WorkspacesScreen(
                                 renameInput = ""
                                 renameError = null
                             }.onFailure { err ->
-                                val msg = err.message ?: "Failed to rename"
-                                renameError = msg
-                                scope.launch {
-                                    sheetSnackbarHostState.showSnackbar(msg)
-                                }
+                                renameError = err.message ?: "Failed to rename"
                             }
                         }
                     },
@@ -1092,11 +1088,7 @@ fun WorkspacesScreen(
                                 targetCreateDirPath = null
                                 showNewFileDialog = false
                             }.onFailure { err ->
-                                val msg = err.message ?: "Failed to create file"
-                                newFileError = msg
-                                scope.launch {
-                                    sheetSnackbarHostState.showSnackbar(msg)
-                                }
+                                newFileError = err.message ?: "Failed to create file"
                             }
                         }
                     },
@@ -2836,11 +2828,7 @@ fun FilePreviewDialog(
         )
     ) {
         BackHandler(enabled = isEditing) {
-            if (hasUnsavedChanges) {
-                pendingDiscardTarget = PreviewDiscardTarget.DISMISS
-            } else {
-                isEditing = false
-            }
+            requestLeaveOrRun(PreviewDiscardTarget.EXIT_EDIT)
         }
 
         Surface(

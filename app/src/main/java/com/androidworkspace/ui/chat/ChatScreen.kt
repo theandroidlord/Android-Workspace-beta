@@ -170,7 +170,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -269,7 +268,6 @@ import com.androidworkspace.service.EngineType
 import com.androidworkspace.service.FileOpener
 import com.androidworkspace.service.VoiceInputManager
 import com.androidworkspace.service.VoiceRecorder
-import com.androidworkspace.ui.todo.ExtractedTodoCandidate
 import com.androidworkspace.ui.theme.AntigravityLogo
 import com.androidworkspace.ui.theme.LocalIsDarkTheme
 import java.io.File
@@ -388,9 +386,6 @@ fun ChatScreen(
     modifier: Modifier = Modifier,
     onOpenDrawer: (() -> Unit)? = null,
     onMarkTodoDone: ((String) -> Unit)? = null,
-    onAddToTodo: ((title: String, notes: String) -> Unit)? = null,
-    onImportExtractedTodos: ((List<ExtractedTodoCandidate>) -> Unit)? = null,
-    onNavigateToTodo: (() -> Unit)? = null,
     onOpenEngineHub: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -481,12 +476,6 @@ fun ChatScreen(
     var showImagePreviewDialog by rememberSaveable { mutableStateOf(false) }
     var quotedPassage by rememberSaveable { mutableStateOf<String?>(null) }
     var isQueueExpanded by rememberSaveable { mutableStateOf(false) }
-    var showExtractTodosSheet by remember { mutableStateOf(false) }
-    var isExtractingTodos by remember { mutableStateOf(false) }
-    var extractTodosError by remember { mutableStateOf<String?>(null) }
-    var extractedCandidates by remember { mutableStateOf<List<ExtractedTodoCandidate>>(emptyList()) }
-    var selectedExtractIndices by remember { mutableStateOf<Set<Int>>(emptySet()) }
-    var extractTodosJob by remember { mutableStateOf<Job?>(null) }
     var workspaceMentions by remember(activeWorkspace) { mutableStateOf<List<MentionCandidate>>(emptyList()) }
     val composerFocusRequester = remember { FocusRequester() }
 
@@ -513,29 +502,6 @@ fun ChatScreen(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val reducedMotion = LocalReducedMotion.current
-
-    var extractTodosFromParagraph by remember { mutableStateOf(false) }
-    fun triggerExtractTodos(sourceText: String? = null) {
-        extractTodosFromParagraph = !sourceText.isNullOrBlank()
-        showExtractTodosSheet = true
-        isExtractingTodos = true
-        extractTodosError = null
-        extractedCandidates = emptyList()
-        selectedExtractIndices = emptySet()
-        extractTodosJob?.cancel()
-        extractTodosJob = scope.launch {
-            viewModel.extractTodosFromConversation(sourceText)
-                .onSuccess { items ->
-                    extractedCandidates = items
-                    selectedExtractIndices = items.indices.toSet()
-                    isExtractingTodos = false
-                }
-                .onFailure { err ->
-                    extractTodosError = err.message ?: "Failed to extract tasks"
-                    isExtractingTodos = false
-                }
-        }
-    }
 
     val currentOnMarkTodoDone by rememberUpdatedState(onMarkTodoDone)
     LaunchedEffect(viewModel) {
@@ -672,15 +638,6 @@ fun ChatScreen(
     var isRecordingVoice by remember { mutableStateOf(false) }
     var recordingDurationSeconds by remember { mutableStateOf(0) }
     val voiceRecorder = remember { VoiceRecorder(appContext) }
-
-    DisposableEffect(voiceInputManager, voiceRecorder) {
-        onDispose {
-            voiceInputManager.cancel()
-            voiceRecorder.cancelRecording()
-            extractTodosJob?.cancel()
-            imageCopyJob?.cancel()
-        }
-    }
 
     LaunchedEffect(attachedImagePath) {
         val path = attachedImagePath
@@ -1573,16 +1530,13 @@ fun ChatScreen(
                             },
                             onDismissBtw = { btwId ->
                                 viewModel.dismissBtw(btwId)
-                            },
-                            onExtractTodos = if (onImportExtractedTodos != null) {
-                                { text -> triggerExtractTodos(text) }
-                            } else {
-                                null
                             }
                         )
                     }
 
-                    if (isGenerating && (messages.isEmpty() || messages.lastOrNull() is com.androidworkspace.model.ChatMessage.User || ((messages.lastOrNull() as? com.androidworkspace.model.ChatMessage.Agent)?.content?.isBlank() == true))) {
+                    val lastMsg = messages.lastOrNull()
+                    val lastAgent = lastMsg as? com.androidworkspace.model.ChatMessage.Agent
+                    if (isGenerating && (messages.isEmpty() || lastMsg is com.androidworkspace.model.ChatMessage.User || (lastAgent != null && lastAgent.content.isBlank() && lastAgent.thinking.isBlank()))) {
                         item(key = "deep_thinking_indicator") {
                             ThinkingIndicatorBubble(
                                 modelName = if (selectedEngine.isExternalCli) {
@@ -3775,198 +3729,6 @@ fun ChatScreen(
         )
     }
 
-    if (showExtractTodosSheet) {
-        val extractSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = {
-                extractTodosJob?.cancel()
-                extractTodosJob = null
-                isExtractingTodos = false
-                showExtractTodosSheet = false
-            },
-            sheetState = extractSheetState
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .windowInsetsPadding(
-                        WindowInsets.displayCutout.union(WindowInsets.navigationBars)
-                            .only(WindowInsetsSides.Horizontal)
-                    )
-                    .imePadding()
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text(
-                    text = if (extractTodosFromParagraph) "Extract To-Dos" else "Extract To-Dos from Chat",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold
-                )
-
-                when {
-                    isExtractingTodos -> {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 20.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            LoadingMorphIndicator(size = 20.dp, contentDescription = null)
-                            Text(
-                                text = if (extractTodosFromParagraph) {
-                                    "Analyzing response for actionable tasks..."
-                                } else {
-                                    "Analyzing conversation for actionable tasks..."
-                                },
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    extractTodosError != null -> {
-                        Text(
-                            text = extractTodosError ?: "Extraction failed",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 16.dp),
-                            horizontalArrangement = Arrangement.End
-                        ) {
-                            TextButton(onClick = { showExtractTodosSheet = false }) {
-                                Text("Close")
-                            }
-                        }
-                    }
-                    extractedCandidates.isEmpty() -> {
-                        Text(
-                            text = if (extractTodosFromParagraph) {
-                                "No actionable tasks found in this response."
-                            } else {
-                                "No actionable tasks found in this conversation."
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 16.dp),
-                            horizontalArrangement = Arrangement.End
-                        ) {
-                            TextButton(onClick = { showExtractTodosSheet = false }) {
-                                Text("Close")
-                            }
-                        }
-                    }
-                    else -> {
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f, fill = false)
-                                .heightIn(max = 360.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            itemsIndexed(
-                                items = extractedCandidates,
-                                key = { index, candidate -> "${index}_${candidate.title}" }
-                            ) { index, candidate ->
-                                val isChecked = index in selectedExtractIndices
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable {
-                                                selectedExtractIndices = if (isChecked) {
-                                                    selectedExtractIndices - index
-                                                } else {
-                                                    selectedExtractIndices + index
-                                                }
-                                            }
-                                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.Top
-                                    ) {
-                                        Checkbox(
-                                            checked = isChecked,
-                                            onCheckedChange = { checked ->
-                                                selectedExtractIndices = if (checked) {
-                                                    selectedExtractIndices + index
-                                                } else {
-                                                    selectedExtractIndices - index
-                                                }
-                                            }
-                                        )
-                                        Column(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .padding(top = 6.dp),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                                        ) {
-                                            Text(
-                                                text = candidate.title,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.Medium
-                                            )
-                                            if (candidate.notes.isNotBlank()) {
-                                                Text(
-                                                    text = candidate.notes,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                            Text(
-                                                text = "${candidate.priority.label} · ${candidate.category.label}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.primary
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 4.dp, bottom = 20.dp),
-                            horizontalArrangement = Arrangement.End,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            TextButton(onClick = { showExtractTodosSheet = false }) {
-                                Text("Cancel")
-                            }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            val selectedItems = extractedCandidates.filterIndexed { idx, _ -> idx in selectedExtractIndices }
-                            Button(
-                                onClick = {
-                                    onImportExtractedTodos?.invoke(selectedItems)
-                                    showExtractTodosSheet = false
-                                    showComposerSnackbar(
-                                        message = "Imported ${selectedItems.size} task(s) to To-Do",
-                                        actionLabel = if (onNavigateToTodo != null) "View" else null,
-                                        onAction = onNavigateToTodo
-                                    )
-                                },
-                                enabled = selectedItems.isNotEmpty()
-                            ) {
-                                Text("Import Selected (${selectedItems.size})")
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     // Swarm & Multi-Agent Teamwork Overview Bottom Sheet
     if (showSwarmSheet) {
         val swarmSheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -4081,6 +3843,8 @@ private suspend fun decodeSampledImageBitmap(
         BitmapFactory.decodeFile(path, decodeOpts)?.asImageBitmap()
     } catch (_: Exception) {
         null
+    } catch (_: OutOfMemoryError) {
+        null
     }
 }
 
@@ -4182,12 +3946,14 @@ private fun LiveStepChecklistBar(
     var expanded by rememberSaveable { mutableStateOf(false) }
     var dismissed by rememberSaveable { mutableStateOf(false) }
     var userDismissed by rememberSaveable { mutableStateOf(false) }
-    val doneCount = steps.count { it.status.equals("done", ignoreCase = true) }
-    val allDone = steps.isNotEmpty() && steps.all {
+    val doneCount = steps.count {
         it.status.equals("done", ignoreCase = true) || it.status.equals("skipped", ignoreCase = true)
     }
+    val allDone = steps.isNotEmpty() && doneCount == steps.size
     val currentTitle = steps.firstOrNull { it.status.equals("in_progress", ignoreCase = true) }?.title
-        ?: steps.firstOrNull { !it.status.equals("done", ignoreCase = true) }?.title
+        ?: steps.firstOrNull {
+            !it.status.equals("done", ignoreCase = true) && !it.status.equals("skipped", ignoreCase = true)
+        }?.title
         ?: "All steps complete"
 
     LaunchedEffect(steps) {

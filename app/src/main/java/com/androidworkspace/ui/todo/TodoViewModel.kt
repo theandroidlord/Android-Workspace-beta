@@ -293,13 +293,13 @@ class TodoViewModel(application: Application) : AndroidViewModel(application) {
                             workingDir = workingDir,
                             timeoutMs = 45_000L
                         )
-                        val out = result.stdout.trim().ifBlank { result.stderr.trim() }
-                        if (result.exitCode != 0 && result.stdout.isBlank()) {
+                        if (result.exitCode != 0) {
+                            val err = result.stderr.ifBlank { result.stdout }.trim()
                             throw IllegalStateException(
-                                out.ifBlank { "AI breakdown failed with exit code ${result.exitCode}" }
+                                err.ifBlank { "AI breakdown failed with exit code ${result.exitCode}" }
                             )
                         }
-                        result.stdout.ifBlank { out }
+                        result.stdout.ifBlank { result.stderr.trim() }
                     }
                 }
                 val parsed = TodoAiParsers.parseBreakdownResult(rawOutput)
@@ -323,11 +323,18 @@ class TodoViewModel(application: Application) : AndroidViewModel(application) {
                 val existingTitles = existingInWorkspace.mapTo(HashSet()) {
                     it.title.trim().lowercase()
                 }
+                val existingLocations = HashSet<String>()
+                for (item in existingInWorkspace) {
+                    item.notes.lineSequence()
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                        .forEach { existingLocations.add(it) }
+                }
                 scanned.filterNot { comment ->
                     val locationKey = "${comment.filePath}:${comment.lineNumber}"
                     val normalizedTitle = "[${comment.tag}] ${comment.text}".trim().lowercase()
                     val plainTitle = comment.text.trim().lowercase()
-                    existingInWorkspace.any { it.notes.contains(locationKey) } ||
+                    locationKey in existingLocations ||
                         normalizedTitle in existingTitles ||
                         plainTitle in existingTitles
                 }

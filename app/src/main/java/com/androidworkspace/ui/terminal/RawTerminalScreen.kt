@@ -180,7 +180,6 @@ fun RawTerminalScreen(
 
     val session by viewModel.sessionFlow.collectAsState()
     val isCurrentSessionRunning by viewModel.currentSessionRunningFlow.collectAsState()
-    val sessionTitle by viewModel.sessionTitleFlow.collectAsState()
     val isCtrlActive by viewModel.isCtrlActive.collectAsState()
     val isAltActive by viewModel.isAltActive.collectAsState()
     val ctrlState by viewModel.ctrlState.collectAsState()
@@ -1091,12 +1090,15 @@ fun RawTerminalScreen(
                                     view.setTextSize(textSizePx)
                                     view.tag = textSizePx
                                 }
-                                session?.let { activeSess ->
-                                    if (view.currentSession != activeSess) {
+                                if (session != null) {
+                                    if (view.currentSession != session) {
                                         view.stopTextSelectionMode()
-                                        view.attachSession(activeSess)
+                                        view.attachSession(session)
                                         view.post { view.onScreenUpdated() }
                                     }
+                                } else if (view.currentSession != null) {
+                                    view.stopTextSelectionMode()
+                                    view.attachSession(null)
                                 }
                             },
                             onRelease = { view ->

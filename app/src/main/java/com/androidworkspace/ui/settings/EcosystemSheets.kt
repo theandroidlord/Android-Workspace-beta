@@ -693,7 +693,7 @@ fun PluginsSheet(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(bottom = 16.dp)
                 ) {
-                    items(plugins, key = { it.name }) { plugin ->
+                    items(plugins, key = { "${it.marketplace}:${it.name}" }) { plugin ->
                         Card(
                             shape = RoundedCornerShape(16.dp),
                             colors = CardDefaults.cardColors(

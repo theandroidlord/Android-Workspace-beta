@@ -429,17 +429,32 @@ class TodoRepository(private val storageFile: File) {
             if (raw.isBlank()) return emptyList()
             decodeJson(raw)
         } catch (_: Exception) {
+            backupCorruptFile()
             emptyList()
+        }
+    }
+
+    private fun backupCorruptFile() {
+        try {
+            if (storageFile.exists()) {
+                val backup = File(storageFile.parentFile, "${storageFile.name}.corrupt")
+                if (!storageFile.renameTo(backup)) {
+                    storageFile.copyTo(backup, overwrite = true)
+                }
+            }
+        } catch (_: Exception) {
+            // Best-effort backup only
         }
     }
 
     private fun saveToDisk(list: List<TodoItem>) {
         try {
+            val encoded = encodeJson(list)
             storageFile.parentFile?.mkdirs()
             val tmp = File(storageFile.parentFile, "${storageFile.name}.tmp")
-            tmp.writeText(encodeJson(list))
+            tmp.writeText(encoded)
             if (!tmp.renameTo(storageFile)) {
-                storageFile.writeText(encodeJson(list))
+                storageFile.writeText(encoded)
                 tmp.delete()
             }
         } catch (_: Exception) {
@@ -504,23 +519,26 @@ class TodoRepository(private val storageFile: File) {
 
         internal fun decodeJson(raw: String): List<TodoItem> = decodeJsonArray(JSONArray(raw))
 
+        private fun JSONObject.optNonNullString(key: String): String =
+            if (isNull(key)) "" else optString(key, "")
+
         internal fun decodeJsonArray(array: JSONArray): List<TodoItem> {
             val result = ArrayList<TodoItem>(array.length())
             for (i in 0 until array.length()) {
                 val obj = array.optJSONObject(i) ?: continue
-                val id = obj.optString("id").takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
-                val title = obj.optString("title").trim()
+                val id = obj.optNonNullString("id").takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
+                val title = obj.optNonNullString("title").trim()
                 if (title.isEmpty()) continue
                 val subArray = obj.optJSONArray("subtasks")
                 val subtasks = mutableListOf<TodoSubtask>()
                 if (subArray != null) {
                     for (j in 0 until subArray.length()) {
                         val subObj = subArray.optJSONObject(j) ?: continue
-                        val subTitle = subObj.optString("title").trim()
+                        val subTitle = subObj.optNonNullString("title").trim()
                         if (subTitle.isNotEmpty()) {
                             subtasks.add(
                                 TodoSubtask(
-                                    id = subObj.optString("id").takeIf { it.isNotBlank() }
+                                    id = subObj.optNonNullString("id").takeIf { it.isNotBlank() }
                                         ?: UUID.randomUUID().toString(),
                                     title = subTitle,
                                     isDone = subObj.optBoolean("isDone", false)
@@ -530,11 +548,7 @@ class TodoRepository(private val storageFile: File) {
                     }
                 }
                 val due = if (obj.isNull("dueDateMillis")) null else obj.optLong("dueDateMillis", 0L).takeIf { it > 0L }
-                val workspacePath = if (obj.isNull("workspacePath")) {
-                    null
-                } else {
-                    obj.optString("workspacePath", "").trim().ifBlank { null }
-                }
+                val workspacePath = obj.optNonNullString("workspacePath").trim().ifBlank { null }
                 val orderIndex = if (obj.has("orderIndex") && !obj.isNull("orderIndex")) {
                     obj.optInt("orderIndex", i)
                 } else {
@@ -544,11 +558,11 @@ class TodoRepository(private val storageFile: File) {
                     TodoItem(
                         id = id,
                         title = title,
-                        notes = obj.optString("notes", ""),
+                        notes = obj.optNonNullString("notes"),
                         isDone = obj.optBoolean("isDone", false),
                         isPinned = obj.optBoolean("isPinned", false),
-                        priority = TodoPriority.fromName(obj.optString("priority")),
-                        category = TodoCategory.fromName(obj.optString("category")),
+                        priority = TodoPriority.fromName(obj.optNonNullString("priority")),
+                        category = TodoCategory.fromName(obj.optNonNullString("category")),
                         dueDateMillis = due,
                         subtasks = subtasks,
                         workspacePath = workspacePath,

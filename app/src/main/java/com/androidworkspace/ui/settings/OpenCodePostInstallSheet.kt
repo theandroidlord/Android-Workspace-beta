@@ -1,7 +1,10 @@
 package com.androidworkspace.ui.settings
 
+import android.app.Activity
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.ContextWrapper
+import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
@@ -55,6 +58,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,6 +80,12 @@ import com.androidworkspace.runtime.OpenCodeAuthManager
 
 private const val POST_INSTALL_CUSTOM_KEY = "__custom__"
 
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun OpenCodePostInstallSheet(
@@ -88,6 +98,21 @@ fun OpenCodePostInstallSheet(
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    // Apply FLAG_SECURE while entering API keys or authenticating.
+    DisposableEffect(context) {
+        val window = context.findActivity()?.window
+        val hadSecureFlag = window != null &&
+            (window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0
+        if (window != null && !hadSecureFlag) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        onDispose {
+            if (window != null && !hadSecureFlag) {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
+    }
 
     var showApiForm by rememberSaveable { mutableStateOf(false) }
     var showInAppBrowserAuth by rememberSaveable { mutableStateOf(false) }

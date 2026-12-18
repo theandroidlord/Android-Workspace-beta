@@ -77,6 +77,7 @@ object TerminalSessionManager {
     private val pendingLock = Any()
     @Volatile
     private var pendingWorkingDir: String? = null
+    private var pendingWorkingDirSeq: Long = 0L
     @Volatile
     private var cachedCliEngine: com.androidworkspace.service.EngineType? = null
     private val sessions = ConcurrentHashMap<TerminalSessionType, TerminalSession>()
@@ -134,6 +135,7 @@ object TerminalSessionManager {
         val activePendingDir = synchronized(pendingLock) {
             if (requestedDir != null) {
                 pendingWorkingDir = requestedDir
+                pendingWorkingDirSeq++
                 requestedDir
             } else {
                 pendingWorkingDir
@@ -173,6 +175,7 @@ object TerminalSessionManager {
         if (requestedDir != null) {
             synchronized(pendingLock) {
                 pendingWorkingDir = requestedDir
+                pendingWorkingDirSeq++
             }
         }
         scope.launch {
@@ -189,8 +192,8 @@ object TerminalSessionManager {
         startupShellCommand: String? = null
     ) {
         setupMutex.withLock {
-            val requestedWorkingDir = synchronized(pendingLock) {
-                workingDir?.takeIf { it.isNotBlank() } ?: pendingWorkingDir
+            val (requestedWorkingDir, observedPendingSeq) = synchronized(pendingLock) {
+                (workingDir?.takeIf { it.isNotBlank() } ?: pendingWorkingDir) to pendingWorkingDirSeq
             }
             try {
                 // Resolve default session type and validate Alpine installation on IO before touching existing sessions
@@ -254,8 +257,17 @@ object TerminalSessionManager {
                                 selectedEngine.id
                             }
                             val prootCommand = if (!effectiveStartupCmd.isNullOrBlank()) {
-                                val argsSuffix = if (extraArgs.isNotEmpty()) " ${extraArgs.joinToString(" ")}" else ""
-                                mutableListOf(shellExecutable, "-l", "-c", "$effectiveStartupCmd$argsSuffix; exec $shellExecutable -l")
+                                val script = if (extraArgs.isNotEmpty()) {
+                                    "$effectiveStartupCmd \"\$@\"; exec $shellExecutable -l"
+                                } else {
+                                    "$effectiveStartupCmd; exec $shellExecutable -l"
+                                }
+                                mutableListOf(shellExecutable, "-l", "-c", script).apply {
+                                    if (extraArgs.isNotEmpty()) {
+                                        add(shellExecutable)
+                                        addAll(extraArgs)
+                                    }
+                                }
                             } else {
                                 mutableListOf(shellExecutable, "-l").apply { addAll(extraArgs) }
                             }
@@ -402,12 +414,12 @@ object TerminalSessionManager {
 
                         override fun onPasteTextFromClipboard(session: TerminalSession?) {
                             val clipboard = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-                            if (clipboard.hasPrimaryClip() && (clipboard.primaryClip?.itemCount ?: 0) > 0) {
-                                val item = clipboard.primaryClip?.getItemAt(0)
-                                val text = item?.text?.toString() ?: item?.coerceToText(appContext)?.toString() ?: ""
-                                if (text.isNotEmpty()) {
-                                    session?.write(text)
-                                }
+                            val clip = runCatching { clipboard.primaryClip }.getOrNull() ?: return
+                            if (clip.itemCount <= 0) return
+                            val item = clip.getItemAt(0)
+                            val text = item?.text?.toString() ?: item?.coerceToText(appContext)?.toString() ?: ""
+                            if (text.isNotEmpty()) {
+                                session?.write(text)
                             }
                         }
 
@@ -448,7 +460,7 @@ object TerminalSessionManager {
                 }
             } finally {
                 synchronized(pendingLock) {
-                    if (pendingWorkingDir == requestedWorkingDir) {
+                    if (pendingWorkingDirSeq == observedPendingSeq && pendingWorkingDir == requestedWorkingDir) {
                         pendingWorkingDir = null
                     }
                 }

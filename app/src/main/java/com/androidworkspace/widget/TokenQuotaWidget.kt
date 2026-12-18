@@ -966,7 +966,7 @@ private fun buildRefreshButtonSpec(
             iconRes = R.drawable.ic_widget_sync,
             colors = AgyaWidgetColors.primary(),
             semanticDesc = "Syncing quota",
-            action = null
+            action = refreshQuotaAction()
         )
         snapshot.refreshState == WidgetRefreshState.SYNCED -> RefreshButtonSpec(
             iconRes = R.drawable.ic_widget_check,

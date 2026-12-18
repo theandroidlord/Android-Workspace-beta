@@ -65,7 +65,9 @@ import androidx.compose.ui.unit.dp
 import com.androidworkspace.runtime.AlpineManager
 import com.androidworkspace.runtime.ProotRunner
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.file.Files
@@ -223,12 +225,13 @@ private suspend fun runRipgrepSearch(
     return matches
 }
 
-private fun runKotlinWalkSearch(
+private suspend fun runKotlinWalkSearch(
     canonicalRoot: File,
     query: String,
     caseSensitive: Boolean,
     useRegex: Boolean
 ): List<CodeSearchMatch> {
+    val ctx = currentCoroutineContext()
     val compiledRegex = if (useRegex) {
         val options = if (caseSensitive) emptySet() else setOf(RegexOption.IGNORE_CASE)
         runCatching { Regex(query, options) }.getOrNull() ?: return emptyList()
@@ -246,6 +249,7 @@ private fun runKotlinWalkSearch(
         }
 
     for (file in walker) {
+        ctx.ensureActive()
         if (matches.size >= MAX_CODE_SEARCH_MATCHES) break
         if (!file.isFile) continue
         if (file.length() > MAX_CODE_SEARCH_FILE_BYTES) continue
@@ -259,6 +263,7 @@ private fun runKotlinWalkSearch(
             canonicalFile.bufferedReader().useLines { lines ->
                 for (lineText in lines) {
                     lineIndex++
+                    if (lineIndex % 256 == 0) ctx.ensureActive()
                     val hit = if (compiledRegex != null) {
                         compiledRegex.containsMatchIn(lineText)
                     } else {

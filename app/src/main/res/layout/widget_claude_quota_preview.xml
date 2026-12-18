@@ -132,14 +132,15 @@
                     android:layout_width="match_parent"
                     android:layout_height="0dp"
                     android:layout_weight="1"
-                    android:gravity="bottom|center_vertical"
+                    android:gravity="bottom"
                     android:orientation="horizontal">
 
                     <TextView
-                        android:layout_width="42dp"
+                        android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:fontFamily="@font/product_sans_bold"
                         android:maxLines="1"
+                        android:minWidth="42dp"
                         android:text="72%"
                         android:textColor="@color/widget_preview_5h"
                         android:textSize="14.5sp"
@@ -197,14 +198,15 @@
                     android:layout_width="match_parent"
                     android:layout_height="0dp"
                     android:layout_weight="1"
-                    android:gravity="bottom|center_vertical"
+                    android:gravity="bottom"
                     android:orientation="horizontal">
 
                     <TextView
-                        android:layout_width="42dp"
+                        android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:fontFamily="@font/product_sans_bold"
                         android:maxLines="1"
+                        android:minWidth="42dp"
                         android:text="46%"
                         android:textColor="@color/widget_preview_wk"
                         android:textSize="14.5sp"

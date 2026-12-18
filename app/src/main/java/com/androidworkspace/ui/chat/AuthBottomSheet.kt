@@ -122,7 +122,7 @@ fun AuthBottomSheet(
         }
     )
     val scope = rememberCoroutineScope()
-    var verificationCode by rememberSaveable { mutableStateOf("") }
+    var verificationCode by remember(authEvent.url) { mutableStateOf("") }
     var isCodeVisible by rememberSaveable { mutableStateOf(false) }
     val clipboardManager = LocalClipboardManager.current
     val authManager = remember(context) { AuthManager(context) }

@@ -162,6 +162,8 @@ class OpenCodeModelRepository private constructor(private val context: Context) 
                     _freeModels.value = parsed.filter { it.isFree }
                     _lastUpdatedMs.value = System.currentTimeMillis()
                     Result.success(parsed)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     Log.w(TAG, "Failed fetching live OpenCode models: ${e.message}")
                     val msg = e.message ?: "Failed to fetch OpenCode models"

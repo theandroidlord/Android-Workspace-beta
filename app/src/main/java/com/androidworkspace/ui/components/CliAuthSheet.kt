@@ -1,10 +1,16 @@
 package com.androidworkspace.ui.components
 
+import android.app.Activity
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.os.PersistableBundle
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.animation.animateContentSize
@@ -83,6 +89,12 @@ import com.androidworkspace.ui.theme.onSemanticSuccessContainerColor
 import com.androidworkspace.ui.theme.semanticSuccessColor
 import com.androidworkspace.ui.theme.semanticSuccessContainerColor
 
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 private data class OpenCodeOAuthProviderOption(
     val id: String,
     val label: String,
@@ -117,6 +129,33 @@ fun InAppCliAuthSheet(
     var codePasteInput by remember { mutableStateOf("") }
     var autoLaunchedUrl by remember { mutableStateOf<String?>(null) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    // Apply FLAG_SECURE while viewing or entering verification codes / OAuth state.
+    DisposableEffect(context) {
+        val window = context.findActivity()?.window
+        val hadSecureFlag = window != null &&
+            (window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0
+        if (window != null && !hadSecureFlag) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        onDispose {
+            if (window != null && !hadSecureFlag) {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
+    }
+
+    fun copySensitiveCode(code: String) {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        val clip = ClipData.newPlainText("Device Code", code).apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                description.extras = PersistableBundle().apply {
+                    putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                }
+            }
+        }
+        cm?.setPrimaryClip(clip)
+    }
 
     fun openUrlInBrowser(url: String) {
         val uri = Uri.parse(url)
@@ -293,8 +332,7 @@ fun InAppCliAuthSheet(
                                 }
                                 FilledTonalButton(
                                     onClick = {
-                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                        cm?.setPrimaryClip(ClipData.newPlainText("Device Code", current.deviceCode))
+                                        copySensitiveCode(current.deviceCode)
                                         Toast.makeText(context, "Code copied: ${current.deviceCode}", Toast.LENGTH_SHORT).show()
                                     },
                                     shape = CircleShape,
@@ -317,8 +355,7 @@ fun InAppCliAuthSheet(
                     Button(
                         onClick = {
                             if (!current.deviceCode.isNullOrBlank()) {
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                cm?.setPrimaryClip(ClipData.newPlainText("Device Code", current.deviceCode))
+                                copySensitiveCode(current.deviceCode)
                                 Toast.makeText(context, "Code copied — paste in browser", Toast.LENGTH_SHORT).show()
                             }
                             openUrlInBrowser(current.url)

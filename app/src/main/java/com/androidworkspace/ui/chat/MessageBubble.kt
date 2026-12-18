@@ -54,7 +54,6 @@ import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.outlined.FormatQuote
-import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -136,8 +135,7 @@ fun MessageBubble(
     onOpenArtifact: (ArtifactItem) -> Unit = {},
     onProceedArtifact: (ArtifactItem) -> Unit = {},
     onQuoteMessage: ((String) -> Unit)? = null,
-    onDismissBtw: ((String) -> Unit)? = null,
-    onExtractTodos: ((String) -> Unit)? = null
+    onDismissBtw: ((String) -> Unit)? = null
 ) {
     val context = LocalContext.current
 
@@ -337,20 +335,6 @@ fun MessageBubble(
                                     )
                                 }
                             }
-
-                            if (onExtractTodos != null && !message.isStreaming && message.content.isNotBlank()) {
-                                IconButton(
-                                    onClick = { onExtractTodos(message.content) },
-                                    modifier = Modifier.size(48.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Checklist,
-                                        contentDescription = "Extract To-Dos",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
                         }
 
                         if (message.usage != null || message.durationSeconds > 0) {
@@ -426,8 +410,7 @@ fun MessageBubble(
                     clipboard.setPrimaryClip(clip)
                     Toast.makeText(context, "Copied answer", Toast.LENGTH_SHORT).show()
                 },
-                onDismiss = { onDismissBtw?.invoke(message.id) },
-                onExtractTodos = onExtractTodos
+                onDismiss = { onDismissBtw?.invoke(message.id) }
             )
         }
     }
@@ -465,8 +448,7 @@ private fun BtwSideCard(
     message: ChatMessage.Btw,
     modifier: Modifier = Modifier,
     onCopy: () -> Unit,
-    onDismiss: () -> Unit,
-    onExtractTodos: ((String) -> Unit)? = null
+    onDismiss: () -> Unit
 ) {
     Surface(
         modifier = modifier
@@ -513,26 +495,6 @@ private fun BtwSideCard(
                             ),
                             modifier = Modifier.size(18.dp)
                         )
-                    }
-                    if (onExtractTodos != null && !message.isLoading && message.answer.isNotBlank()) {
-                        IconButton(
-                            onClick = {
-                                val sourceText = if (message.question.isNotBlank()) {
-                                    "Q: ${message.question}\n\n${message.answer}"
-                                } else {
-                                    message.answer
-                                }
-                                onExtractTodos(sourceText)
-                            },
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Checklist,
-                                contentDescription = "Extract To-Dos",
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
                     }
                     IconButton(
                         onClick = onDismiss,
@@ -597,8 +559,7 @@ fun TimelineBubble(
     onOpenArtifact: (ArtifactItem) -> Unit = {},
     onProceedArtifact: (ArtifactItem) -> Unit = {},
     onQuoteMessage: ((String) -> Unit)? = null,
-    onDismissBtw: ((String) -> Unit)? = null,
-    onExtractTodos: ((String) -> Unit)? = null
+    onDismissBtw: ((String) -> Unit)? = null
 ) {
     when (item) {
         is TimelineItem.UserItem -> {
@@ -622,8 +583,7 @@ fun TimelineBubble(
                 onOpenArtifact = onOpenArtifact,
                 onProceedArtifact = onProceedArtifact,
                 onQuoteMessage = onQuoteMessage,
-                onDismissBtw = onDismissBtw,
-                onExtractTodos = onExtractTodos
+                onDismissBtw = onDismissBtw
             )
         }
         is TimelineItem.ActionStepperItem -> {
@@ -662,8 +622,7 @@ fun TimelineBubble(
                 onOpenArtifact = onOpenArtifact,
                 onProceedArtifact = onProceedArtifact,
                 onQuoteMessage = onQuoteMessage,
-                onDismissBtw = onDismissBtw,
-                onExtractTodos = onExtractTodos
+                onDismissBtw = onDismissBtw
             )
         }
     }
@@ -681,8 +640,7 @@ fun MessageBubble(
     onOpenArtifact: (ArtifactItem) -> Unit = {},
     onProceedArtifact: (ArtifactItem) -> Unit = {},
     onQuoteMessage: ((String) -> Unit)? = null,
-    onDismissBtw: ((String) -> Unit)? = null,
-    onExtractTodos: ((String) -> Unit)? = null
+    onDismissBtw: ((String) -> Unit)? = null
 ) {
     TimelineBubble(
         item = item,
@@ -692,8 +650,7 @@ fun MessageBubble(
         onOpenArtifact = onOpenArtifact,
         onProceedArtifact = onProceedArtifact,
         onQuoteMessage = onQuoteMessage,
-        onDismissBtw = onDismissBtw,
-        onExtractTodos = onExtractTodos
+        onDismissBtw = onDismissBtw
     )
 }
 

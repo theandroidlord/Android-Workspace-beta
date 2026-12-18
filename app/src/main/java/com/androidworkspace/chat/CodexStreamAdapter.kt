@@ -18,6 +18,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.File
@@ -32,11 +33,13 @@ sealed class CodexStreamEvent {
     data class TurnStarted(override val threadId: String? = null) : CodexStreamEvent()
     data class Text(
         override val threadId: String? = null,
-        val text: String
+        val text: String,
+        val itemId: String = "codex_text"
     ) : CodexStreamEvent()
     data class Reasoning(
         override val threadId: String? = null,
-        val text: String
+        val text: String,
+        val itemId: String = "codex_reasoning"
     ) : CodexStreamEvent()
     data class ToolUse(
         override val threadId: String? = null,
@@ -127,13 +130,13 @@ class CodexStreamAdapter(private val context: Context) {
                         "agent_message" -> {
                             val text = item.optString("text", "")
                             if (text.isNotEmpty() && (type == "item.updated" || type == "item.completed")) {
-                                CodexStreamEvent.Text(text = text)
+                                CodexStreamEvent.Text(text = text, itemId = itemId)
                             } else null
                         }
                         "reasoning" -> {
                             val text = item.optString("text", "")
                             if (text.isNotEmpty() && (type == "item.updated" || type == "item.completed")) {
-                                CodexStreamEvent.Reasoning(text = text)
+                                CodexStreamEvent.Reasoning(text = text, itemId = itemId)
                             } else null
                         }
                         "command_execution" -> {
@@ -371,8 +374,8 @@ class CodexStreamAdapter(private val context: Context) {
         var lastUsage: TokenUsage? = null
         var firstError: String? = null
         var turnCompletedSeen = false
-        var streamedTextSoFar = ""
-        var streamedReasoningSoFar = ""
+        val streamedTextByItem = HashMap<String, String>()
+        val streamedReasoningByItem = HashMap<String, String>()
 
         try {
             // Immediately close stdin pipe so codex exec never blocks waiting for EOF
@@ -413,24 +416,30 @@ class CodexStreamAdapter(private val context: Context) {
                                 }
                                 is CodexStreamEvent.TurnStarted -> Unit
                                 is CodexStreamEvent.Text -> {
-                                    val delta = if (event.text.startsWith(streamedTextSoFar)) {
-                                        event.text.substring(streamedTextSoFar.length)
-                                    } else {
+                                    val prev = streamedTextByItem[event.itemId].orEmpty()
+                                    val delta = if (event.text.startsWith(prev)) {
+                                        event.text.substring(prev.length)
+                                    } else if (prev.isEmpty()) {
                                         if (fullText.isNotEmpty()) "\n\n" + event.text else event.text
+                                    } else {
+                                        ""
                                     }
-                                    streamedTextSoFar = event.text
+                                    streamedTextByItem[event.itemId] = event.text
                                     if (delta.isNotEmpty()) {
                                         fullText.append(delta)
                                         onTextDelta(delta)
                                     }
                                 }
                                 is CodexStreamEvent.Reasoning -> {
-                                    val delta = if (event.text.startsWith(streamedReasoningSoFar)) {
-                                        event.text.substring(streamedReasoningSoFar.length)
-                                    } else {
+                                    val prev = streamedReasoningByItem[event.itemId].orEmpty()
+                                    val delta = if (event.text.startsWith(prev)) {
+                                        event.text.substring(prev.length)
+                                    } else if (prev.isEmpty()) {
                                         event.text
+                                    } else {
+                                        ""
                                     }
-                                    streamedReasoningSoFar = event.text
+                                    streamedReasoningByItem[event.itemId] = event.text
                                     if (delta.isNotEmpty()) {
                                         onReasoningDelta(delta)
                                     }
@@ -458,7 +467,13 @@ class CodexStreamAdapter(private val context: Context) {
                 }
 
                 val exitCode = proc.waitFor()
-                val stderrText = runCatching { stderrDeferred.await() }.getOrDefault("")
+                val stderrText = withTimeoutOrNull(2000L) {
+                    stderrDeferred.await()
+                } ?: run {
+                    runCatching { proc.errorStream.close() }
+                    stderrDeferred.cancel()
+                    ""
+                }
                 if (turnControl.manuallyStopped.get()) {
                     return@coroutineScope CodexTurnResult(
                         threadId = capturedThreadId,
