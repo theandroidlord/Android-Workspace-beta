@@ -87,7 +87,7 @@ class McpConfigManager(context: Context) {
 
     companion object {
         private val BARE_TOML_KEY_REGEX = Regex("""^[A-Za-z0-9_-]+$""")
-        private val SECTION_HEADER_REGEX = Regex("""^\s*\[\[?([^\[\]]+)]]\s*(?:#.*)?$""")
+        private val SECTION_HEADER_REGEX = Regex("""^\s*(?:\[\[([^\[\]]+)]]|\[([^\[\]]+)])\s*(?:#.*)?$""")
         private val configLock = Any()
 
         // =====================================================================
@@ -281,7 +281,7 @@ class McpConfigManager(context: Context) {
             for (rawLine in lines) {
                 val sectionMatch = SECTION_HEADER_REGEX.matchEntire(rawLine)
                 if (sectionMatch != null) {
-                    val segments = parseTomlTablePath(sectionMatch.groupValues[1])
+                    val segments = parseTomlTablePath(sectionMatch.groupValues[1].ifEmpty { sectionMatch.groupValues[2] })
                     if (segments.size == 2 && segments[0] == "mcp_servers") {
                         currentServer = servers.getOrPut(segments[1]) { MutableCodexServer() }
                         inSubTable = false
@@ -390,7 +390,7 @@ class McpConfigManager(context: Context) {
                     if (inTargetSection && !sawEnabled) {
                         result.add("enabled = $enable")
                     }
-                    val segments = parseTomlTablePath(sectionMatch.groupValues[1])
+                    val segments = parseTomlTablePath(sectionMatch.groupValues[1].ifEmpty { sectionMatch.groupValues[2] })
                     inTargetSection = segments.size == 2 && segments[0] == "mcp_servers" && segments[1] == name
                     if (inTargetSection) {
                         foundTarget = true
@@ -432,7 +432,7 @@ class McpConfigManager(context: Context) {
             for (line in lines) {
                 val sectionMatch = SECTION_HEADER_REGEX.matchEntire(line)
                 if (sectionMatch != null) {
-                    val segments = parseTomlTablePath(sectionMatch.groupValues[1])
+                    val segments = parseTomlTablePath(sectionMatch.groupValues[1].ifEmpty { sectionMatch.groupValues[2] })
                     skipping = segments.size >= 2 && segments[0] == "mcp_servers" && segments[1] == name
                 }
                 if (!skipping) {
