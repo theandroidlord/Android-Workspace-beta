@@ -2,7 +2,7 @@ name: Build Android WorkSpace APK
 
 on:
   push:
-    branches: [ main, dev, offagy ]
+    branches: [ main, offagy ]
     tags: [ 'v*' ]
   pull_request:
     branches: [ main ]
@@ -15,7 +15,7 @@ jobs:
   build-debug:
     name: Build Debug APK & Run Unit Tests
     runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
 
     steps:
       - name: Checkout Code
