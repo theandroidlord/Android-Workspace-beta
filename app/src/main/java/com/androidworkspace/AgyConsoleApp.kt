@@ -56,6 +56,7 @@ class AgyConsoleApp : Application() {
             override fun onActivityDestroyed(activity: Activity) = Unit
         })
         com.androidworkspace.widget.WidgetSyncManager.start(this)
+        com.androidworkspace.widget.TodoWidgetSyncManager.start(this)
         Log.i(TAG, "Agy Console application initialized.")
     }
 }

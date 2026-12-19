@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
@@ -25,11 +26,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -144,7 +147,25 @@ fun AboutDialog(
                     title = "UPI Donate",
                     subtitle = "theandroidlord@aubank",
                     enabled = true,
-                    onClick = { openUpiPayment(context, "theandroidlord@aubank") }
+                    onClick = { openUpiPayment(context, "theandroidlord@aubank") },
+                    trailingAction = {
+                        IconButton(
+                            onClick = { copyUpiId(context, "theandroidlord@aubank") }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ContentCopy,
+                                contentDescription = "Copy UPI ID",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                )
+                Text(
+                    text = "If GPay/PhonePe blocks direct P2P links, tap copy and paste the UPI ID in-app.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp)
                 )
 
                 AboutLinkRow(
@@ -170,7 +191,8 @@ private fun AboutLinkRow(
     title: String,
     subtitle: String,
     enabled: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    trailingAction: (@Composable () -> Unit)? = null
 ) {
     Surface(
         onClick = onClick,
@@ -211,7 +233,9 @@ private fun AboutLinkRow(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            if (enabled) {
+            if (trailingAction != null) {
+                trailingAction()
+            } else if (enabled) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                     contentDescription = null,
@@ -236,27 +260,42 @@ private fun openExternalUrl(context: Context, url: String) {
     }
 }
 
+private fun Context.findActivity(): Activity? {
+    var current: Context? = this
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        current = current.baseContext
+    }
+    return null
+}
+
+private fun copyUpiId(context: Context, upiId: String, prefix: String = "Copied UPI ID") {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    clipboard?.setPrimaryClip(ClipData.newPlainText("UPI ID", upiId))
+    Toast.makeText(context, "$prefix: $upiId", Toast.LENGTH_SHORT).show()
+}
+
 private fun openUpiPayment(context: Context, upiId: String) {
     val upiUri = Uri.Builder()
         .scheme("upi")
         .authority("pay")
         .appendQueryParameter("pa", upiId)
         .appendQueryParameter("pn", "theandroidlord")
+        .appendQueryParameter("tn", "Support Android Workspace")
         .appendQueryParameter("cu", "INR")
         .build()
     val upiIntent = Intent(Intent.ACTION_VIEW, upiUri)
+    val activity = context.findActivity()
     val chooser = Intent.createChooser(upiIntent, "Pay with UPI").apply {
-        if (context !is Activity) {
+        if (activity == null) {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
     }
     try {
-        context.startActivity(chooser)
+        (activity ?: context).startActivity(chooser)
     } catch (_: ActivityNotFoundException) {
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        clipboard?.setPrimaryClip(ClipData.newPlainText("UPI ID", upiId))
-        Toast.makeText(context, "No UPI app found. Copied: $upiId", Toast.LENGTH_SHORT).show()
+        copyUpiId(context, upiId, "No UPI app found. Copied")
     } catch (_: Exception) {
-        Toast.makeText(context, "Unable to open UPI app", Toast.LENGTH_SHORT).show()
+        copyUpiId(context, upiId, "Couldn't open UPI app. Copied")
     }
 }
