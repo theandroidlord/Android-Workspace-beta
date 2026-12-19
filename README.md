@@ -1,6 +1,6 @@
 <div align="center">
 
-# WorkSpace
+# Android WorkSpace
 
 **Antigravity, Codex & OpenCode — right in your pocket.**
 
@@ -10,8 +10,8 @@ Built for developers who don't want to wait until they're back at a desk. Chat w
 
 [![Download](https://img.shields.io/badge/Download-v1.2.75-6750A4?style=for-the-badge)](https://github.com/theandroidlord/android-workspace/releases/latest)
 [![Android](https://img.shields.io/badge/Android-10%2B%20ARM64-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://developer.android.com)
-[![Sponsor](https://img.shields.io/badge/GitHub%20Sponsor-Support%20WorkSpace-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/theandroidlord)
-[![UPI Donate](https://img.shields.io/badge/UPI%20Donate-theandroidlord%40aubank-5F259F?style=for-the-badge&logo=googlepay&logoColor=white)](#support-workspace)
+[![Sponsor](https://img.shields.io/badge/GitHub%20Sponsor-Support%20Android%20WorkSpace-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/theandroidlord)
+[![UPI Donate](https://img.shields.io/badge/UPI%20Donate-theandroidlord%40aubank-5F259F?style=for-the-badge&logo=googlepay&logoColor=white)](#support-android-workspace)
 [![Telegram](https://img.shields.io/badge/Telegram-Join%20Us-26A5E4?style=for-the-badge&logo=telegram&logoColor=white)](https://t.me/androidworkspace)
 
 </div>
@@ -25,7 +25,7 @@ Built for developers who don't want to wait until they're back at a desk. Chat w
 <table>
   <tr>
     <td align="center" width="210">
-      <a href="screenshots/01-chat.jpg"><img src="screenshots/01-chat.jpg" alt="WorkSpace Chat" width="190" /></a>
+      <a href="screenshots/01-chat.jpg"><img src="screenshots/01-chat.jpg" alt="Android WorkSpace Chat" width="190" /></a>
     </td>
     <td align="center" width="210">
       <a href="screenshots/02-engines.jpg"><img src="screenshots/02-engines.jpg" alt="Antigravity, OpenCode &amp; Codex" width="190" /></a>
@@ -38,7 +38,7 @@ Built for developers who don't want to wait until they're back at a desk. Chat w
     </td>
   </tr>
   <tr>
-    <td align="center"><b>WorkSpace Chat</b><br/><sub>Model picker &amp; composer</sub></td>
+    <td align="center"><b>Android WorkSpace Chat</b><br/><sub>Model picker &amp; composer</sub></td>
     <td align="center"><b>3 AI Engines</b><br/><sub>Antigravity, OpenCode &amp; Codex</sub></td>
     <td align="center"><b>To-Do List</b><br/><sub>Quick-add &amp; filters</sub></td>
     <td align="center"><b>Terminal</b><br/><sub>Current Engine &amp; Alpine Shell</sub></td>
@@ -72,17 +72,17 @@ Built for developers who don't want to wait until they're back at a desk. Chat w
 
 ---
 
-## Why I Built WorkSpace
+## Why I Built Android WorkSpace
 
 Hey, I'm **theandroidlord** 👋
 
 I love building things on Android and pushing what's actually possible on a phone. I kept wishing I could open a real coding session while travelling or away from my laptop — not a watered-down chatbot, but actual **Antigravity**, **Codex**, and **OpenCode** workflows paired with a real Linux shell.
 
-So I built **WorkSpace**: a personal passion project focused on making mobile coding feel calm, fast, and genuinely useful.
+So I built **Android WorkSpace**: a personal passion project focused on making mobile coding feel calm, fast, and genuinely useful.
 
 ---
 
-## Three Engines. One WorkSpace.
+## Three Engines. One Android WorkSpace.
 
 Switch engines whenever a task calls for a different model or workflow — without leaving your project behind.
 
@@ -102,28 +102,28 @@ Switch engines whenever a task calls for a different model or workflow — witho
 
 ---
 
-## Everything Else Inside WorkSpace
+## Everything Else Inside Android WorkSpace
 
 - **A real Linux terminal on your phone** — Built-in terminal emulator with an extra-keys toolbar running on Alpine Linux (PRoot) for `git`, scripts, packages (`apk add`), and everyday CLI work.
 - **Hands-free voice mode** — Talk through ideas naturally, listen with streaming TTS, keep transcripts synced with chat, minimize to a dock, or use the floating voice pill outside the app.
 - **Home screen widgets** — Check **Gemini** and **Claude / GPT** 5-hour/weekly quota and daily tokens (`2×2`, `3×2`, `4×2`), plus a **To-Do List** widget for pinned and urgent tasks.
 - **Built-in To-Do & project tools** — Project tree view, hidden files toggle, code search, diff viewer, and a local To-Do list with priorities, subtasks, due dates, terminal error capture, and JSON/Markdown import & export.
 - **Feels good to look at** — Material 3 Expressive UI with Material You dynamic color (Android 12+) and 5 calm pale presets: *Mist*, *Sage*, *Lavender*, *Rose*, and *Sand*.
-- **Private & local-first** — Your workspaces, session logs, tasks, and credentials stay inside WorkSpace's private storage on your device.
+- **Private & local-first** — Your workspaces, session logs, tasks, and credentials stay inside Android WorkSpace's private storage on your device.
 
 ---
 
 ## Getting Started
 
 1. Download the latest APK from [Releases](https://github.com/theandroidlord/android-workspace/releases/latest) *(Android 10+, ARM64)*.
-2. Open **WorkSpace** and accept the Terms of Use.
+2. Open **Android WorkSpace** and accept the Terms of Use.
 3. Follow the quick setup: **Micro Linux → Pick your Engine (Antigravity, Codex, or OpenCode) → Sign in → Battery Optimization**.
 
 ---
 
-## Support WorkSpace
+## Support Android WorkSpace
 
-WorkSpace is free, open source, and built solo in my spare time. If it's helped you build, debug, or ship something from your phone, your support genuinely keeps it going!
+Android WorkSpace is free, open source, and built solo in my spare time. If it's helped you build, debug, or ship something from your phone, your support genuinely keeps it going!
 
 [![GitHub Sponsor](https://img.shields.io/badge/Sponsor%20on%20GitHub-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/theandroidlord)
 
