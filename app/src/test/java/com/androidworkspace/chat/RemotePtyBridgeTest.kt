@@ -90,6 +90,11 @@ class RemotePtyBridgeTest {
                 listOf("ERROR: logging before google.Init: I1222 21:03:23.518175       1 server_zerog.go:64] Initialized Android local timezone to Asia/Kolkata")
             )
         )
+        assertNull(
+            RemotePtyTranscriptParser.extractFatalError(
+                listOf("Welcome to the Antigravity CLI. You are currently not signed in.")
+            )
+        )
         assertEquals(
             "error: --remote-agent does not support --print yet.",
             RemotePtyTranscriptParser.extractFatalError(

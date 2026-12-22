@@ -310,7 +310,6 @@ internal object RemotePtyTranscriptParser {
                 lower.contains("does not support --print") ||
                 lower.contains("eligibility check failed") ||
                 lower.contains("permission_denied") ||
-                lower.contains("not signed in") ||
                 lower.contains("authentication required") ||
                 lower.contains("failed to start")
             ) {

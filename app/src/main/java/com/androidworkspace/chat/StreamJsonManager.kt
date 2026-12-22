@@ -3396,7 +3396,8 @@ class StreamJsonManager private constructor(
                 )
 
                 // Wait for PTY TUI readiness or early startup failure (e.g. auth error)
-                val connectDeadline = System.currentTimeMillis() + 6000L
+                val connectDeadline = System.currentTimeMillis() + 15_000L
+                var isConnected = false
                 while (System.currentTimeMillis() < connectDeadline) {
                     val bridge = remotePtyBridge
                     val startupErr = _engineError.value
@@ -3406,6 +3407,7 @@ class StreamJsonManager private constructor(
                         throw IllegalStateException(reason)
                     }
                     if (bridge.isReady || !_conversationId.value.isNullOrBlank()) {
+                        isConnected = true
                         break
                     }
                     if (startupErr != null) {
@@ -3414,6 +3416,9 @@ class StreamJsonManager private constructor(
                         throw IllegalStateException(reason)
                     }
                     delay(50L)
+                }
+                if (!isConnected) {
+                    throw IllegalStateException("Timed out waiting for agy --remote-agent to become ready")
                 }
 
                 val totalElapsed = System.currentTimeMillis() - transitionStartMs
