@@ -39,6 +39,8 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import com.androidworkspace.ui.terminal.TerminalSessionManager
+import com.androidworkspace.ui.terminal.TerminalSessionType
 import com.androidworkspace.ui.components.LoadingMorphIndicator
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -3549,7 +3551,14 @@ fun ChatScreen(
             isRemoteAgentSession = isRemoteAgentSession,
             onStartRemoteSession = {
                 showModelSheet = false
-                viewModel.startRemoteAgentSession()
+                // Remote agents reject print mode (which stream-json chat relies on),
+                // so run them interactively in the terminal's PTY.
+                TerminalSessionManager.restartSession(
+                    context = context,
+                    sessionType = TerminalSessionType.AGY_CLI,
+                    extraArgs = listOf("--remote-agent")
+                )
+                onSwitchToTerminal()
             },
             onSwitchToLocalSession = {
                 showModelSheet = false
