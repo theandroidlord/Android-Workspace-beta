@@ -34,7 +34,9 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import com.androidworkspace.ui.components.LoadingMorphIndicator
@@ -137,6 +139,8 @@ import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -244,8 +248,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -270,6 +276,8 @@ import com.androidworkspace.service.VoiceInputManager
 import com.androidworkspace.service.VoiceRecorder
 import com.androidworkspace.ui.theme.AntigravityLogo
 import com.androidworkspace.ui.theme.LocalIsDarkTheme
+import com.androidworkspace.ui.theme.onSemanticSuccessContainerColor
+import com.androidworkspace.ui.theme.semanticSuccessContainerColor
 import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.CancellationException
@@ -414,11 +422,21 @@ fun ChatScreen(
     val codexInstallState by viewModel.codexInstallState.collectAsState()
     val isAgyaInstalled by viewModel.isAgyaInstalled.collectAsState()
     val engineSwitchPill by viewModel.engineSwitchPill.collectAsState()
+    val isRemoteAgentSession by viewModel.isRemoteAgentSession.collectAsState()
+    val remoteSessionTransitionNonce by viewModel.remoteSessionTransitionNonce.collectAsState()
+    val vmSessionNotification by viewModel.vmSessionNotification.collectAsState()
 
     LaunchedEffect(engineSwitchPill) {
         if (engineSwitchPill != null) {
             kotlinx.coroutines.delay(3800L)
             viewModel.dismissEngineSwitchPill()
+        }
+    }
+
+    LaunchedEffect(vmSessionNotification) {
+        if (vmSessionNotification != null) {
+            kotlinx.coroutines.delay(4500L)
+            viewModel.dismissVmSessionNotification()
         }
     }
     val reasoningEffort by appSettings.reasoningEffort.collectAsState()
@@ -1171,6 +1189,25 @@ fun ChatScreen(
                                     overflow = TextOverflow.Ellipsis,
                                     color = MaterialTheme.colorScheme.primary
                                 )
+                            } else if (isRemoteAgentSession && !isExternalEngine) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Cloud,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = "Remote VM",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                             }
                         }
                         Spacer(modifier = Modifier.width(2.dp))
@@ -1390,6 +1427,89 @@ fun ChatScreen(
             }
         }
 
+        // --- M3 Expressive VM Session Created Notification Pop ---
+        AnimatedVisibility(
+            visible = vmSessionNotification != null,
+            enter = if (reducedMotion) {
+                EnterTransition.None
+            } else {
+                fadeIn(AgyMotion.effectsDefaultSpec(reducedMotion)) +
+                    expandVertically(AgyMotion.cardMorphIntSize()) +
+                    scaleIn(initialScale = 0.94f, animationSpec = AgyMotion.spatialDefault())
+            },
+            exit = if (reducedMotion) {
+                ExitTransition.None
+            } else {
+                fadeOut(AgyMotion.effectsFastSpec(reducedMotion)) +
+                    shrinkVertically(AgyMotion.cardMorphIntSize()) +
+                    scaleOut(targetScale = 0.95f, animationSpec = AgyMotion.effectsFast())
+            },
+            modifier = Modifier.align(Alignment.CenterHorizontally)
+        ) {
+            val isDark = LocalIsDarkTheme.current
+            val notice = vmSessionNotification
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.inverseSurface,
+                tonalElevation = 6.dp,
+                shadowElevation = 6.dp,
+                onClick = { viewModel.dismissVmSessionNotification() },
+                modifier = Modifier
+                    .padding(top = 6.dp, bottom = 2.dp, start = 16.dp, end = 16.dp)
+                    .widthIn(max = 420.dp)
+                    .defaultMinSize(minHeight = 56.dp)
+                    .semantics(mergeDescendants = true) {
+                        liveRegion = LiveRegionMode.Polite
+                        role = Role.Button
+                        contentDescription = "${notice?.title.orEmpty()}. ${notice?.subtitle.orEmpty()}. Tap to dismiss."
+                    }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = semanticSuccessContainerColor(isDark),
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.CloudDone,
+                                contentDescription = null,
+                                tint = onSemanticSuccessContainerColor(isDark),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f, fill = false)) {
+                        Text(
+                            text = notice?.title.orEmpty(),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.inverseOnSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = notice?.subtitle.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.82f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Dismiss notification",
+                        tint = MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.65f),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+
         // --- Docked Swarm Activity Pill Slot ---
         Box(
             modifier = Modifier
@@ -1425,6 +1545,21 @@ fun ChatScreen(
                         .only(WindowInsetsSides.Horizontal)
                 )
         ) {
+            AnimatedContent(
+                targetState = remoteSessionTransitionNonce,
+                transitionSpec = {
+                    if (reducedMotion) {
+                        EnterTransition.None togetherWith ExitTransition.None
+                    } else {
+                        val enterSpec = AgyMotion.spatialDefaultSpec<androidx.compose.ui.unit.IntOffset>(reducedMotion)
+                        val fadeSpec = AgyMotion.effectsDefaultSpec<Float>(reducedMotion)
+                        (slideInHorizontally(animationSpec = enterSpec) { (it * 0.22f).toInt() } + fadeIn(fadeSpec)) togetherWith
+                            (slideOutHorizontally(animationSpec = enterSpec) { -(it * 0.14f).toInt() } + fadeOut(fadeSpec))
+                    }
+                },
+                label = "chat_remote_session_transition",
+                modifier = Modifier.fillMaxSize()
+            ) { _ ->
             if (timelineItems.isEmpty() && !isGenerating) {
                 // Production Pro Empty State
                 Column(
@@ -1435,6 +1570,34 @@ fun ChatScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
+                    if (isRemoteAgentSession) {
+                        val isDark = LocalIsDarkTheme.current
+                        Surface(
+                            shape = CircleShape,
+                            color = semanticSuccessContainerColor(isDark),
+                            modifier = Modifier.padding(bottom = 14.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CloudDone,
+                                    contentDescription = null,
+                                    tint = onSemanticSuccessContainerColor(isDark),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Remote VM · agy --remote-agent",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = onSemanticSuccessContainerColor(isDark)
+                                )
+                            }
+                        }
+                    }
+
                     AntigravityLogo(
                         size = 76.dp,
                         modifier = Modifier.padding(bottom = 4.dp)
@@ -1443,7 +1606,7 @@ fun ChatScreen(
                     Spacer(modifier = Modifier.height(18.dp))
 
                     Text(
-                        text = "How can I help you today?",
+                        text = if (isRemoteAgentSession) "Remote VM ready" else "How can I help you today?",
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.SemiBold,
                         textAlign = TextAlign.Center,
@@ -1451,7 +1614,11 @@ fun ChatScreen(
                     )
 
                     Text(
-                        text = "Autonomous AI coding, terminal control, and workspace agent",
+                        text = if (isRemoteAgentSession) {
+                            "Connected to your cloud VM session via agy --remote-agent"
+                        } else {
+                            "Autonomous AI coding, terminal control, and workspace agent"
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         textAlign = TextAlign.Center,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1558,6 +1725,7 @@ fun ChatScreen(
                         Spacer(Modifier.height(1.dp))
                     }
                 }
+            }
             }
 
             // Scroll to bottom FAB with item count indicator
@@ -3378,6 +3546,15 @@ fun ChatScreen(
             onUpdateCodexModel = { viewModel.setCodexModel(it) },
             codexInstallState = codexInstallState,
             onOpenEngineHub = onOpenEngineHub,
+            isRemoteAgentSession = isRemoteAgentSession,
+            onStartRemoteSession = {
+                showModelSheet = false
+                viewModel.startRemoteAgentSession()
+            },
+            onSwitchToLocalSession = {
+                showModelSheet = false
+                viewModel.switchToLocalSession()
+            },
             onRefresh = { viewModel.refreshModels() },
             onDismissRequest = { showModelSheet = false }
         )

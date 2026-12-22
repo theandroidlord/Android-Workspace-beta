@@ -47,6 +47,8 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -111,7 +113,10 @@ import com.androidworkspace.runtime.QuotaWindow
 import com.androidworkspace.service.EngineType
 import com.androidworkspace.ui.components.LoadingMorphIndicator
 import com.androidworkspace.ui.theme.AgyMotion
+import com.androidworkspace.ui.theme.LocalIsDarkTheme
 import com.androidworkspace.ui.theme.LocalReducedMotion
+import com.androidworkspace.ui.theme.onSemanticSuccessContainerColor
+import com.androidworkspace.ui.theme.semanticSuccessContainerColor
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
@@ -148,7 +153,10 @@ fun ModelPickerSheet(
     codexModel: String = "",
     onUpdateCodexModel: (String) -> Unit = {},
     codexInstallState: CodexInstallState = CodexInstallState.NotInstalled,
-    onOpenEngineHub: (() -> Unit)? = null
+    onOpenEngineHub: (() -> Unit)? = null,
+    isRemoteAgentSession: Boolean = false,
+    onStartRemoteSession: () -> Unit = {},
+    onSwitchToLocalSession: () -> Unit = {}
 ) {
     var showAllOpenCodeModels by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(selectedEngine) {
@@ -712,6 +720,116 @@ fun ModelPickerSheet(
             }
 
             if (!selectedEngine.isExternalCli) {
+                // Remote VM Session Action Card (agy --remote-agent)
+                item(key = "remote_vm_card") {
+                    val isDark = LocalIsDarkTheme.current
+                    val cardContainerColor = if (isRemoteAgentSession) {
+                        semanticSuccessContainerColor(isDark).copy(alpha = 0.55f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    }
+                    val iconBadgeBg = if (isRemoteAgentSession) {
+                        semanticSuccessContainerColor(isDark)
+                    } else {
+                        MaterialTheme.colorScheme.primaryContainer
+                    }
+                    val iconBadgeTint = if (isRemoteAgentSession) {
+                        onSemanticSuccessContainerColor(isDark)
+                    } else {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    }
+                    Surface(
+                        onClick = {
+                            if (isRemoteAgentSession) onSwitchToLocalSession() else onStartRemoteSession()
+                        },
+                        shape = RoundedCornerShape(20.dp),
+                        color = cardContainerColor,
+                        tonalElevation = 0.dp,
+                        shadowElevation = 0.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 60.dp)
+                            .semantics(mergeDescendants = true) {
+                                contentDescription = if (isRemoteAgentSession) {
+                                    "Remote VM session active. Tap to switch back to local."
+                                } else {
+                                    "Remote. Exit current session and start agy --remote-agent in a new chat."
+                                }
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = iconBadgeBg,
+                                modifier = Modifier.size(38.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (isRemoteAgentSession) {
+                                            Icons.Rounded.CloudDone
+                                        } else {
+                                            Icons.Rounded.Cloud
+                                        },
+                                        contentDescription = null,
+                                        tint = iconBadgeTint,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (isRemoteAgentSession) "Remote VM Active" else "Remote VM",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (isRemoteAgentSession) {
+                                        "Connected via agy --remote-agent"
+                                    } else {
+                                        "Exit chat & launch agy --remote-agent"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    if (isRemoteAgentSession) onSwitchToLocalSession() else onStartRemoteSession()
+                                },
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                colors = if (isRemoteAgentSession) {
+                                    ButtonDefaults.filledTonalButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                        contentColor = MaterialTheme.colorScheme.onSurface
+                                    )
+                                } else {
+                                    ButtonDefaults.filledTonalButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                },
+                                modifier = Modifier.defaultMinSize(minHeight = 40.dp)
+                            ) {
+                                Text(
+                                    text = if (isRemoteAgentSession) "Local" else "Remote",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Error banner
                 if (lastError != null) {
                     item(key = "error") {

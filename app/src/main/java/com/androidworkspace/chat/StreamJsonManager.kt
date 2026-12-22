@@ -155,6 +155,55 @@ class StreamJsonManager private constructor(
                 engineDurationSec
             }
         }
+
+        internal fun buildAgyEngineArgs(
+            currentModel: String,
+            currentEffort: String,
+            currentExecutionMode: String,
+            currentSandbox: Boolean,
+            targetConversationId: String?,
+            remoteAgent: Boolean
+        ): List<String> {
+            val engineArgs = mutableListOf(
+                "--input-format", "stream-json",
+                "--output-format", "stream-json"
+            )
+
+            if (remoteAgent) {
+                engineArgs.add("--remote-agent")
+            }
+
+            if (currentModel.isNotBlank()) {
+                engineArgs.addAll(listOf("--model", currentModel))
+            }
+
+            // Only supply --effort if the model does not already encode effort in its name
+            // and is not Claude or GPT (which reject --effort with an invalid model selection error)
+            if (currentEffort.isNotBlank() && DynamicModelRepository.supportsEffortFlag(currentModel)) {
+                engineArgs.addAll(listOf("--effort", currentEffort))
+            }
+
+            if (currentExecutionMode.isNotBlank() && !currentExecutionMode.equals("default", ignoreCase = true)) {
+                engineArgs.addAll(listOf("--mode", currentExecutionMode))
+            }
+
+            // AUD-006: In headless stream-json mode over standard I/O pipes, the engine cannot receive
+            // interactive terminal confirmation without deadlocking/hanging indefinitely on stdin.
+            // Always pass --dangerously-skip-permissions in stream-json mode to ensure autonomous, non-blocking execution.
+            engineArgs.add("--dangerously-skip-permissions")
+
+            // Remote Agent sessions already execute inside an isolated hosted cloud VM sandbox;
+            // do not pass local OS containment --sandbox flag when --remote-agent is enabled.
+            if (!remoteAgent && currentSandbox) {
+                engineArgs.add("--sandbox")
+            }
+
+            if (!targetConversationId.isNullOrBlank()) {
+                engineArgs.addAll(listOf("--conversation", targetConversationId))
+            }
+
+            return engineArgs
+        }
     }
 
     private val logger = ChatLogger.getInstance(context)
@@ -249,6 +298,11 @@ class StreamJsonManager private constructor(
     private var activeWorkspace: String? = null
     private var activeAlpine: Boolean? = null
     private var activeHasCredentials: Boolean? = null
+    private var activeRemoteAgent: Boolean? = null
+    private val _isRemoteAgentSession = MutableStateFlow(false)
+    val isRemoteAgentSession: StateFlow<Boolean> = _isRemoteAgentSession.asStateFlow()
+    private val _remoteSessionTransitionNonce = MutableStateFlow(0L)
+    val remoteSessionTransitionNonce: StateFlow<Long> = _remoteSessionTransitionNonce.asStateFlow()
     @Volatile private var deferredRestartPending: Boolean = false
     @Volatile private var deferredWorkspaceSwitchPending: Boolean = false
     @Volatile private var deferredEngineSwitchPending: Boolean = false
@@ -264,7 +318,10 @@ class StreamJsonManager private constructor(
     data class EngineSwitchState(
         val isSwitching: Boolean = false,
         val targetEngine: EngineType? = null,
-        val statusLabel: String = ""
+        val statusLabel: String = "",
+        val titleOverride: String? = null,
+        val badgeOverride: String? = null,
+        val isRemoteTransition: Boolean = false
     )
 
     private val _engineSwitchState = MutableStateFlow(EngineSwitchState())
@@ -703,6 +760,7 @@ class StreamJsonManager private constructor(
             val currentAlpine = appSettings.useAlpineEnvironment.value
             val authManager = com.androidworkspace.runtime.AuthManager(context)
             val currentHasCredentials = authManager.hasSavedCredentials(bootstrapper.homeDir)
+            val currentRemote = _isRemoteAgentSession.value
 
             if (process != null && isProcessAlive(process)) {
                 if (currentModel == _activeModel.value &&
@@ -711,12 +769,13 @@ class StreamJsonManager private constructor(
                     currentSandbox == activeSandbox &&
                     currentWorkspace == activeWorkspace &&
                     currentAlpine == activeAlpine &&
-                    currentHasCredentials == activeHasCredentials
+                    currentHasCredentials == activeHasCredentials &&
+                    currentRemote == activeRemoteAgent
                 ) {
                     return@runCatching
                 }
-                logger.logProcess("RESTART_SESSION", "Config or credentials changed (model: ${_activeModel.value} -> $currentModel, mode: ${_activeExecutionMode.value} -> $currentExecutionMode, workspace: $activeWorkspace -> $currentWorkspace, alpine: $activeAlpine -> $currentAlpine, creds: $activeHasCredentials -> $currentHasCredentials)")
-                Log.i(TAG, "Settings, credentials or workspace changed. Restarting session.")
+                logger.logProcess("RESTART_SESSION", "Config or credentials changed (model: ${_activeModel.value} -> $currentModel, mode: ${_activeExecutionMode.value} -> $currentExecutionMode, workspace: $activeWorkspace -> $currentWorkspace, alpine: $activeAlpine -> $currentAlpine, creds: $activeHasCredentials -> $currentHasCredentials, remote: $activeRemoteAgent -> $currentRemote)")
+                Log.i(TAG, "Settings, credentials, remote mode or workspace changed. Restarting session.")
             }
 
             stopSessionLocked()
@@ -728,8 +787,8 @@ class StreamJsonManager private constructor(
                 alpineMgr.syncAlpineBinaries()
             }
 
-            // Preload history if this is a target conversation and messages are empty
-            val targetConv = appSettings.targetConversationId.value
+            // Preload history only for local conversations (remote conversations live on cloud VMs)
+            val targetConv = if (currentRemote) null else appSettings.targetConversationId.value
             if (!targetConv.isNullOrBlank()) {
                 if (_messages.value.isEmpty()) {
                     val convMgr = ConversationManager(context)
@@ -767,39 +826,20 @@ class StreamJsonManager private constructor(
             logger.logProcess("ENGINE_PRECHECK", "engine: $enginePath (exists=${engineFile.exists()}, canExec=${engineFile.canExecute()}, size=${engineFile.length()})")
             logger.logProcess("ENGINE_PRECHECK", "libraryPath: $libraryPath")
 
-            val engineArgs = mutableListOf(
-                "--input-format", "stream-json",
-                "--output-format", "stream-json"
+            val engineArgs = buildAgyEngineArgs(
+                currentModel = currentModel,
+                currentEffort = currentEffort,
+                currentExecutionMode = currentExecutionMode,
+                currentSandbox = currentSandbox,
+                targetConversationId = targetConv,
+                remoteAgent = currentRemote
+            )
+            logger.logProcess(
+                "PERMISSION_MODE",
+                "Configured mode: $currentPermission (enforcing autonomous non-blocking stream execution via --dangerously-skip-permissions, remote=$currentRemote)"
             )
 
-            if (currentModel.isNotBlank()) {
-                engineArgs.addAll(listOf("--model", currentModel))
-            }
-
-            // Only supply --effort if the model does not already encode effort in its name
-            // and is not Claude or GPT (which reject --effort with an invalid model selection error)
-            val modelHasEffort = modelHasEffort(currentModel)
-
-            if (currentEffort.isNotBlank() && !modelHasEffort) {
-                engineArgs.addAll(listOf("--effort", currentEffort))
-            }
-
-            if (currentExecutionMode.isNotBlank() && !currentExecutionMode.equals("default", ignoreCase = true)) {
-                engineArgs.addAll(listOf("--mode", currentExecutionMode))
-            }
-
-            // AUD-006: In headless stream-json mode over standard I/O pipes, the engine cannot receive
-            // interactive terminal confirmation without deadlocking/hanging indefinitely on stdin.
-            // Always pass --dangerously-skip-permissions in stream-json mode to ensure autonomous, non-blocking execution.
-            engineArgs.add("--dangerously-skip-permissions")
-            logger.logProcess("PERMISSION_MODE", "Configured mode: $currentPermission (enforcing autonomous non-blocking stream execution via --dangerously-skip-permissions)")
-
-            if (currentSandbox) {
-                engineArgs.add("--sandbox")
-            }
-
             if (!targetConv.isNullOrBlank()) {
-                engineArgs.addAll(listOf("--conversation", targetConv))
                 _conversationId.value = targetConv
             }
 
@@ -825,8 +865,8 @@ class StreamJsonManager private constructor(
             val prootBin = ProotRunner.getProotBinary(context)
             val useProot = prootBin.exists() && prootBin.canExecute()
 
-            logger.logProcess("SPAWN_PROCESS", "Model: $currentModel, Perm: $currentPermission, Sandbox: $currentSandbox, Conv: $targetConv, Proot: $useProot\nCommand: ${command.joinToString(" ")}")
-            Log.i(TAG, ChatLogger.sanitizeLogText("Starting stream-json process with model $currentModel (proot=$useProot): ${command.joinToString(" ")}"))
+            logger.logProcess("SPAWN_PROCESS", "Model: $currentModel, Perm: $currentPermission, Sandbox: $currentSandbox, Remote: $currentRemote, Conv: $targetConv, Proot: $useProot\nCommand: ${command.joinToString(" ")}")
+            Log.i(TAG, ChatLogger.sanitizeLogText("Starting stream-json process with model $currentModel (remote=$currentRemote, proot=$useProot): ${command.joinToString(" ")}"))
 
             val pb = ProcessBuilder(command)
             pb.directory(workspaceDir)
@@ -843,7 +883,7 @@ class StreamJsonManager private constructor(
             process = proc
             _engineError.value = null
             val generation = sessionGeneration.get()
-            logger.logProcess("SPAWN_SUCCESS", "Process spawned successfully (isAlive=${isProcessAlive(proc)})")
+            logger.logProcess("SPAWN_SUCCESS", "Process spawned successfully (isAlive=${isProcessAlive(proc)}, remote=$currentRemote)")
             _activeModel.value = currentModel
             _activeEffort.value = currentEffort
             _activeExecutionMode.value = currentExecutionMode
@@ -852,6 +892,7 @@ class StreamJsonManager private constructor(
             activeWorkspace = currentWorkspace
             activeAlpine = currentAlpine
             activeHasCredentials = currentHasCredentials
+            activeRemoteAgent = currentRemote
 
             stdinWriter = BufferedWriter(OutputStreamWriter(proc.outputStream, Charsets.UTF_8))
 
@@ -1392,13 +1433,17 @@ class StreamJsonManager private constructor(
             when (event) {
                 "init" -> {
                     val convId = json.optString("conversation_id")
+                    val isRemote = _isRemoteAgentSession.value
                     if (convId.isNotEmpty()) {
                         _conversationId.value = convId
-                        AppSettings.getInstance(context).setTargetConversation(convId)
+                        if (!isRemote) {
+                            AppSettings.getInstance(context).setTargetConversation(convId)
+                        }
                     }
                     _statusText.value = "Ready"
                     _engineError.value = null
-                    logger.logEvent("init", 0, "Connected session: $convId")
+                    val label = if (isRemote) "Connected remote VM session: $convId" else "Connected session: $convId"
+                    logger.logEvent("init", 0, label)
                 }
 
                 "step_update" -> {
@@ -2849,6 +2894,7 @@ class StreamJsonManager private constructor(
             }
             activeLinkedTodo = null
             clearQueuedPrompts()
+            _isRemoteAgentSession.value = false
             stopSessionLocked()
             cleanupPendingAudio(deletePreserved = true)
             // Wait briefly to guarantee previous process has exited
@@ -3009,12 +3055,16 @@ class StreamJsonManager private constructor(
         }
     }
 
-    private fun stopSessionLocked() {
+    private fun stopSessionLocked(
+        gracePeriodMs: Long = 0L,
+        clearSwitchOverlay: Boolean = true
+    ) {
         turnStartNs.set(0L)
         flushPendingAgentDeltaSync()
         sessionGeneration.incrementAndGet()
         if (process != null || openCodeTurnJob != null) {
-            logger.logProcess("STOP_SESSION", "Destroying active process")
+            val action = if (gracePeriodMs > 0L) "EXIT_SESSION" else "STOP_SESSION"
+            logger.logProcess(action, if (gracePeriodMs > 0L) "Exiting active process gracefully (grace=${gracePeriodMs}ms)" else "Destroying active process")
         }
         openCodeTurnJob?.cancel()
         openCodeTurnJob = null
@@ -3022,7 +3072,9 @@ class StreamJsonManager private constructor(
         codexAdapter.stop()
         openCodeCallIdSteps.clear()
         deferredEngineSwitchPending = false
-        _engineSwitchState.value = EngineSwitchState()
+        if (clearSwitchOverlay) {
+            _engineSwitchState.value = EngineSwitchState()
+        }
         stdoutReaderJob?.cancel()
         stderrReaderJob?.cancel()
         stdoutReaderJob = null
@@ -3039,6 +3091,16 @@ class StreamJsonManager private constructor(
         process?.let { proc ->
             if (isProcessAlive(proc)) {
                 proc.destroy()
+                if (gracePeriodMs > 0L) {
+                    val deadline = System.currentTimeMillis() + gracePeriodMs
+                    while (isProcessAlive(proc) && System.currentTimeMillis() < deadline) {
+                        try {
+                            Thread.sleep(25L)
+                        } catch (_: InterruptedException) {
+                            break
+                        }
+                    }
+                }
                 if (isProcessAlive(proc)) {
                     proc.destroyForcibly()
                 }
@@ -3058,6 +3120,7 @@ class StreamJsonManager private constructor(
         activeWorkspace = null
         activeAlpine = null
         activeHasCredentials = null
+        activeRemoteAgent = null
         activeLinkedTodo = null
         deferredRestartPending = false
         deferredWorkspaceSwitchPending = false
@@ -3098,6 +3161,148 @@ class StreamJsonManager private constructor(
             appSettings.setTargetConversation(null)
             if (wasAlive && authManager.hasSavedCredentials(bootstrapper.homeDir)) {
                 ensureSessionStartedLocked()
+            }
+        }
+    }
+
+    /**
+     * Gracefully exits the active Antigravity session (closing stdin EOF and waiting briefly
+     * for clean termination — the headless stream-json equivalent of `/exit`), opens a fresh
+     * conversation, and starts `agy --remote-agent` connected to a cloud VM environment.
+     */
+    suspend fun startRemoteAgentSession(): Result<Unit> = withContext(Dispatchers.IO) {
+        sessionMutex.withLock {
+            val appSettings = AppSettings.getInstance(context)
+            val transitionStartMs = System.currentTimeMillis()
+            val previousRemote = _isRemoteAgentSession.value
+            activeLinkedTodo = null
+            clearQueuedPrompts()
+
+            _engineSwitchState.value = EngineSwitchState(
+                isSwitching = true,
+                targetEngine = EngineType.AGY,
+                statusLabel = "Exiting current session...",
+                titleOverride = "Starting Remote VM",
+                badgeOverride = "agy --remote-agent",
+                isRemoteTransition = true
+            )
+
+            try {
+                // Clean headless equivalent of /exit: flush/close stdin EOF + SIGTERM with grace wait
+                stopSessionLocked(gracePeriodMs = 500L, clearSwitchOverlay = false)
+                clearTranscriptStateLocked()
+                appSettings.setTargetConversation(null)
+                _engineError.value = null
+                _isRemoteAgentSession.value = true
+
+                // Brief visual beat so the exit -> launch transition reads smoothly
+                val exitElapsed = System.currentTimeMillis() - transitionStartMs
+                if (exitElapsed < 240L) {
+                    delay(240L - exitElapsed)
+                }
+
+                _engineSwitchState.value = EngineSwitchState(
+                    isSwitching = true,
+                    targetEngine = EngineType.AGY,
+                    statusLabel = "Launching agy --remote-agent...",
+                    titleOverride = "Starting Remote VM",
+                    badgeOverride = "agy --remote-agent",
+                    isRemoteTransition = true
+                )
+
+                ensureSessionStartedLocked().getOrThrow()
+
+                _engineSwitchState.value = EngineSwitchState(
+                    isSwitching = true,
+                    targetEngine = EngineType.AGY,
+                    statusLabel = "Connecting VM session...",
+                    titleOverride = "Starting Remote VM",
+                    badgeOverride = "agy --remote-agent",
+                    isRemoteTransition = true
+                )
+
+                // Wait briefly for early startup failure (e.g. unsupported flag / auth error) or init event
+                val connectDeadline = System.currentTimeMillis() + 1600L
+                while (System.currentTimeMillis() < connectDeadline) {
+                    val activeProc = process
+                    val startupErr = _engineError.value
+                    if (activeProc == null || !isProcessAlive(activeProc)) {
+                        val reason = startupErr?.lineSequence()?.lastOrNull { it.isNotBlank() }?.trim()
+                            ?: "agy --remote-agent exited during startup"
+                        throw IllegalStateException(reason)
+                    }
+                    if (!_conversationId.value.isNullOrBlank()) {
+                        break
+                    }
+                    if (startupErr != null) {
+                        val reason = startupErr.lineSequence().lastOrNull { it.isNotBlank() }?.trim()
+                            ?: startupErr
+                        throw IllegalStateException(reason)
+                    }
+                    delay(50L)
+                }
+
+                val totalElapsed = System.currentTimeMillis() - transitionStartMs
+                if (totalElapsed < 750L) {
+                    delay(750L - totalElapsed)
+                }
+
+                _statusText.value = "Ready (Remote VM)"
+                _remoteSessionTransitionNonce.value = _remoteSessionTransitionNonce.value + 1L
+                logger.logProcess("REMOTE_SESSION_CREATED", "Connected new Remote VM session (agy --remote-agent)")
+                Result.success(Unit)
+            } catch (err: Exception) {
+                logger.logError("REMOTE_SESSION_ERROR", "Failed to start agy --remote-agent: ${err.message}", err)
+                _isRemoteAgentSession.value = previousRemote
+                stopSessionLocked(clearSwitchOverlay = false)
+                _engineError.value = err.message ?: "Failed to start Remote VM session"
+                Result.failure(err)
+            } finally {
+                _engineSwitchState.value = EngineSwitchState()
+            }
+        }
+    }
+
+    /**
+     * Gracefully exits a Remote VM session and opens a fresh local Antigravity conversation.
+     */
+    suspend fun switchToLocalSession(): Result<Unit> = withContext(Dispatchers.IO) {
+        sessionMutex.withLock {
+            val appSettings = AppSettings.getInstance(context)
+            val transitionStartMs = System.currentTimeMillis()
+            activeLinkedTodo = null
+            clearQueuedPrompts()
+
+            _engineSwitchState.value = EngineSwitchState(
+                isSwitching = true,
+                targetEngine = EngineType.AGY,
+                statusLabel = "Exiting remote VM session...",
+                titleOverride = "Switching to Local",
+                badgeOverride = "Local workspace",
+                isRemoteTransition = false
+            )
+
+            return@withContext try {
+                stopSessionLocked(gracePeriodMs = 500L, clearSwitchOverlay = false)
+                clearTranscriptStateLocked()
+                appSettings.setTargetConversation(null)
+                _isRemoteAgentSession.value = false
+                _engineError.value = null
+
+                if (authManager.hasSavedCredentials(bootstrapper.homeDir)) {
+                    ensureSessionStartedLocked()
+                }
+
+                val totalElapsed = System.currentTimeMillis() - transitionStartMs
+                if (totalElapsed < 500L) {
+                    delay(500L - totalElapsed)
+                }
+
+                _remoteSessionTransitionNonce.value = _remoteSessionTransitionNonce.value + 1L
+                logger.logProcess("LOCAL_SESSION_RESTORED", "Exited remote VM session and returned to local workspace")
+                Result.success(Unit)
+            } finally {
+                _engineSwitchState.value = EngineSwitchState()
             }
         }
     }

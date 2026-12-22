@@ -1081,4 +1081,45 @@ class StreamJsonStateSyncTest {
             0.001
         )
     }
+
+    @Test
+    fun testBuildAgyEngineArgsForRemoteAgentSession() {
+        val args = StreamJsonManager.buildAgyEngineArgs(
+            currentModel = "gemini-4-neon",
+            currentEffort = "high",
+            currentExecutionMode = "plan",
+            currentSandbox = true,
+            targetConversationId = null,
+            remoteAgent = true
+        )
+
+        assertTrue(args.contains("--remote-agent"))
+        assertTrue(args.containsAll(listOf("--input-format", "stream-json")))
+        assertTrue(args.containsAll(listOf("--output-format", "stream-json")))
+        assertTrue(args.contains("--dangerously-skip-permissions"))
+        assertTrue(args.containsAll(listOf("--model", "gemini-4-neon")))
+        assertTrue(args.containsAll(listOf("--effort", "high")))
+        assertTrue(args.containsAll(listOf("--mode", "plan")))
+        assertFalse("Remote cloud VM sessions must omit local --sandbox", args.contains("--sandbox"))
+        assertFalse(args.contains("--conversation"))
+    }
+
+    @Test
+    fun testBuildAgyEngineArgsForLocalSession() {
+        val args = StreamJsonManager.buildAgyEngineArgs(
+            currentModel = "gemini-4-hydrogen-high",
+            currentEffort = "high",
+            currentExecutionMode = "default",
+            currentSandbox = true,
+            targetConversationId = "conv-123",
+            remoteAgent = false
+        )
+
+        assertFalse(args.contains("--remote-agent"))
+        assertTrue(args.contains("--sandbox"))
+        assertTrue(args.containsAll(listOf("--conversation", "conv-123")))
+        assertFalse("Effort-encoded model should omit --effort", args.contains("--effort"))
+        assertFalse("Default mode should omit --mode", args.contains("--mode"))
+        assertTrue(args.contains("--dangerously-skip-permissions"))
+    }
 }

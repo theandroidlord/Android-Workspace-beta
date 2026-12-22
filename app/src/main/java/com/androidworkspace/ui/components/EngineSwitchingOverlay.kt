@@ -22,6 +22,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -45,7 +48,7 @@ import com.androidworkspace.ui.theme.LocalReducedMotion
 
 /**
  * Full-screen Material 3 Expressive transition overlay shown while switching
- * between AI engines (Agya, OpenCode, Codex, Copilot), featuring the Aw brand mark.
+ * between AI engines (Agya, OpenCode, Codex, Copilot) or launching a Remote VM session.
  */
 @Composable
 fun EngineSwitchingOverlay(
@@ -118,14 +121,25 @@ fun EngineSwitchingOverlay(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             val target = switchState.targetEngine
-                            if (target != null) {
-                                EngineLogo(engine = target, size = 56.dp, contentDescription = null)
-                            } else {
-                                Image(
-                                    painter = painterResource(id = R.drawable.ic_agya_logo),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(56.dp)
-                                )
+                            when {
+                                switchState.isRemoteTransition -> {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Cloud,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(44.dp)
+                                    )
+                                }
+                                target != null -> {
+                                    EngineLogo(engine = target, size = 56.dp, contentDescription = null)
+                                }
+                                else -> {
+                                    Image(
+                                        painter = painterResource(id = R.drawable.ic_agya_logo),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(56.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -133,19 +147,20 @@ fun EngineSwitchingOverlay(
                     Spacer(modifier = Modifier.height(2.dp))
 
                     Text(
-                        text = "Switching Engine",
+                        text = switchState.titleOverride ?: "Switching Engine",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
 
-                    switchState.targetEngine?.let { engine ->
+                    val badgeLabel = switchState.badgeOverride ?: switchState.targetEngine?.displayName
+                    if (!badgeLabel.isNullOrBlank()) {
                         Surface(
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.secondaryContainer
                         ) {
                             Text(
-                                text = engine.displayName,
+                                text = badgeLabel,
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
