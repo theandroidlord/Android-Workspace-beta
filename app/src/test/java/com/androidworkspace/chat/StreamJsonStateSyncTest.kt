@@ -1094,8 +1094,9 @@ class StreamJsonStateSyncTest {
         )
 
         assertTrue(args.contains("--remote-agent"))
-        assertTrue(args.containsAll(listOf("--input-format", "stream-json")))
-        assertTrue(args.containsAll(listOf("--output-format", "stream-json")))
+        assertFalse("Remote VM PTY mode must omit --input-format", args.contains("--input-format"))
+        assertFalse("Remote VM PTY mode must omit --output-format", args.contains("--output-format"))
+        assertFalse("Remote VM PTY mode must omit stream-json", args.contains("stream-json"))
         assertTrue(args.contains("--dangerously-skip-permissions"))
         assertTrue(args.containsAll(listOf("--model", "gemini-4-neon")))
         assertTrue(args.containsAll(listOf("--effort", "high")))

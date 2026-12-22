@@ -164,13 +164,14 @@ class StreamJsonManager private constructor(
             targetConversationId: String?,
             remoteAgent: Boolean
         ): List<String> {
-            val engineArgs = mutableListOf(
-                "--input-format", "stream-json",
-                "--output-format", "stream-json"
-            )
-
-            if (remoteAgent) {
-                engineArgs.add("--remote-agent")
+            val engineArgs = if (remoteAgent) {
+                // agy --remote-agent is interactive TUI-only and rejects --print / stream-json
+                mutableListOf("--remote-agent")
+            } else {
+                mutableListOf(
+                    "--input-format", "stream-json",
+                    "--output-format", "stream-json"
+                )
             }
 
             if (currentModel.isNotBlank()) {
@@ -214,6 +215,7 @@ class StreamJsonManager private constructor(
     private val sessionGeneration = AtomicLong(0L)
     private var streamWakeLock: PowerManager.WakeLock? = null
     private var process: Process? = null
+    private var remotePtyBridge: RemotePtyBridge? = null
     private var stdinWriter: BufferedWriter? = null
     private var stdoutReaderJob: Job? = null
     private var stderrReaderJob: Job? = null
@@ -762,7 +764,12 @@ class StreamJsonManager private constructor(
             val currentHasCredentials = authManager.hasSavedCredentials(bootstrapper.homeDir)
             val currentRemote = _isRemoteAgentSession.value
 
-            if (process != null && isProcessAlive(process)) {
+            val isSessionAlive = if (currentRemote) {
+                remotePtyBridge?.isAlive == true
+            } else {
+                process != null && isProcessAlive(process)
+            }
+            if (isSessionAlive) {
                 if (currentModel == _activeModel.value &&
                     (modelHasEffort(currentModel) || currentEffort == _activeEffort.value) &&
                     currentExecutionMode == _activeExecutionMode.value &&
@@ -868,13 +875,132 @@ class StreamJsonManager private constructor(
             logger.logProcess("SPAWN_PROCESS", "Model: $currentModel, Perm: $currentPermission, Sandbox: $currentSandbox, Remote: $currentRemote, Conv: $targetConv, Proot: $useProot\nCommand: ${command.joinToString(" ")}")
             Log.i(TAG, ChatLogger.sanitizeLogText("Starting stream-json process with model $currentModel (remote=$currentRemote, proot=$useProot): ${command.joinToString(" ")}"))
 
+            val envMap = LinkedHashMap<String, String>()
+            for ((k, v) in ProotRunner.getProotEngineEnvironment(context)) {
+                envMap[k] = v
+            }
+            for (cleared in bootstrapper.clearedVars) {
+                envMap.remove(cleared)
+            }
+
+            if (currentRemote) {
+                val generation = sessionGeneration.get()
+                val bridge = RemotePtyBridge(
+                    scope = scope,
+                    onReady = {
+                        if (sessionGeneration.get() == generation) {
+                            _engineError.value = null
+                            if (_conversationId.value.isNullOrBlank()) {
+                                _conversationId.value = "remote-pty-$generation"
+                            }
+                            if (!_isGenerating.value) {
+                                _statusText.value = "Ready (Remote VM)"
+                            }
+                            logger.logProcess("REMOTE_PTY_READY", "Remote VM PTY session ready")
+                        }
+                    },
+                    onAuthDetected = { line ->
+                        if (sessionGeneration.get() == generation) {
+                            authManager.inspectOutputForAuth(line)?.let { auth ->
+                                _authEvent.value = auth
+                                logger.logProcess("AUTH_REQUIRED", "Detected auth URL in Remote PTY: ${auth.url}")
+                            }
+                        }
+                    },
+                    onStatusUpdate = { status ->
+                        if (sessionGeneration.get() == generation && _isGenerating.value) {
+                            _statusText.value = status
+                        }
+                    },
+                    onAssistantDelta = { fullText ->
+                        if (sessionGeneration.get() == generation) {
+                            synchronized(agentAccumulatorLock) {
+                                val msgId = currentAgentMessageId ?: UUID.randomUUID().toString().also {
+                                    currentAgentMessageId = it
+                                }
+                                currentAgentContent.setLength(0)
+                                currentAgentContent.append(fullText)
+                                hasPendingAgentDelta = false
+                                updateOrAppendAgentMessage(
+                                    id = msgId,
+                                    content = fullText,
+                                    isStreaming = true
+                                )
+                            }
+                        }
+                    },
+                    onTurnComplete = { finalText ->
+                        if (sessionGeneration.get() == generation) {
+                            val elapsedSec = resolveTurnDurationSeconds(0.0, turnStartNs.getAndSet(0L))
+                            synchronized(agentAccumulatorLock) {
+                                val msgId = currentAgentMessageId
+                                if (msgId != null) {
+                                    updateOrAppendAgentMessage(
+                                        id = msgId,
+                                        content = finalText,
+                                        isStreaming = false,
+                                        durationSeconds = elapsedSec
+                                    )
+                                } else if (finalText.isNotBlank()) {
+                                    addMessage(
+                                        ChatMessage.Agent(
+                                            content = finalText,
+                                            isStreaming = false,
+                                            durationSeconds = elapsedSec
+                                        )
+                                    )
+                                }
+                                resetAgentAccumulatorLocked()
+                            }
+                            finalizeStreamingMessages()
+                            val completedTodo = activeLinkedTodo
+                            activeLinkedTodo = null
+                            if (completedTodo != null) {
+                                _completedTodoTurnEvents.tryEmit(completedTodo)
+                            }
+                            setGeneratingState(false, "Ready (Remote VM)")
+                            drainNextQueuedPrompt()
+                        }
+                    },
+                    onError = { err ->
+                        if (sessionGeneration.get() == generation) {
+                            _engineError.value = err
+                        }
+                    },
+                    onProcessExit = { exit ->
+                        if (sessionGeneration.get() == generation) {
+                            if (exit != 0 && _engineError.value == null) {
+                                _engineError.value = "Remote VM exited unexpectedly with code $exit"
+                            }
+                            activeLinkedTodo = null
+                            remotePtyBridge = null
+                            setGeneratingState(false, "Disconnected (exit $exit)")
+                            finalizeStreamingMessages()
+                            markWorkingWorkersStopped()
+                        }
+                    }
+                )
+                bridge.start(command = command, workingDir = workspaceDir, envMap = envMap)
+                remotePtyBridge = bridge
+                _engineError.value = null
+                logger.logProcess("SPAWN_SUCCESS", "Remote PTY spawned successfully (isAlive=${bridge.isAlive})")
+                _activeModel.value = currentModel
+                _activeEffort.value = currentEffort
+                _activeExecutionMode.value = currentExecutionMode
+                activePermissionMode = currentPermission
+                activeSandbox = currentSandbox
+                activeWorkspace = currentWorkspace
+                activeAlpine = currentAlpine
+                activeHasCredentials = currentHasCredentials
+                activeRemoteAgent = currentRemote
+                return@runCatching
+            }
+
             val pb = ProcessBuilder(command)
             pb.directory(workspaceDir)
 
             val env = pb.environment()
-            for ((k, v) in ProotRunner.getProotEngineEnvironment(context)) {
-                env[k] = v
-            }
+            env.putAll(envMap)
             for (cleared in bootstrapper.clearedVars) {
                 env.remove(cleared)
             }
@@ -1097,22 +1223,29 @@ class StreamJsonManager private constructor(
                 null
             }
 
-            // Format verified NDJSON input event:
-            // {"event":"user","message":{"content":"..."}}
-            val payload = JSONObject().apply {
-                put("event", "user")
-                put("message", JSONObject().apply {
-                    put("content", prompt)
-                })
-            }
-
-            val jsonString = payload.toString()
-            logger.logProcess("SEND_USER_PROMPT", prompt)
-            Log.i(TAG, "Sending turn: ${ChatLogger.sanitizeLogText(jsonString)}")
             val turnId = currentVoiceTurnId.incrementAndGet()
             _liveVoiceEvents.tryEmit(LiveVoiceStreamEvent.TurnStarted(turnId))
             turnStartNs.set(System.nanoTime())
-            writeStdinLine(jsonString)
+            if (_isRemoteAgentSession.value) {
+                val bridge = remotePtyBridge
+                    ?: throw IllegalStateException("Remote VM PTY session is not running")
+                logger.logProcess("SEND_REMOTE_PTY_PROMPT", prompt)
+                bridge.sendPrompt(prompt)
+            } else {
+                // Format verified NDJSON input event:
+                // {"event":"user","message":{"content":"..."}}
+                val payload = JSONObject().apply {
+                    put("event", "user")
+                    put("message", JSONObject().apply {
+                        put("content", prompt)
+                    })
+                }
+
+                val jsonString = payload.toString()
+                logger.logProcess("SEND_USER_PROMPT", prompt)
+                Log.i(TAG, "Sending turn: ${ChatLogger.sanitizeLogText(jsonString)}")
+                writeStdinLine(jsonString)
+            }
         }.onFailure { err ->
             activeLinkedTodo = null
             turnStartNs.set(0L)
@@ -1304,6 +1437,21 @@ class StreamJsonManager private constructor(
         if (AppSettings.getInstance(context).selectedEngine.value.isExternalCli) {
             return@withContext sendUserPrompt(response)
         }
+        if (_isRemoteAgentSession.value) {
+            val bridge = remotePtyBridge
+            if (_isGenerating.value && bridge != null && bridge.isAlive) {
+                runCatching {
+                    logger.logProcess("SEND_REMOTE_INTERACTIVE_RESPONSE", response)
+                    turnStartNs.compareAndSet(0L, System.nanoTime())
+                    bridge.sendPrompt(response)
+                }.onFailure { err ->
+                    logger.logError("SEND_INTERACTIVE_RESPONSE", "Failed to send remote interactive response: ${err.message}", err)
+                }
+            } else {
+                sendUserPrompt(response)
+            }
+            return@withContext Result.success(Unit)
+        }
         if (_isGenerating.value && process != null && isProcessAlive(process) && stdinWriter != null) {
             runCatching {
                 val payload = JSONObject().apply {
@@ -1374,18 +1522,24 @@ class StreamJsonManager private constructor(
                     resetAgentAccumulatorLocked()
                 }
                 setGeneratingState(true, "Sending prompt...")
-
-                val payload = JSONObject().apply {
-                    put("event", "user")
-                    put("message", JSONObject().apply {
-                        put("content", prompt)
-                    })
-                }
-
-                val jsonString = payload.toString()
                 logger.logProcess("SEND_VOICE_NOTE", "Submitted text prompt with preserved local recording: ${audioFile.name} (${audioFile.length()} bytes)")
                 turnStartNs.set(System.nanoTime())
-                writeStdinLine(jsonString)
+
+                if (_isRemoteAgentSession.value) {
+                    val bridge = remotePtyBridge
+                        ?: throw IllegalStateException("Remote VM PTY session is not running")
+                    bridge.sendPrompt(prompt)
+                } else {
+                    val payload = JSONObject().apply {
+                        put("event", "user")
+                        put("message", JSONObject().apply {
+                            put("content", prompt)
+                        })
+                    }
+
+                    val jsonString = payload.toString()
+                    writeStdinLine(jsonString)
+                }
             }.onFailure { err ->
                 turnStartNs.set(0L)
                 logger.logError("SEND_VOICE", "Failed to submit voice prompt: ${err.message}", err)
@@ -3034,6 +3188,19 @@ class StreamJsonManager private constructor(
     }
 
     fun stopSession() {
+        if (_isRemoteAgentSession.value && _isGenerating.value && remotePtyBridge?.isAlive == true) {
+            logger.logProcess("CANCEL_REMOTE_TURN", "Sending Esc to interrupt active Remote VM turn")
+            remotePtyBridge?.sendInterrupt()
+            turnStartNs.set(0L)
+            synchronized(agentAccumulatorLock) {
+                flushPendingAgentDeltaLocked()
+                resetAgentAccumulatorLocked()
+            }
+            finalizeStreamingMessages()
+            activeLinkedTodo = null
+            setGeneratingState(false, "Cancelled")
+            return
+        }
         flushPendingAgentDeltaSync()
         sessionGeneration.incrementAndGet()
         scope.launch(Dispatchers.IO) {
@@ -3062,7 +3229,7 @@ class StreamJsonManager private constructor(
         turnStartNs.set(0L)
         flushPendingAgentDeltaSync()
         sessionGeneration.incrementAndGet()
-        if (process != null || openCodeTurnJob != null) {
+        if (process != null || remotePtyBridge != null || openCodeTurnJob != null) {
             val action = if (gracePeriodMs > 0L) "EXIT_SESSION" else "STOP_SESSION"
             logger.logProcess(action, if (gracePeriodMs > 0L) "Exiting active process gracefully (grace=${gracePeriodMs}ms)" else "Destroying active process")
         }
@@ -3081,6 +3248,9 @@ class StreamJsonManager private constructor(
         stderrReaderJob = null
         swarmWatcherJob?.cancel()
         swarmWatcherJob = null
+
+        remotePtyBridge?.stop(gracePeriodMs = gracePeriodMs)
+        remotePtyBridge = null
 
         try {
             stdinWriter?.flush()
@@ -3155,7 +3325,11 @@ class StreamJsonManager private constructor(
                 _conversationId.value = null
                 return@withContext
             }
-            val wasAlive = process != null && isProcessAlive(process)
+            val wasAlive = if (_isRemoteAgentSession.value) {
+                remotePtyBridge?.isAlive == true
+            } else {
+                process != null && isProcessAlive(process)
+            }
             stopSessionLocked()
             clearTranscriptStateLocked()
             appSettings.setTargetConversation(null)
@@ -3221,17 +3395,17 @@ class StreamJsonManager private constructor(
                     isRemoteTransition = true
                 )
 
-                // Wait briefly for early startup failure (e.g. unsupported flag / auth error) or init event
-                val connectDeadline = System.currentTimeMillis() + 1600L
+                // Wait for PTY TUI readiness or early startup failure (e.g. auth error)
+                val connectDeadline = System.currentTimeMillis() + 6000L
                 while (System.currentTimeMillis() < connectDeadline) {
-                    val activeProc = process
+                    val bridge = remotePtyBridge
                     val startupErr = _engineError.value
-                    if (activeProc == null || !isProcessAlive(activeProc)) {
+                    if (bridge == null || !bridge.isAlive) {
                         val reason = startupErr?.lineSequence()?.lastOrNull { it.isNotBlank() }?.trim()
                             ?: "agy --remote-agent exited during startup"
                         throw IllegalStateException(reason)
                     }
-                    if (!_conversationId.value.isNullOrBlank()) {
+                    if (bridge.isReady || !_conversationId.value.isNullOrBlank()) {
                         break
                     }
                     if (startupErr != null) {

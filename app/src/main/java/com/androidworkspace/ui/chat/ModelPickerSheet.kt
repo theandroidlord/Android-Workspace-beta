@@ -156,7 +156,8 @@ fun ModelPickerSheet(
     onOpenEngineHub: (() -> Unit)? = null,
     isRemoteAgentSession: Boolean = false,
     onStartRemoteSession: () -> Unit = {},
-    onSwitchToLocalSession: () -> Unit = {}
+    onSwitchToLocalSession: () -> Unit = {},
+    onOpenRemoteInTerminal: (() -> Unit)? = null
 ) {
     var showAllOpenCodeModels by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(selectedEngine) {
@@ -753,7 +754,7 @@ fun ModelPickerSheet(
                                 contentDescription = if (isRemoteAgentSession) {
                                     "Remote VM session active. Tap to switch back to local."
                                 } else {
-                                    "Remote. Open agy --remote-agent in the terminal."
+                                    "Remote VM. Run agy --remote-agent directly in Chat."
                                 }
                             }
                     ) {
@@ -793,13 +794,26 @@ fun ModelPickerSheet(
                                     text = if (isRemoteAgentSession) {
                                         "Connected via agy --remote-agent"
                                     } else {
-                                        "Opens agy --remote-agent in Terminal"
+                                        "Run cloud VM in Chat (agy --remote-agent)"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                            }
+                            if (onOpenRemoteInTerminal != null) {
+                                IconButton(
+                                    onClick = onOpenRemoteInTerminal,
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Terminal,
+                                        contentDescription = "Open Remote VM in Terminal",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                             FilledTonalButton(
                                 onClick = {

@@ -3551,18 +3551,20 @@ fun ChatScreen(
             isRemoteAgentSession = isRemoteAgentSession,
             onStartRemoteSession = {
                 showModelSheet = false
-                // Remote agents reject print mode (which stream-json chat relies on),
-                // so run them interactively in the terminal's PTY.
+                viewModel.startRemoteAgentSession()
+            },
+            onSwitchToLocalSession = {
+                showModelSheet = false
+                viewModel.switchToLocalSession()
+            },
+            onOpenRemoteInTerminal = {
+                showModelSheet = false
                 TerminalSessionManager.restartSession(
                     context = context,
                     sessionType = TerminalSessionType.AGY_CLI,
                     extraArgs = listOf("--remote-agent")
                 )
                 onSwitchToTerminal()
-            },
-            onSwitchToLocalSession = {
-                showModelSheet = false
-                viewModel.switchToLocalSession()
             },
             onRefresh = { viewModel.refreshModels() },
             onDismissRequest = { showModelSheet = false }
