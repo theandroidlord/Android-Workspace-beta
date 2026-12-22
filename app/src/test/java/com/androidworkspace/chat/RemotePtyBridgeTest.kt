@@ -102,4 +102,85 @@ class RemotePtyBridgeTest {
             )
         )
     }
+
+    @Test
+    fun parserStripsToolExecutionAndExpandChromePreservingSpecs() {
+        val lines = listOf(
+            "╭────────────────────────────────────────────────────────╮",
+            "│ ❯ Tell me the VM specs                                 │",
+            "╰────────────────────────────────────────────────────────╯",
+            "● Ran (uname -a && cat /etc/os-release | grep PRETTY_NAME &&",
+            "  lscpu | grep -E \"Model name|CPU\\(...\") (ctrl+o to expand)",
+            "  ⎿ Ubuntu 24.04.5 LTS",
+            "  … +12 lines (ctrl+o to expand)",
+            "● Here are the specifications of this VM:",
+            "• OS: Ubuntu 24.04.5 LTS",
+            "• Kernel: Linux 6.18.65 (x86_64)",
+            "• CPU: 4 × Intel(R) Xeon(R) CPU @ 2.00GHz",
+            "• Memory: 15 GiB RAM (plus 8.0 GiB Swap)",
+            "• Disk (/): 98 GiB total (8.1 GiB used, 85 GiB available)",
+            "──────────────────────────────────────────────────────────",
+            "❯ ",
+            "? for shortcuts",
+            "remote · CLI Project · gemini-4-neon"
+        )
+
+        val snapshot = RemotePtyTranscriptParser.parseTurn(
+            lines = lines,
+            baselineLineCount = 0,
+            lastUserPromptFirstLine = "Tell me the VM specs",
+            hasSeenTurnActivity = true
+        )
+
+        assertTrue(snapshot.isReady)
+        assertTrue(snapshot.isPromptIdle)
+        assertEquals(
+            """
+            Here are the specifications of this VM:
+            • OS: Ubuntu 24.04.5 LTS
+            • Kernel: Linux 6.18.65 (x86_64)
+            • CPU: 4 × Intel(R) Xeon(R) CPU @ 2.00GHz
+            • Memory: 15 GiB RAM (plus 8.0 GiB Swap)
+            • Disk (/): 98 GiB total (8.1 GiB used, 85 GiB available)
+            """.trimIndent(),
+            snapshot.assistantText
+        )
+    }
+
+    @Test
+    fun parserIgnoresStalePreTurnScreenBeforePromptEcho() {
+        val lines = listOf(
+            "Welcome to Antigravity Remote VM",
+            "> ",
+            "? for shortcuts"
+        )
+
+        val snapshot = RemotePtyTranscriptParser.parseTurn(
+            lines = lines,
+            baselineLineCount = lines.size,
+            lastUserPromptFirstLine = "which model is this",
+            hasSeenTurnActivity = false
+        )
+
+        assertEquals("", snapshot.assistantText)
+        assertTrue(snapshot.isReady)
+    }
+
+    @Test
+    fun vtScreenBufferHandlesCharsetEscapesAndScrollbackEviction() {
+        val buffer = VtScreenBuffer(rows = 3, cols = 40, maxScrollback = 2)
+        buffer.feed("\u001B(BHello: \u001B[1mWorld\u001B[0m\r\n")
+        assertEquals(listOf("Hello: World"), buffer.snapshotLines())
+
+        buffer.feed("Line 2\r\n")
+        buffer.feed("Line 3\r\n")
+        buffer.feed("Line 4\r\n")
+        buffer.feed("Line 5\r\n")
+        buffer.feed("Line 6")
+
+        val lines = buffer.snapshotLines()
+        assertTrue(buffer.evictedCount() >= 1L)
+        assertFalse(lines.any { it.contains("BHello") })
+        assertTrue(lines.contains("Line 6"))
+    }
 }

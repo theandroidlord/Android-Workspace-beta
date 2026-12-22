@@ -25,10 +25,14 @@ internal class VtScreenBuffer(
     private var grid = Array(rows) { CharArray(cols) { ' ' } }
     private var cursorRow = 0
     private var cursorCol = 0
+    private var savedCursorRow = 0
+    private var savedCursorCol = 0
+    private var evictedScrollbackLines = 0L
 
     private enum class ParseState {
         NORMAL,
         ESC,
+        ESC_INTERMEDIATE,
         CSI,
         OSC,
         OSC_ESC
@@ -43,6 +47,11 @@ internal class VtScreenBuffer(
             when (state) {
                 ParseState.NORMAL -> handleNormalChar(ch)
                 ParseState.ESC -> handleEscChar(ch)
+                ParseState.ESC_INTERMEDIATE -> {
+                    if (ch.code !in 0x20..0x2F) {
+                        state = ParseState.NORMAL
+                    }
+                }
                 ParseState.CSI -> handleCsiChar(ch)
                 ParseState.OSC -> {
                     when (ch) {
@@ -56,6 +65,9 @@ internal class VtScreenBuffer(
             }
         }
     }
+
+    @Synchronized
+    fun evictedCount(): Long = evictedScrollbackLines
 
     @Synchronized
     fun snapshotLines(): List<String> {
@@ -84,11 +96,14 @@ internal class VtScreenBuffer(
     @Synchronized
     fun clear() {
         scrollback.clear()
+        evictedScrollbackLines = 0L
         for (r in 0 until rows) {
             grid[r].fill(' ')
         }
         cursorRow = 0
         cursorCol = 0
+        savedCursorRow = 0
+        savedCursorCol = 0
         state = ParseState.NORMAL
         seqBuf.setLength(0)
     }
@@ -130,9 +145,33 @@ internal class VtScreenBuffer(
                 state = ParseState.CSI
                 seqBuf.setLength(0)
             }
-            ']' -> {
+            ']', 'P', '_', '^', 'X' -> {
                 state = ParseState.OSC
                 seqBuf.setLength(0)
+            }
+            '(', ')', '*', '+', '#', '%', ' ' -> {
+                state = ParseState.ESC_INTERMEDIATE
+            }
+            '7' -> {
+                savedCursorRow = cursorRow
+                savedCursorCol = cursorCol
+                state = ParseState.NORMAL
+            }
+            '8' -> {
+                cursorRow = savedCursorRow.coerceIn(0, rows - 1)
+                cursorCol = savedCursorCol.coerceIn(0, cols - 1)
+                state = ParseState.NORMAL
+            }
+            'M' -> {
+                if (cursorRow > 0) {
+                    cursorRow--
+                } else {
+                    for (r in rows - 1 downTo 1) {
+                        grid[r] = grid[r - 1]
+                    }
+                    grid[0] = CharArray(cols) { ' ' }
+                }
+                state = ParseState.NORMAL
             }
             'c' -> {
                 clear()
@@ -156,9 +195,9 @@ internal class VtScreenBuffer(
     }
 
     private fun executeCsi(params: String, finalChar: Char) {
-        if (params.startsWith("?")) {
-            // Private DEC modes: e.g. ?1049h / ?1049l (alt screen), ?25h/l (cursor), ?2004h/l (bracketed paste)
-            if ((finalChar == 'h' || finalChar == 'l') && params.contains("1049")) {
+        if (params.startsWith("?") || params.startsWith(">") || params.startsWith("=") || params.startsWith("<")) {
+            // Private DEC/xterm/kitty modes: e.g. ?1049h / ?1049l (alt screen), ?25h/l (cursor), ?2004h/l (bracketed paste)
+            if (params.startsWith("?") && (finalChar == 'h' || finalChar == 'l') && params.contains("1049")) {
                 for (r in 0 until rows) {
                     grid[r].fill(' ')
                 }
@@ -188,6 +227,7 @@ internal class VtScreenBuffer(
                 cursorCol = 0
             }
             'G' -> cursorCol = (param(0, 1) - 1).coerceIn(0, cols - 1)
+            'd' -> cursorRow = (param(0, 1) - 1).coerceIn(0, rows - 1)
             'H', 'f' -> {
                 cursorRow = (param(0, 1) - 1).coerceIn(0, rows - 1)
                 cursorCol = (param(1, 1) - 1).coerceIn(0, cols - 1)
@@ -214,6 +254,56 @@ internal class VtScreenBuffer(
                     2 -> grid[cursorRow].fill(' ')
                 }
             }
+            'P' -> {
+                val count = param(0, 1).coerceAtLeast(1)
+                val row = grid[cursorRow]
+                for (c in cursorCol until cols) {
+                    row[c] = if (c + count < cols) row[c + count] else ' '
+                }
+            }
+            '@' -> {
+                val count = param(0, 1).coerceAtLeast(1).coerceAtMost(cols - cursorCol)
+                val row = grid[cursorRow]
+                for (c in (cols - 1) downTo (cursorCol + count)) {
+                    row[c] = row[c - count]
+                }
+                for (c in cursorCol until (cursorCol + count).coerceAtMost(cols)) {
+                    row[c] = ' '
+                }
+            }
+            'X' -> {
+                val count = param(0, 1).coerceAtLeast(1)
+                val end = (cursorCol + count).coerceAtMost(cols)
+                for (c in cursorCol until end) {
+                    grid[cursorRow][c] = ' '
+                }
+            }
+            'L' -> {
+                val count = param(0, 1).coerceAtLeast(1).coerceAtMost(rows - cursorRow)
+                for (r in (rows - 1) downTo (cursorRow + count)) {
+                    grid[r] = grid[r - count]
+                }
+                for (r in cursorRow until (cursorRow + count).coerceAtMost(rows)) {
+                    grid[r] = CharArray(cols) { ' ' }
+                }
+            }
+            'M' -> {
+                val count = param(0, 1).coerceAtLeast(1).coerceAtMost(rows - cursorRow)
+                for (r in cursorRow until (rows - count)) {
+                    grid[r] = grid[r + count]
+                }
+                for (r in (rows - count) until rows) {
+                    grid[r] = CharArray(cols) { ' ' }
+                }
+            }
+            's' -> {
+                savedCursorRow = cursorRow
+                savedCursorCol = cursorCol
+            }
+            'u' -> {
+                cursorRow = savedCursorRow.coerceIn(0, rows - 1)
+                cursorCol = savedCursorCol.coerceIn(0, cols - 1)
+            }
             // 'm' (SGR), 'r', etc. are styling/scroll regions; ignore safely.
         }
     }
@@ -226,6 +316,7 @@ internal class VtScreenBuffer(
             if (evicted.isNotEmpty() || scrollback.isNotEmpty()) {
                 if (scrollback.size >= maxScrollback) {
                     scrollback.removeFirst()
+                    evictedScrollbackLines++
                 }
                 scrollback.addLast(evicted)
             }
@@ -319,25 +410,81 @@ internal object RemotePtyTranscriptParser {
         return null
     }
 
+    private val TOOL_CALL_LINE_REGEX = Regex(
+        """^(?:[●⏺✓✔✗✘⚙◆◇]\s*)?(?:Ran|Running|Read|Reading|Edit|Edited|Editing|Write|Wrote|Writing|Search|Searched|Searching|List|Listed|Listing|Grep|Glob|Fetch|Fetched|WebSearch|Bash|Shell|Task|Tool)\s*\(.*$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val THOUGHT_SUMMARY_REGEX = Regex(
+        """^(?:[●⏺◆◇]\s*)?Thought\s+for\s+\d+.*$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val EXPANDED_LINES_HINT_REGEX = Regex(
+        """^(?:…|\.\.\.)\s*\+\d+\s+lines\b.*$""",
+        RegexOption.IGNORE_CASE
+    )
+
     fun parseTurn(
         lines: List<String>,
         baselineLineCount: Int,
-        lastUserPromptFirstLine: String?
+        lastUserPromptFirstLine: String?,
+        hasSeenTurnActivity: Boolean = true
     ): RemoteTurnSnapshot {
         val ready = isSessionReady(lines)
+        val hasInterruptHint = lines.any {
+            val l = it.lowercase()
+            l.contains("esc to interrupt") || l.contains("esc to cancel")
+        }
+        val hasAnySpinner = lines.any { isSpinnerLine(it.trim()) }
+
         var startIdx = baselineLineCount.coerceIn(0, lines.size)
+        var foundPromptMarker = false
 
         if (!lastUserPromptFirstLine.isNullOrBlank()) {
             val marker = lastUserPromptFirstLine.trim().take(60)
             for (i in (lines.size - 1) downTo 0) {
                 val trimmed = lines[i].trim()
-                if (trimmed.contains(marker) &&
-                    (trimmed.startsWith(">") || trimmed.startsWith("❯") || i >= baselineLineCount - 2)
+                val unboxed = trimmed.trim('│', '┃', ' ')
+                if (unboxed.contains(marker) &&
+                    (unboxed.startsWith(">") || unboxed.startsWith("❯") || i >= baselineLineCount - 2)
                 ) {
-                    startIdx = (i + 1).coerceAtMost(lines.size)
+                    foundPromptMarker = true
+                    var nextIdx = (i + 1).coerceAtMost(lines.size)
+                    // Skip wrapped lines inside a boxed prompt (│ ... │) and its closing border (╰───╯)
+                    if (trimmed.startsWith("│") || trimmed.startsWith("┃")) {
+                        while (nextIdx < lines.size) {
+                            val nextTrimmed = lines[nextIdx].trim()
+                            if (nextTrimmed.startsWith("│") || nextTrimmed.startsWith("┃")) {
+                                nextIdx++
+                            } else if (nextTrimmed.startsWith("╰") || nextTrimmed.startsWith("└") || isBorderOrNoiseLine(nextTrimmed)) {
+                                nextIdx++
+                                break
+                            } else {
+                                break
+                            }
+                        }
+                    }
+                    startIdx = nextIdx.coerceAtMost(lines.size)
                     break
                 }
             }
+        }
+
+        // If we haven't seen the prompt echoed yet and there is no active spinner/interrupt hint,
+        // avoid emitting stale pre-turn screen chrome while the TUI is still redrawing.
+        if (!lastUserPromptFirstLine.isNullOrBlank() &&
+            !foundPromptMarker &&
+            !hasSeenTurnActivity &&
+            !hasAnySpinner &&
+            !hasInterruptHint &&
+            baselineLineCount > 0 &&
+            startIdx >= lines.size
+        ) {
+            return RemoteTurnSnapshot(
+                assistantText = "",
+                activeStatus = null,
+                isPromptIdle = ready,
+                isReady = ready
+            )
         }
 
         // Trim bottom TUI chrome (status bar, shortcut footer, empty prompt input box)
@@ -375,17 +522,45 @@ internal object RemotePtyTranscriptParser {
                 }
                 continue
             }
-            contentLines.add(raw.trimEnd())
+            if (isToolOrExpandChromeLine(trimmed)) {
+                // If this line closes a wrapped multi-line tool header with "(ctrl+o to expand)",
+                // drop any preceding wrapped header lines that started the tool call.
+                val lower = trimmed.lowercase()
+                if (lower.contains("(ctrl+o to expand)") || lower.contains("(ctrl+r to expand)")) {
+                    while (contentLines.isNotEmpty()) {
+                        val prev = contentLines.last().trim()
+                        if (prev.isEmpty()) {
+                            contentLines.removeAt(contentLines.lastIndex)
+                            break
+                        }
+                        if (TOOL_CALL_LINE_REGEX.matches(prev)) {
+                            contentLines.removeAt(contentLines.lastIndex)
+                            break
+                        }
+                        if (prev.contains("&&") || prev.endsWith("\\") || prev.endsWith("|") || prev.startsWith("...") || !prev.endsWith(".")) {
+                            // Only pop continuation if an earlier line in contentLines is a tool-call start
+                            val hasToolStartAbove = contentLines.any { TOOL_CALL_LINE_REGEX.matches(it.trim()) }
+                            if (hasToolStartAbove) {
+                                contentLines.removeAt(contentLines.lastIndex)
+                            } else {
+                                break
+                            }
+                        } else {
+                            break
+                        }
+                    }
+                }
+                continue
+            }
+
+            val cleaned = stripLeadingAssistantBullet(raw.trimEnd())
+            contentLines.add(cleaned)
         }
 
         while (contentLines.isNotEmpty() && contentLines.last().isEmpty()) {
             contentLines.removeAt(contentLines.lastIndex)
         }
 
-        val hasInterruptHint = lines.any {
-            val l = it.lowercase()
-            l.contains("esc to interrupt") || l.contains("esc to cancel")
-        }
         val promptIdle = ready && !hasSpinnerOnScreen && !hasInterruptHint
 
         return RemoteTurnSnapshot(
@@ -394,6 +569,32 @@ internal object RemotePtyTranscriptParser {
             isPromptIdle = promptIdle,
             isReady = ready
         )
+    }
+
+    private fun stripLeadingAssistantBullet(line: String): String {
+        val trimmedStart = line.trimStart()
+        return if (trimmedStart.startsWith("● ") || trimmedStart.startsWith("⏺ ")) {
+            trimmedStart.drop(2)
+        } else {
+            line
+        }
+    }
+
+    private fun isToolOrExpandChromeLine(trimmed: String): Boolean {
+        val lower = trimmed.lowercase()
+        if (lower.contains("(ctrl+o to expand)") || lower.contains("(ctrl+r to expand)")) {
+            return true
+        }
+        if (trimmed.startsWith("⎿") || trimmed.startsWith("└ ") || trimmed == "└") {
+            return true
+        }
+        if (EXPANDED_LINES_HINT_REGEX.matches(trimmed)) {
+            return true
+        }
+        if (TOOL_CALL_LINE_REGEX.matches(trimmed) || THOUGHT_SUMMARY_REGEX.matches(trimmed)) {
+            return true
+        }
+        return false
     }
 
     private fun isSpinnerLine(trimmed: String): Boolean {
@@ -410,7 +611,8 @@ internal object RemotePtyTranscriptParser {
 
     private fun isFooterOrChromeLine(trimmed: String): Boolean {
         val lower = trimmed.lowercase()
-        if (trimmed == ">" || trimmed == "❯" || trimmed.startsWith("> ") || trimmed.startsWith("❯ ")) {
+        val unboxed = trimmed.trim('│', '┃', ' ')
+        if (unboxed == ">" || unboxed == "❯" || unboxed.startsWith("> ") || unboxed.startsWith("❯ ")) {
             return true
         }
         if (lower.contains("? for shortcuts") ||
@@ -461,7 +663,7 @@ internal class RemotePtyBridge(
     @Volatile private var lastOnboardingActionAtMs = 0L
     @Volatile private var turnActive = false
     @Volatile private var hasSeenTurnActivity = false
-    @Volatile private var turnBaselineLineCount = 0
+    @Volatile private var turnBaselineAbsoluteLine = 0L
     @Volatile private var lastUserPromptFirstLine: String? = null
     @Volatile private var lastEmittedAssistantText = ""
     @Volatile private var lastEmittedStatus = ""
@@ -482,7 +684,7 @@ internal class RemotePtyBridge(
         readySignaled = false
         turnActive = false
         hasSeenTurnActivity = false
-        turnBaselineLineCount = 0
+        turnBaselineAbsoluteLine = 0L
         lastUserPromptFirstLine = null
         lastEmittedAssistantText = ""
         lastEmittedStatus = ""
@@ -529,6 +731,10 @@ internal class RemotePtyBridge(
                 processScreenSnapshot(session)
             }
         }
+    }
+
+    private fun currentBaselineIndex(lineCount: Int): Int {
+        return (turnBaselineAbsoluteLine - screenBuffer.evictedCount()).toInt().coerceIn(0, lineCount)
     }
 
     private fun processScreenSnapshot(session: PtySession) {
@@ -579,8 +785,9 @@ internal class RemotePtyBridge(
 
         val parsed = RemotePtyTranscriptParser.parseTurn(
             lines = lines,
-            baselineLineCount = turnBaselineLineCount,
-            lastUserPromptFirstLine = lastUserPromptFirstLine
+            baselineLineCount = currentBaselineIndex(lines.size),
+            lastUserPromptFirstLine = lastUserPromptFirstLine,
+            hasSeenTurnActivity = hasSeenTurnActivity
         )
 
         if (!readySignaled && parsed.isReady) {
@@ -621,8 +828,9 @@ internal class RemotePtyBridge(
             val lines = screenBuffer.snapshotLines()
             val parsed = RemotePtyTranscriptParser.parseTurn(
                 lines = lines,
-                baselineLineCount = turnBaselineLineCount,
-                lastUserPromptFirstLine = lastUserPromptFirstLine
+                baselineLineCount = currentBaselineIndex(lines.size),
+                lastUserPromptFirstLine = lastUserPromptFirstLine,
+                hasSeenTurnActivity = hasSeenTurnActivity
             )
             if (parsed.isPromptIdle) {
                 val finalText = parsed.assistantText.ifBlank { lastEmittedAssistantText }
@@ -641,7 +849,7 @@ internal class RemotePtyBridge(
         settleJob = null
 
         val lines = screenBuffer.snapshotLines()
-        turnBaselineLineCount = lines.size
+        turnBaselineAbsoluteLine = screenBuffer.evictedCount() + lines.size
         lastUserPromptFirstLine = prompt.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
         lastEmittedAssistantText = ""
         lastEmittedStatus = ""

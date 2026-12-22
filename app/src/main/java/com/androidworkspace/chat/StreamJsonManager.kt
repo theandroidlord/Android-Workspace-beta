@@ -526,7 +526,9 @@ class StreamJsonManager private constructor(
         scope.launch {
             appSettings.selectedModel.collect { newModel ->
                 val currentActiveModel = _activeModel.value
-                if (process != null && isProcessAlive(process) && currentActiveModel != null && newModel != currentActiveModel) {
+                val sessionAlive = (process != null && isProcessAlive(process)) ||
+                    (_isRemoteAgentSession.value && remotePtyBridge?.isAlive == true)
+                if (sessionAlive && currentActiveModel != null && newModel != currentActiveModel) {
                     if (_isGenerating.value) {
                         deferredRestartPending = true
                         logger.logSettings("DEFERRED_MODEL_CHANGE", "$currentActiveModel -> $newModel (queued, generating)")
@@ -543,7 +545,9 @@ class StreamJsonManager private constructor(
             appSettings.reasoningEffort.collect { newEffort ->
                 val currentActiveModel = _activeModel.value
                 val currentActiveEffort = _activeEffort.value
-                if (process != null && isProcessAlive(process) && currentActiveModel != null &&
+                val sessionAlive = (process != null && isProcessAlive(process)) ||
+                    (_isRemoteAgentSession.value && remotePtyBridge?.isAlive == true)
+                if (sessionAlive && currentActiveModel != null &&
                     !modelHasEffort(currentActiveModel) && currentActiveEffort != null && newEffort != currentActiveEffort
                 ) {
                     if (_isGenerating.value) {
@@ -561,7 +565,9 @@ class StreamJsonManager private constructor(
         scope.launch {
             appSettings.executionMode.collect { newMode ->
                 val currentActiveMode = _activeExecutionMode.value
-                if (process != null && isProcessAlive(process) && currentActiveMode != null && newMode != currentActiveMode) {
+                val sessionAlive = (process != null && isProcessAlive(process)) ||
+                    (_isRemoteAgentSession.value && remotePtyBridge?.isAlive == true)
+                if (sessionAlive && currentActiveMode != null && newMode != currentActiveMode) {
                     if (_isGenerating.value) {
                         deferredRestartPending = true
                         logger.logSettings("DEFERRED_MODE_CHANGE", "$currentActiveMode -> $newMode (queued, generating)")
@@ -1204,6 +1210,13 @@ class StreamJsonManager private constructor(
             }
         }
 
+        if (_isRemoteAgentSession.value && prompt.contains("![Attached Image](")) {
+            val notice = "Image attachments are not supported in Remote VM sessions yet. Switch to Local to analyze images."
+            logger.logProcess("REMOTE_IMAGE_UNSUPPORTED", notice)
+            addSystemNotice(notice, isError = true)
+            return Result.failure(IllegalStateException(notice))
+        }
+
         return runCatching {
             ensureSessionStarted().getOrThrow()
 
@@ -1216,7 +1229,7 @@ class StreamJsonManager private constructor(
                 flushPendingAgentDeltaLocked()
                 resetAgentAccumulatorLocked()
             }
-            setGeneratingState(true, "Thinking...")
+            setGeneratingState(true, if (_isRemoteAgentSession.value && remotePtyBridge?.isReady != true) "Connecting VM session..." else "Thinking...")
             activeLinkedTodo = if (!linkedTodoId.isNullOrBlank() && !linkedTodoTitle.isNullOrBlank()) {
                 linkedTodoId to linkedTodoTitle
             } else {
@@ -1227,8 +1240,8 @@ class StreamJsonManager private constructor(
             _liveVoiceEvents.tryEmit(LiveVoiceStreamEvent.TurnStarted(turnId))
             turnStartNs.set(System.nanoTime())
             if (_isRemoteAgentSession.value) {
-                val bridge = remotePtyBridge
-                    ?: throw IllegalStateException("Remote VM PTY session is not running")
+                val bridge = awaitRemotePtyReady(timeoutMs = 15_000L)
+                _statusText.value = "Thinking..."
                 logger.logProcess("SEND_REMOTE_PTY_PROMPT", prompt)
                 bridge.sendPrompt(prompt)
             } else {
@@ -1252,6 +1265,29 @@ class StreamJsonManager private constructor(
             logger.logError("SEND_PROMPT", "Failed to submit user prompt: ${err.message}", err)
             setGeneratingState(false, "Failed to send prompt")
         }
+    }
+
+    private suspend fun awaitRemotePtyReady(timeoutMs: Long = 15_000L): RemotePtyBridge {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            val bridge = remotePtyBridge
+            val startupErr = _engineError.value
+            if (bridge == null || !bridge.isAlive) {
+                val reason = startupErr?.lineSequence()?.lastOrNull { it.isNotBlank() }?.trim()
+                    ?: "agy --remote-agent exited during startup"
+                throw IllegalStateException(reason)
+            }
+            if (bridge.isReady) {
+                return bridge
+            }
+            if (startupErr != null) {
+                val reason = startupErr.lineSequence()?.lastOrNull { it.isNotBlank() }?.trim()
+                    ?: startupErr
+                throw IllegalStateException(reason)
+            }
+            delay(50L)
+        }
+        throw IllegalStateException("Timed out waiting for agy --remote-agent to become ready")
     }
 
     private fun formatQueuedPromptText(

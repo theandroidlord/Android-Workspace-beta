@@ -3199,21 +3199,29 @@ fun ChatScreen(
                                 .animateContentSize(animationSpec = AgyMotion.spatialDefault()),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // '+' Attach Image (disabled when voice note is attached)
-                            val canAttachImage = attachedAudioPath == null
+                            // '+' Attach Image (disabled when voice note is attached or in Remote VM mode)
+                            val canAttachImage = attachedAudioPath == null && !isRemoteAgentSession
                             IconButton(
                                 onClick = {
-                                    val request = androidx.activity.result.PickVisualMediaRequest.Builder()
-                                        .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                        .build()
-                                    photoPickerLauncher.launch(request)
+                                    if (isRemoteAgentSession) {
+                                        showComposerSnackbar("Image upload is not supported in Remote VM sessions yet. Switch to Local to analyze images.")
+                                    } else {
+                                        val request = androidx.activity.result.PickVisualMediaRequest.Builder()
+                                            .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            .build()
+                                        photoPickerLauncher.launch(request)
+                                    }
                                 },
-                                enabled = canAttachImage,
+                                enabled = attachedAudioPath == null,
                                 modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Add,
-                                    contentDescription = if (canAttachImage) "Attach image" else "Remove voice note to attach image",
+                                    contentDescription = when {
+                                        isRemoteAgentSession -> "Image upload unavailable in Remote VM"
+                                        canAttachImage -> "Attach image"
+                                        else -> "Remove voice note to attach image"
+                                    },
                                     tint = if (canAttachImage) {
                                         MaterialTheme.colorScheme.onSurfaceVariant
                                     } else {
