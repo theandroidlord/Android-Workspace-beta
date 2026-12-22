@@ -753,7 +753,7 @@ fun ModelPickerSheet(
                                 contentDescription = if (isRemoteAgentSession) {
                                     "Remote VM session active. Tap to switch back to local."
                                 } else {
-                                    "Remote. Exit current session and start agy --remote-agent in a new chat."
+                                    "Remote. Open agy --remote-agent in the terminal."
                                 }
                             }
                     ) {
@@ -793,7 +793,7 @@ fun ModelPickerSheet(
                                     text = if (isRemoteAgentSession) {
                                         "Connected via agy --remote-agent"
                                     } else {
-                                        "Exit chat & launch agy --remote-agent"
+                                        "Opens agy --remote-agent in Terminal"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
