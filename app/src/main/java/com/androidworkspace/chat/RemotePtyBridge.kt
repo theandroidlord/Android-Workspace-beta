@@ -294,6 +294,18 @@ internal object RemotePtyTranscriptParser {
             val line = raw.trim()
             if (line.isBlank()) continue
             val lower = line.lowercase()
+            val isHarmlessNotice = lower.contains("error: logging before google.init:") ||
+                lower.contains("initialized android local timezone") ||
+                lower.contains("qstandardpaths: xdg_runtime_dir not set") ||
+                lower.contains("keyringauth:") ||
+                lower.contains("config.json not found") ||
+                lower.contains("sidecarmanager") ||
+                lower.startsWith("proot info:") ||
+                lower.startsWith("proot warning:") ||
+                lower.startsWith("warning:") ||
+                lower.startsWith("info:")
+            if (isHarmlessNotice) continue
+
             if (lower.startsWith("error:") ||
                 lower.contains("does not support --print") ||
                 lower.contains("eligibility check failed") ||

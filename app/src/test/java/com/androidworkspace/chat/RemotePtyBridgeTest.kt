@@ -85,6 +85,11 @@ class RemotePtyBridgeTest {
             RemoteOnboardingAction.CONFIRM_ENTER,
             RemotePtyTranscriptParser.detectOnboarding("Choose your color scheme\nenter Confirm")
         )
+        assertNull(
+            RemotePtyTranscriptParser.extractFatalError(
+                listOf("ERROR: logging before google.Init: I1222 21:03:23.518175       1 server_zerog.go:64] Initialized Android local timezone to Asia/Kolkata")
+            )
+        )
         assertEquals(
             "error: --remote-agent does not support --print yet.",
             RemotePtyTranscriptParser.extractFatalError(
