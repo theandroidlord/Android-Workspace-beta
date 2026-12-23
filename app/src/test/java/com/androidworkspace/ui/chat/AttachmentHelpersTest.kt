@@ -3,11 +3,20 @@ package com.androidworkspace.ui.chat
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.InputStream
 
 class AttachmentHelpersTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
 
     @Test
     fun testExtensionFromMimeType() {
@@ -15,6 +24,8 @@ class AttachmentHelpersTest {
         assertEquals("webp", AttachmentHelpers.extensionFromMimeType("image/webp"))
         assertEquals("gif", AttachmentHelpers.extensionFromMimeType("image/gif"))
         assertEquals("heic", AttachmentHelpers.extensionFromMimeType("image/heic"))
+        assertEquals("heif", AttachmentHelpers.extensionFromMimeType("image/heif"))
+        assertEquals("avif", AttachmentHelpers.extensionFromMimeType("image/avif"))
         assertEquals("jpg", AttachmentHelpers.extensionFromMimeType("image/jpeg"))
         assertEquals("jpg", AttachmentHelpers.extensionFromMimeType(null))
         assertEquals("pdf", AttachmentHelpers.extensionFromMimeType("application/pdf", defaultExt = ""))
@@ -153,5 +164,237 @@ class AttachmentHelpersTest {
             ).joinToString("\n"),
             prompt
         )
+    }
+
+    private fun writeTempBytes(name: String, bytes: ByteArray): File {
+        val f = tempFolder.newFile(name)
+        f.writeBytes(bytes)
+        return f
+    }
+
+    private fun makeMinimalPng(): ByteArray {
+        val sig = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+        val ihdr = byteArrayOf(
+            0x00, 0x00, 0x00, 0x0D, 'I'.code.toByte(), 'H'.code.toByte(), 'D'.code.toByte(), 'R'.code.toByte(),
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00,
+            0x90.toByte(), 0x77, 0x53, 0xDE.toByte()
+        )
+        val iend = byteArrayOf(
+            0x00, 0x00, 0x00, 0x00, 'I'.code.toByte(), 'E'.code.toByte(), 'N'.code.toByte(), 'D'.code.toByte(),
+            0xAE.toByte(), 0x42, 0x60, 0x82.toByte()
+        )
+        return sig + ihdr + iend
+    }
+
+    private fun makeBmffBox(type: String, payloadSize: Int): ByteArray {
+        val total = 8 + payloadSize
+        val box = ByteArray(total)
+        box[0] = ((total ushr 24) and 0xFF).toByte()
+        box[1] = ((total ushr 16) and 0xFF).toByte()
+        box[2] = ((total ushr 8) and 0xFF).toByte()
+        box[3] = (total and 0xFF).toByte()
+        val typeBytes = type.toByteArray(Charsets.US_ASCII)
+        System.arraycopy(typeBytes, 0, box, 4, 4)
+        return box
+    }
+
+    @Test
+    fun testDetectImageExtension_fromMagicBytes() {
+        assertEquals("jpg", AttachmentHelpers.detectImageExtension(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte())))
+        assertEquals("png", AttachmentHelpers.detectImageExtension(makeMinimalPng()))
+        assertEquals("gif", AttachmentHelpers.detectImageExtension("GIF89a......".toByteArray(Charsets.US_ASCII)))
+        assertEquals("webp", AttachmentHelpers.detectImageExtension("RIFF\u0010\u0000\u0000\u0000WEBP".toByteArray(Charsets.ISO_8859_1)))
+        assertEquals("bmp", AttachmentHelpers.detectImageExtension("BM\u0036\u0000\u0000\u0000".toByteArray(Charsets.ISO_8859_1)))
+        val heic = ByteArray(16)
+        "ftypheic".toByteArray(Charsets.US_ASCII).copyInto(heic, 4)
+        assertEquals("heic", AttachmentHelpers.detectImageExtension(heic))
+        val avif = ByteArray(16)
+        "ftypavif".toByteArray(Charsets.US_ASCII).copyInto(avif, 4)
+        assertEquals("avif", AttachmentHelpers.detectImageExtension(avif))
+        assertNull(AttachmentHelpers.detectImageExtension("plain text file".toByteArray(Charsets.US_ASCII)))
+    }
+
+    @Test
+    fun testValidateImageFile_jpegValidTruncatedZeroPaddedAndTrailer() {
+        val validJpg = writeTempBytes(
+            "ok.jpg",
+            byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0x01, 0x02, 0xFF.toByte(), 0xD9.toByte())
+        )
+        assertEquals(AttachmentHelpers.ImageValidationResult.Valid("jpg"), AttachmentHelpers.validateImageFile(validJpg))
+
+        val truncatedJpg = writeTempBytes(
+            "trunc.jpg",
+            byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0x12, 0x34, 0x56, 0x78)
+        )
+        assertTrue(AttachmentHelpers.validateImageFile(truncatedJpg) is AttachmentHelpers.ImageValidationResult.Invalid)
+
+        val zeroPaddedJpg = writeTempBytes(
+            "zero.jpg",
+            byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte()) + ByteArray(512)
+        )
+        assertTrue(AttachmentHelpers.validateImageFile(zeroPaddedJpg) is AttachmentHelpers.ImageValidationResult.Invalid)
+
+        val motionPhotoJpg = writeTempBytes(
+            "motion.jpg",
+            byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0xFF.toByte(), 0xD9.toByte()) +
+                "SEFTdata".toByteArray(Charsets.US_ASCII)
+        )
+        assertEquals(AttachmentHelpers.ImageValidationResult.Valid("jpg"), AttachmentHelpers.validateImageFile(motionPhotoJpg))
+    }
+
+    @Test
+    fun testValidateImageFile_pngGifWebpBmpAndHeic() {
+        val okPng = writeTempBytes("ok.png", makeMinimalPng())
+        assertEquals(AttachmentHelpers.ImageValidationResult.Valid("png"), AttachmentHelpers.validateImageFile(okPng))
+
+        val truncPng = writeTempBytes("trunc.png", makeMinimalPng().copyOfRange(0, 30))
+        assertTrue(AttachmentHelpers.validateImageFile(truncPng) is AttachmentHelpers.ImageValidationResult.Invalid)
+
+        val zeroPng = writeTempBytes("zero.png", makeMinimalPng() + ByteArray(128))
+        assertTrue(AttachmentHelpers.validateImageFile(zeroPng) is AttachmentHelpers.ImageValidationResult.Invalid)
+
+        val okGif = writeTempBytes("ok.gif", "GIF89a1234567;".toByteArray(Charsets.ISO_8859_1))
+        assertEquals(AttachmentHelpers.ImageValidationResult.Valid("gif"), AttachmentHelpers.validateImageFile(okGif))
+
+        val truncGif = writeTempBytes("trunc.gif", "GIF89a12345678".toByteArray(Charsets.ISO_8859_1))
+        assertTrue(AttachmentHelpers.validateImageFile(truncGif) is AttachmentHelpers.ImageValidationResult.Invalid)
+
+        val okWebpBytes = byteArrayOf(
+            'R'.code.toByte(), 'I'.code.toByte(), 'F'.code.toByte(), 'F'.code.toByte(),
+            12, 0, 0, 0,
+            'W'.code.toByte(), 'E'.code.toByte(), 'B'.code.toByte(), 'P'.code.toByte()
+        ) + ByteArray(8)
+        assertEquals(
+            AttachmentHelpers.ImageValidationResult.Valid("webp"),
+            AttachmentHelpers.validateImageFile(writeTempBytes("ok.webp", okWebpBytes))
+        )
+        val truncWebpBytes = okWebpBytes.copyOfRange(0, 14)
+        assertTrue(
+            AttachmentHelpers.validateImageFile(writeTempBytes("trunc.webp", truncWebpBytes))
+                is AttachmentHelpers.ImageValidationResult.Invalid
+        )
+
+        val okBmpBytes = ByteArray(24).apply {
+            this[0] = 'B'.code.toByte()
+            this[1] = 'M'.code.toByte()
+            this[2] = 24
+        }
+        assertEquals(
+            AttachmentHelpers.ImageValidationResult.Valid("bmp"),
+            AttachmentHelpers.validateImageFile(writeTempBytes("ok.bmp", okBmpBytes))
+        )
+        val truncBmpBytes = okBmpBytes.copyOfRange(0, 16)
+        assertTrue(
+            AttachmentHelpers.validateImageFile(writeTempBytes("trunc.bmp", truncBmpBytes))
+                is AttachmentHelpers.ImageValidationResult.Invalid
+        )
+
+        val ftyp = makeBmffBox("ftyp", 8).apply {
+            "heic".toByteArray(Charsets.US_ASCII).copyInto(this, 8)
+        }
+        val mdat = makeBmffBox("mdat", 16)
+        assertEquals(
+            AttachmentHelpers.ImageValidationResult.Valid("heic"),
+            AttachmentHelpers.validateImageFile(writeTempBytes("ok.heic", ftyp + mdat))
+        )
+        val truncHeic = (ftyp + mdat).copyOfRange(0, ftyp.size + 10)
+        assertTrue(
+            AttachmentHelpers.validateImageFile(writeTempBytes("trunc.heic", truncHeic))
+                is AttachmentHelpers.ImageValidationResult.Invalid
+        )
+    }
+
+    @Test
+    fun testCopyStreamToTempFile_handlesZeroReadsAndRejectsTruncationOrOversize() {
+        val payload = "hello world".toByteArray(Charsets.UTF_8)
+        var step = 0
+        val flakyStream = object : InputStream() {
+            override fun read(): Int = throw UnsupportedOperationException()
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                return when (step++) {
+                    0 -> 0
+                    1 -> {
+                        payload.copyInto(b, off, 0, 5)
+                        5
+                    }
+                    2 -> 0
+                    3 -> {
+                        payload.copyInto(b, off, 5, payload.size)
+                        payload.size - 5
+                    }
+                    else -> -1
+                }
+            }
+        }
+        val okTemp = File(tempFolder.root, "ok.tmp")
+        val copied = AttachmentHelpers.copyStreamToTempFile(
+            inputStream = flakyStream,
+            tempFile = okTemp,
+            isImage = false,
+            expectedLength = payload.size.toLong()
+        )
+        assertEquals(payload.size.toLong(), copied)
+        assertEquals("hello world", okTemp.readText(Charsets.UTF_8))
+
+        val shortTemp = File(tempFolder.root, "short.tmp")
+        try {
+            AttachmentHelpers.copyStreamToTempFile(
+                inputStream = ByteArrayInputStream(payload),
+                tempFile = shortTemp,
+                isImage = true,
+                expectedLength = (payload.size + 100).toLong()
+            )
+            fail("Expected incomplete stream failure")
+        } catch (_: IllegalStateException) {
+            assertFalse(shortTemp.exists())
+        }
+
+        val emptyImgTemp = File(tempFolder.root, "empty_img.tmp")
+        try {
+            AttachmentHelpers.copyStreamToTempFile(
+                inputStream = ByteArrayInputStream(ByteArray(0)),
+                tempFile = emptyImgTemp,
+                isImage = true
+            )
+            fail("Expected empty image failure")
+        } catch (_: IllegalStateException) {
+            assertFalse(emptyImgTemp.exists())
+        }
+
+        val emptyFileTemp = File(tempFolder.root, "empty_file.tmp")
+        assertEquals(
+            0L,
+            AttachmentHelpers.copyStreamToTempFile(
+                inputStream = ByteArrayInputStream(ByteArray(0)),
+                tempFile = emptyFileTemp,
+                isImage = false
+            )
+        )
+        assertTrue(emptyFileTemp.exists())
+
+        val oversizeTemp = File(tempFolder.root, "oversize.tmp")
+        try {
+            AttachmentHelpers.copyStreamToTempFile(
+                inputStream = ByteArrayInputStream(ByteArray(64)),
+                tempFile = oversizeTemp,
+                isImage = false,
+                maxBytes = 16L
+            )
+            fail("Expected oversize failure")
+        } catch (_: IllegalStateException) {
+            assertFalse(oversizeTemp.exists())
+        }
+    }
+
+    @Test
+    fun testCommitTempFile_movesAndVerifiesSize() {
+        val temp = File(tempFolder.root, "staging.tmp")
+        val target = File(tempFolder.root, "final.png")
+        val content = makeMinimalPng()
+        temp.writeBytes(content)
+        AttachmentHelpers.commitTempFile(temp, target, content.size.toLong())
+        assertFalse(temp.exists())
+        assertTrue(target.exists())
+        assertEquals(content.size.toLong(), target.length())
     }
 }

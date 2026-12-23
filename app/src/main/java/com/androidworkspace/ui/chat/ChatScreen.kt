@@ -292,6 +292,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 data class AntigravityCommand(
@@ -577,6 +579,7 @@ fun ChatScreen(
     var attachmentSessionToken by remember { mutableStateOf(0L) }
     val inFlightAttachmentUris = remember { mutableSetOf<String>() }
     val activeAttachmentJobs = remember { mutableListOf<Job>() }
+    val attachmentCopyMutex = remember { Mutex() }
 
     fun stageAndAttachUris(pickedUris: List<Uri>, isImage: Boolean) {
         if (pickedUris.isEmpty()) return
@@ -625,22 +628,24 @@ fun ChatScreen(
             var failedCount = 0
             var firstError: String? = null
             try {
-                for (pickedUri in urisToCopy) {
-                    if (token != attachmentSessionToken) break
-                    try {
-                        val copiedPath = withContext(Dispatchers.IO) {
-                            AttachmentHelpers.copyUriToAttachmentFile(
-                                context = context,
-                                uri = pickedUri,
-                                isImage = isImage
-                            )
+                attachmentCopyMutex.withLock {
+                    for (pickedUri in urisToCopy) {
+                        if (token != attachmentSessionToken) break
+                        try {
+                            val copiedPath = withContext(Dispatchers.IO) {
+                                AttachmentHelpers.copyUriToAttachmentFile(
+                                    context = context,
+                                    uri = pickedUri,
+                                    isImage = isImage
+                                )
+                            }
+                            copiedPairs.add(pickedUri.toString() to copiedPath)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            failedCount++
+                            if (firstError == null) firstError = e.message
                         }
-                        copiedPairs.add(pickedUri.toString() to copiedPath)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        failedCount++
-                        if (firstError == null) firstError = e.message
                     }
                 }
 
@@ -2798,7 +2803,9 @@ fun ChatScreen(
                         ""
                     }
                     val bodyWithQuote = (quotedPrefix + trimmed).trim()
-                    if (bodyWithQuote.isNotEmpty() || hasMedia) {
+                    if (activeAttachmentCopies > 0) {
+                        showComposerSnackbar("Please wait for attachments to finish loading")
+                    } else if (bodyWithQuote.isNotEmpty() || hasMedia) {
                         cancelOrClearVoice()
                         inputText = TextFieldValue("")
                         attachmentSessionToken++
