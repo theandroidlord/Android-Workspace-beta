@@ -152,19 +152,38 @@ class AttachmentHelpersTest {
     }
 
     @Test
-    fun testFormatAttachmentsPrompt_attachmentsOnlyWithoutDuplicates() {
+    fun testFormatAttachmentsPrompt_plainTextPathMentionsDoNotSuppressAttachments() {
         val prompt = AttachmentHelpers.formatAttachmentsPrompt(
-            text = "Already mentions /p/a.txt",
+            text = "Compare /p/img.png with /p/a.txt",
             imagePaths = listOf("/p/img.png"),
             filePaths = listOf("/p/a.txt", "/p/b.txt"),
             audioPath = "/p/voice.m4a"
         )
         assertEquals(
             listOf(
-                "Already mentions /p/a.txt",
+                "Compare /p/img.png with /p/a.txt",
                 "![Attached Image](/p/img.png)",
+                "[Attached File](/p/a.txt)",
                 "[Attached File](/p/b.txt)",
                 "[Attached audio: /p/voice.m4a]"
+            ).joinToString("\n"),
+            prompt
+        )
+    }
+
+    @Test
+    fun testFormatAttachmentsPrompt_existingMarkersAreNotDuplicated() {
+        val prompt = AttachmentHelpers.formatAttachmentsPrompt(
+            text = "![Attached Image](/p/img.png)\n[Attached File](/p/spec.pdf)",
+            imagePaths = listOf("/p/img.png", "/p/other.png"),
+            filePaths = listOf("/p/spec.pdf", "/p/notes.txt")
+        )
+        assertEquals(
+            listOf(
+                "![Attached Image](/p/img.png)",
+                "[Attached File](/p/spec.pdf)",
+                "![Attached Image](/p/other.png)",
+                "[Attached File](/p/notes.txt)"
             ).joinToString("\n"),
             prompt
         )
