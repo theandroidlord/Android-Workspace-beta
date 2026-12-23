@@ -395,4 +395,96 @@ class RemotePtyBridgeTest {
             snapshot.assistantText
         )
     }
+
+    @Test
+    fun parserIgnoresPartialUnboxedPromptEchoOnFirstTurnAndWhileSpinning() {
+        val unsubmittedLines = listOf(
+            "> hello ho",
+            "? for shortcuts",
+            "remote · CLI Project · gemini-4-neon"
+        )
+        val unsubmitted = RemotePtyTranscriptParser.parseTurn(
+            lines = unsubmittedLines,
+            baselineLineCount = 0,
+            lastUserPromptFirstLine = "hello how are",
+            hasSeenTurnActivity = false
+        )
+        assertEquals("", unsubmitted.assistantText)
+        assertNull(unsubmitted.activeStatus)
+
+        val spinningLines = listOf(
+            "❯ hello ho█",
+            "⠋ Thinking...",
+            "esc to interrupt"
+        )
+        val spinning = RemotePtyTranscriptParser.parseTurn(
+            lines = spinningLines,
+            baselineLineCount = 0,
+            lastUserPromptFirstLine = "hello how are",
+            hasSeenTurnActivity = false
+        )
+        assertEquals("", spinning.assistantText)
+        assertEquals("Thinking...", spinning.activeStatus)
+        assertFalse(spinning.isPromptIdle)
+    }
+
+    @Test
+    fun parserStripsMultilineBoxedPartialPromptEchoWithoutDroppingDiagrams() {
+        val boxedPromptLines = listOf(
+            "╭──────────────────────────────╮",
+            "│ ❯ hello ho                   │",
+            "│                              │",
+            "╰──────────────────────────────╯",
+            "⠋ Thinking...",
+            "esc to interrupt"
+        )
+        val boxedSpinning = RemotePtyTranscriptParser.parseTurn(
+            lines = boxedPromptLines,
+            baselineLineCount = 0,
+            lastUserPromptFirstLine = "hello how are",
+            hasSeenTurnActivity = false
+        )
+        assertEquals("", boxedSpinning.assistantText)
+        assertEquals("Thinking...", boxedSpinning.activeStatus)
+
+        val idleBoxedLines = listOf(
+            "● Previous answer",
+            "╭──────────────────────────────╮",
+            "│ ❯ hello ho                   │",
+            "│                              │",
+            "╰──────────────────────────────╯",
+            "? for shortcuts",
+            "remote · CLI Project · gemini-4-neon"
+        )
+        assertEquals(1, RemotePtyTranscriptParser.computeBaselineLineCount(idleBoxedLines))
+
+        val roundedDiagramLines = listOf(
+            "● Diagram:",
+            "╭────╮",
+            "│ DB │",
+            "╰────╯",
+            "? for shortcuts"
+        )
+        assertEquals(4, RemotePtyTranscriptParser.computeBaselineLineCount(roundedDiagramLines))
+    }
+
+    @Test
+    fun parserPreservesBlockquoteMatchingPromptAfterPromptMarkerIsFound() {
+        val lines = listOf(
+            "│ ❯ hello how are │",
+            "● Reply:",
+            "> hello ho",
+            "────────────────────────────────────────",
+            "│ ❯                                    │",
+            "? for shortcuts"
+        )
+        val snapshot = RemotePtyTranscriptParser.parseTurn(
+            lines = lines,
+            baselineLineCount = 0,
+            lastUserPromptFirstLine = "hello how are",
+            hasSeenTurnActivity = true
+        )
+        assertEquals("Reply:\n> hello ho", snapshot.assistantText)
+        assertTrue(snapshot.isPromptIdle)
+    }
 }

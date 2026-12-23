@@ -1091,12 +1091,23 @@ internal object RemotePtyTranscriptParser {
         return bottomChromeStart(lines)
     }
 
+    private val BOX_TOP_BORDER_REGEX = Regex("""^╭[─━═┬╌╍┄┅┈┉\s]*╮?$""")
+    private val BOX_BOTTOM_BORDER_REGEX = Regex("""^╰[─━═┴╌╍┄┅┈┉\s]*╯?$""")
+
     /** Index where the footer, rules and empty prompt box begin. */
     private fun bottomChromeStart(lines: List<String>): Int {
         var end = lines.size
         var strippedPrompt = false
         while (end > 0) {
             val t = lines[end - 1].trim()
+            if (BOX_BOTTOM_BORDER_REGEX.matches(t)) {
+                val boxStart = findPromptBoxStart(lines, end - 1)
+                if (boxStart >= 0) {
+                    end = boxStart
+                    strippedPrompt = true
+                    continue
+                }
+            }
             val above = lines.getOrNull(end - 2)?.trim().orEmpty()
             val isPromptBoxEdge = (t.startsWith("╰") && isPromptBoxLine(above)) ||
                 (t.startsWith("╭") && strippedPrompt)
@@ -1110,10 +1121,67 @@ internal object RemotePtyTranscriptParser {
         return end
     }
 
+    private fun findPromptBoxStart(lines: List<String>, bottomIdx: Int): Int {
+        var idx = bottomIdx - 1
+        var sawPromptPrefix = false
+        while (idx >= 0) {
+            val t = lines[idx].trim()
+            if (BOX_TOP_BORDER_REGEX.matches(t)) {
+                return if (sawPromptPrefix) idx else -1
+            }
+            if (!(t.startsWith("│") || t.startsWith("┃"))) {
+                return -1
+            }
+            if (isPromptBoxLine(t)) {
+                sawPromptPrefix = true
+            }
+            idx--
+        }
+        return -1
+    }
+
     private fun isPromptBoxLine(t: String): Boolean {
         val unboxed = t.trim('│', '┃', ' ')
         if (unboxed == ">" || unboxed == "❯") return true
         return (t.startsWith("│") || t.startsWith("┃")) && (unboxed.startsWith(">") || unboxed.startsWith("❯"))
+    }
+
+    private fun isPromptEchoCandidate(trimmed: String, promptFirstLine: String, marker: String): Boolean {
+        val isBoxed = trimmed.startsWith("│") || trimmed.startsWith("┃")
+        val unboxed = trimmed.trim('│', '┃', ' ')
+        val hasSpacedPrefix = unboxed.startsWith("> ") || unboxed.startsWith("❯ ")
+        val afterPrompt = when {
+            hasSpacedPrefix -> unboxed.drop(2)
+            unboxed.startsWith(">") && !unboxed.startsWith(">>") -> unboxed.drop(1)
+            unboxed.startsWith("❯") -> unboxed.drop(1)
+            else -> return false
+        }.trimEnd('█', '▌', '▏', ' ').trimStart()
+        if (afterPrompt.isEmpty()) return false
+        if (!isBoxed && !hasSpacedPrefix && !promptFirstLine.startsWith(afterPrompt)) return false
+        return promptFirstLine.startsWith(afterPrompt) ||
+            marker.startsWith(afterPrompt) ||
+            afterPrompt.contains(marker)
+    }
+
+    private fun skipPromptBlock(lines: List<String>, promptIdx: Int, endIdx: Int, trimmed: String): Int {
+        var nextIdx = (promptIdx + 1).coerceAtMost(endIdx)
+        if (trimmed.startsWith("│") || trimmed.startsWith("┃")) {
+            while (nextIdx < endIdx) {
+                val nextTrimmed = lines[nextIdx].trim()
+                if (nextTrimmed.startsWith("│") || nextTrimmed.startsWith("┃")) {
+                    nextIdx++
+                } else if (nextTrimmed.startsWith("╰") ||
+                    nextTrimmed.startsWith("└") ||
+                    isPureBorderOrNoiseLine(nextTrimmed)
+                ) {
+                    nextIdx++
+                    break
+                } else {
+                    break
+                }
+            }
+        }
+        return nextIdx.coerceAtMost(endIdx)
     }
 
     fun parseTurn(
@@ -1149,23 +1217,8 @@ internal object RemotePtyTranscriptParser {
                     (isPromptPrefix || (!trimmed.startsWith("●") && !trimmed.startsWith("⏺")))
                 if (matchesMarker) {
                     foundPromptMarker = true
-                    var nextIdx = (i + 1).coerceAtMost(endIdx)
-                    if (trimmed.startsWith("│") || trimmed.startsWith("┃")) {
-                        while (nextIdx < endIdx) {
-                            val nextTrimmed = lines[nextIdx].trim()
-                            if (nextTrimmed.startsWith("│") || nextTrimmed.startsWith("┃")) {
-                                nextIdx++
-                            } else if (nextTrimmed.startsWith("╰") ||
-                                nextTrimmed.startsWith("└") ||
-                                isPureBorderOrNoiseLine(nextTrimmed)
-                            ) {
-                                nextIdx++
-                                break
-                            } else {
-                                break
-                            }
-                        }
-                    } else if (lastUserPromptLines.size > 1) {
+                    var nextIdx = skipPromptBlock(lines, i, endIdx, trimmed)
+                    if (!(trimmed.startsWith("│") || trimmed.startsWith("┃")) && lastUserPromptLines.size > 1) {
                         var extraIdx = 1
                         while (nextIdx < endIdx && extraIdx < lastUserPromptLines.size) {
                             val nextTrimmed = lines[nextIdx].trim()
@@ -1182,6 +1235,16 @@ internal object RemotePtyTranscriptParser {
                     break
                 }
             }
+
+            if (!foundPromptMarker) {
+                for (i in searchFloor until endIdx) {
+                    val trimmed = lines[i].trim()
+                    if (isPromptEchoCandidate(trimmed, promptFirstLine, marker)) {
+                        startIdx = skipPromptBlock(lines, i, endIdx, trimmed)
+                        break
+                    }
+                }
+            }
         }
 
         val scanStart = startIdx.coerceIn(0, endIdx)
@@ -1189,14 +1252,12 @@ internal object RemotePtyTranscriptParser {
         val hasInterruptHint = footerHasInterruptHint ||
             (scanStart until lines.size).any { isInterruptHintLine(lines[it].trim()) }
 
-        // Avoid emitting stale pre-turn content before the prompt or spinner has appeared
+        // Avoid emitting stale pre-turn content or partial prompt echoes before the prompt or spinner has appeared
         if (promptFirstLine != null &&
             !foundPromptMarker &&
             !hasSeenTurnActivity &&
             !hasAnySpinner &&
-            !hasInterruptHint &&
-            baselineLineCount > 0 &&
-            startIdx >= endIdx
+            !hasInterruptHint
         ) {
             return RemoteTurnSnapshot(
                 assistantText = "",
@@ -1591,6 +1652,7 @@ internal class RemotePtyBridge(
     @Volatile private var readySignaled = false
     @Volatile private var lastOnboardingActionAtMs = 0L
     @Volatile private var turnActive = false
+    private var turnSequence = 0L
     @Volatile private var hasSeenTurnActivity = false
     @Volatile private var turnActivityStartedAtMs = 0L
     @Volatile private var turnSentAtMs = 0L
@@ -1617,6 +1679,7 @@ internal class RemotePtyBridge(
             screenBuffer.clear()
             readySignaled = false
             turnActive = false
+            turnSequence++
             hasSeenTurnActivity = false
             turnActivityStartedAtMs = 0L
             turnBaselineAbsoluteLine = 0L
@@ -1890,6 +1953,7 @@ internal class RemotePtyBridge(
             .toList()
         val firstLine = promptLines.firstOrNull()
 
+        val myTurnSeq: Long
         synchronized(snapshotLock) {
             val lines = screenBuffer.snapshotLines()
             val baselineCount = RemotePtyTranscriptParser.computeBaselineLineCount(lines)
@@ -1900,7 +1964,8 @@ internal class RemotePtyBridge(
             lastEmittedStatus = ""
             hasSeenTurnActivity = false
             turnActivityStartedAtMs = 0L
-            turnActive = true
+            turnActive = false
+            myTurnSeq = ++turnSequence
             turnSentAtMs = System.currentTimeMillis()
         }
 
@@ -1925,7 +1990,15 @@ internal class RemotePtyBridge(
                 delay(20L)
             }
         }
-        if (session.isAlive) {
+        var shouldSubmit = false
+        synchronized(snapshotLock) {
+            if (turnSequence == myTurnSeq && ptySession === session && session.isAlive) {
+                turnActive = true
+                turnSentAtMs = System.currentTimeMillis()
+                shouldSubmit = true
+            }
+        }
+        if (shouldSubmit) {
             session.write("\r")
         }
     }
@@ -1936,6 +2009,7 @@ internal class RemotePtyBridge(
             settleJob?.cancel()
             settleJob = null
             synchronized(snapshotLock) {
+                turnSequence++
                 turnActive = false
                 hasSeenTurnActivity = false
                 turnActivityStartedAtMs = 0L
@@ -1952,6 +2026,7 @@ internal class RemotePtyBridge(
         outputJob?.cancel()
         outputJob = null
         synchronized(snapshotLock) {
+            turnSequence++
             turnActive = false
             hasSeenTurnActivity = false
             turnActivityStartedAtMs = 0L
