@@ -893,6 +893,10 @@ class StreamJsonManager private constructor(
                 val generation = sessionGeneration.get()
                 val bridge = RemotePtyBridge(
                     scope = scope,
+                    exactText = { screen, startedAt ->
+                        TranscriptTextResolver.resolve(bootstrapper.homeDir, screen, startedAt)
+                    },
+                    captureFile = java.io.File(bootstrapper.homeDir, "remote-pty-capture.ansi"),
                     onReady = {
                         if (sessionGeneration.get() == generation) {
                             _engineError.value = null
