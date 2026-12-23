@@ -31,6 +31,10 @@ class AttachmentHelpersTest {
         assertEquals("pdf", AttachmentHelpers.extensionFromMimeType("application/pdf", defaultExt = ""))
         assertEquals("json", AttachmentHelpers.extensionFromMimeType("application/json", defaultExt = ""))
         assertEquals("txt", AttachmentHelpers.extensionFromMimeType("text/plain", defaultExt = ""))
+        assertEquals("txt", AttachmentHelpers.extensionFromMimeType("text/plain; charset=utf-8", defaultExt = ""))
+        assertEquals("json", AttachmentHelpers.extensionFromMimeType("application/json; charset=UTF-8", defaultExt = ""))
+        assertEquals("md", AttachmentHelpers.extensionFromMimeType("text/markdown; charset=utf-8", defaultExt = ""))
+        assertEquals("kt", AttachmentHelpers.extensionFromMimeType("text/x-kotlin", defaultExt = ""))
         assertEquals("", AttachmentHelpers.extensionFromMimeType("application/octet-stream", defaultExt = ""))
     }
 
@@ -396,5 +400,71 @@ class AttachmentHelpersTest {
         assertFalse(temp.exists())
         assertTrue(target.exists())
         assertEquals(content.size.toLong(), target.length())
+    }
+
+    @Test
+    fun testValidateImageFile_rejectsUnrecognizedHeader() {
+        val fake = writeTempBytes("fake.jpg", "not actually an image payload".toByteArray(Charsets.UTF_8))
+        assertTrue(AttachmentHelpers.validateImageFile(fake) is AttachmentHelpers.ImageValidationResult.Invalid)
+    }
+
+    @Test
+    fun testDetectAndValidate_tiffAndSvg() {
+        val tiffLe = writeTempBytes("ok.tif", byteArrayOf('I'.code.toByte(), 'I'.code.toByte(), 0x2A, 0x00, 0x08, 0x00, 0x00, 0x00))
+        assertEquals("tiff", AttachmentHelpers.detectImageExtension(tiffLe.readBytes()))
+        assertEquals(AttachmentHelpers.ImageValidationResult.Valid("tiff"), AttachmentHelpers.validateImageFile(tiffLe))
+
+        val svgXml = writeTempBytes(
+            "icon.svg",
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- comment -->\n<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".toByteArray(Charsets.UTF_8)
+        )
+        assertEquals(AttachmentHelpers.ImageValidationResult.Valid("svg"), AttachmentHelpers.validateImageFile(svgXml))
+    }
+
+    @Test
+    fun testFormatLlmPromptWithAttachments_expandsMultipleItemsExplicitly() {
+        val raw = AttachmentHelpers.formatAttachmentsPrompt(
+            text = "Compare all of these",
+            imagePaths = listOf("/home/attachments/a.png", "/home/attachments/b.jpg"),
+            filePaths = listOf("/home/attachments/spec.pdf")
+        )
+        val expanded = AttachmentHelpers.formatLlmPromptWithAttachments(raw)
+        assertTrue(expanded.startsWith("Compare all of these\n\nAttached files (3 total)"))
+        assertTrue(expanded.contains("1. Image: \"/home/attachments/a.png\""))
+        assertTrue(expanded.contains("2. Image: \"/home/attachments/b.jpg\""))
+        assertTrue(expanded.contains("3. File: \"/home/attachments/spec.pdf\""))
+        assertTrue(expanded.contains("view_file"))
+
+        // Plain prompts without markers stay untouched
+        assertEquals("Hello world", AttachmentHelpers.formatLlmPromptWithAttachments("Hello world"))
+    }
+
+    @Test
+    fun testCliImageFormatHelpers() {
+        assertTrue(AttachmentHelpers.isCliNativeImageExtension("png"))
+        assertTrue(AttachmentHelpers.isCliNativeImageExtension("JPG"))
+        assertTrue(AttachmentHelpers.isCliNativeImageExtension(".webp"))
+        assertFalse(AttachmentHelpers.isCliNativeImageExtension("heic"))
+        assertFalse(AttachmentHelpers.isCliNativeImageExtension("avif"))
+        assertTrue(AttachmentHelpers.shouldTranscodeImageToJpeg("heic"))
+        assertTrue(AttachmentHelpers.shouldTranscodeImageToJpeg("heif"))
+        assertTrue(AttachmentHelpers.shouldTranscodeImageToJpeg("avif"))
+        assertFalse(AttachmentHelpers.shouldTranscodeImageToJpeg("png"))
+    }
+
+    @Test
+    fun testFormatFileSizeAndMiddleEllipsize() {
+        assertEquals("0 B", AttachmentHelpers.formatFileSize(0L))
+        assertEquals("512 B", AttachmentHelpers.formatFileSize(512L))
+        assertEquals("1.5 KB", AttachmentHelpers.formatFileSize(1536L))
+        assertEquals("200 KB", AttachmentHelpers.formatFileSize(200L * 1024L))
+        assertEquals("2.5 MB", AttachmentHelpers.formatFileSize((2.5 * 1024 * 1024).toLong()))
+        assertEquals("", AttachmentHelpers.formatFileSize(-1L))
+
+        assertEquals("short.kt", AttachmentHelpers.middleEllipsizeFileName("short.kt", maxLength = 24))
+        val ellipsized = AttachmentHelpers.middleEllipsizeFileName("very_long_architecture_document_v2.pdf", maxLength = 22)
+        assertTrue(ellipsized.endsWith(".pdf"))
+        assertTrue(ellipsized.contains("…"))
+        assertTrue(ellipsized.length <= 22)
     }
 }

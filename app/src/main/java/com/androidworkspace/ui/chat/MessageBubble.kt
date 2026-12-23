@@ -53,6 +53,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.outlined.FormatQuote
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
@@ -120,7 +121,7 @@ import java.io.File
 import java.util.Locale
 
 private val VOICE_NOTE_REGEX = Regex(
-    """!\[Voice Note\]\(([^)]+)\)|\[Voice Note:\s*([^\]]+)\]|\[Voice Note\]\(([^)]+)\)|\[Voice Note\s*•\s*([^\]]+)\]"""
+    """!\[Voice Note\]\(([^)]+)\)|\[Voice Note:\s*([^\]]+)\]|\[Voice Note\]\(([^)]+)\)|\[Voice Note\s*•\s*([^\]]+)\]|\[Attached audio:\s*([^\]]+)\]"""
 )
 private val IMAGE_REGEX = Regex(
     """!\[Attached Image\]\(([^)]+)\)|!\[Image\]\(([^)]+)\)"""
@@ -138,7 +139,8 @@ fun MessageBubble(
     onOpenArtifact: (ArtifactItem) -> Unit = {},
     onProceedArtifact: (ArtifactItem) -> Unit = {},
     onQuoteMessage: ((String) -> Unit)? = null,
-    onDismissBtw: ((String) -> Unit)? = null
+    onDismissBtw: ((String) -> Unit)? = null,
+    onPreviewImages: ((List<String>, Int) -> Unit)? = null
 ) {
     val context = LocalContext.current
 
@@ -180,23 +182,23 @@ fun MessageBubble(
                         // Render voice note badges if present (duration only, no file extensions)
                         parsed.voiceNotes.forEach { durationText ->
                             Surface(
-                                shape = RoundedCornerShape(8.dp),
+                                shape = RoundedCornerShape(10.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerLow
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Mic,
+                                        imageVector = Icons.Rounded.Mic,
                                         contentDescription = "Voice Note",
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = "Voice Note • $durationText",
-                                        fontSize = 12.sp,
+                                        text = if (durationText.isNotBlank()) "Voice Note • $durationText" else "Voice Note",
+                                        style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Medium,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
@@ -204,18 +206,55 @@ fun MessageBubble(
                             }
                         }
 
-                        // Render image attachment thumbnails/chips outside SelectionContainer so taps work directly
-                        parsed.images.forEach { attachment ->
-                            UserImageAttachmentCard(
-                                attachment = attachment,
-                                maxBubbleWidth = maxBubbleWidth
+                        // Render responsive image attachment grid outside SelectionContainer so taps work directly
+                        if (parsed.images.isNotEmpty()) {
+                            val imagePaths = remember(parsed.images) { parsed.images.map { it.rawPath } }
+                            val imageLabels = remember(parsed.images) { parsed.images.map { it.displayLabel } }
+                            AttachmentImageGrid(
+                                imagePaths = imagePaths,
+                                displayLabels = imageLabels,
+                                maxBubbleWidth = maxBubbleWidth,
+                                onImageTap = { tappedIndex ->
+                                    if (onPreviewImages != null) {
+                                        onPreviewImages(imagePaths, tappedIndex)
+                                    } else {
+                                        val file = File(imagePaths[tappedIndex].removePrefix("file://").trim())
+                                        val activeWorkspace = AppSettings.getInstance(context).activeWorkspace.value
+                                        if (FileOpener.isPathAllowed(context, file, activeWorkspace) && file.exists()) {
+                                            FileOpener.openFile(context, file, activeWorkspace)
+                                        } else {
+                                            Toast.makeText(context, "Image is no longer available", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                }
                             )
                         }
 
-                        // Render file attachment chips outside SelectionContainer so taps work directly
+                        // Render file attachment cards outside SelectionContainer so taps work directly
                         parsed.files.forEach { attachment ->
-                            UserFileAttachmentChip(
-                                attachment = attachment
+                            val file = remember(attachment.rawPath) {
+                                File(attachment.rawPath.removePrefix("file://").trim())
+                            }
+                            val existsState by produceState(initialValue = false, key1 = file.absolutePath) {
+                                value = withContext(Dispatchers.IO) {
+                                    val activeWorkspace = AppSettings.getInstance(context).activeWorkspace.value
+                                    FileOpener.isPathAllowed(context, file, activeWorkspace) && file.exists()
+                                }
+                            }
+                            AttachmentFileCard(
+                                filePath = attachment.rawPath,
+                                displayLabel = attachment.displayLabel,
+                                isUnavailable = !existsState,
+                                onClick = {
+                                    val activeWorkspace = AppSettings.getInstance(context).activeWorkspace.value
+                                    if (FileOpener.isPathAllowed(context, file, activeWorkspace) && file.exists()) {
+                                        FileOpener.openFile(context, file, activeWorkspace)
+                                    } else {
+                                        Toast.makeText(context, "File is unavailable or restricted", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                fillMaxWidth = true,
+                                modifier = Modifier.fillMaxWidth()
                             )
                         }
 
@@ -569,7 +608,8 @@ fun TimelineBubble(
     onOpenArtifact: (ArtifactItem) -> Unit = {},
     onProceedArtifact: (ArtifactItem) -> Unit = {},
     onQuoteMessage: ((String) -> Unit)? = null,
-    onDismissBtw: ((String) -> Unit)? = null
+    onDismissBtw: ((String) -> Unit)? = null,
+    onPreviewImages: ((List<String>, Int) -> Unit)? = null
 ) {
     when (item) {
         is TimelineItem.UserItem -> {
@@ -581,7 +621,8 @@ fun TimelineBubble(
                 onOpenArtifact = onOpenArtifact,
                 onProceedArtifact = onProceedArtifact,
                 onQuoteMessage = onQuoteMessage,
-                onDismissBtw = onDismissBtw
+                onDismissBtw = onDismissBtw,
+                onPreviewImages = onPreviewImages
             )
         }
         is TimelineItem.AgentItem -> {
@@ -650,7 +691,8 @@ fun MessageBubble(
     onOpenArtifact: (ArtifactItem) -> Unit = {},
     onProceedArtifact: (ArtifactItem) -> Unit = {},
     onQuoteMessage: ((String) -> Unit)? = null,
-    onDismissBtw: ((String) -> Unit)? = null
+    onDismissBtw: ((String) -> Unit)? = null,
+    onPreviewImages: ((List<String>, Int) -> Unit)? = null
 ) {
     TimelineBubble(
         item = item,
@@ -660,7 +702,8 @@ fun MessageBubble(
         onOpenArtifact = onOpenArtifact,
         onProceedArtifact = onProceedArtifact,
         onQuoteMessage = onQuoteMessage,
-        onDismissBtw = onDismissBtw
+        onDismissBtw = onDismissBtw,
+        onPreviewImages = onPreviewImages
     )
 }
 
@@ -1203,12 +1246,8 @@ private data class ParsedUserMessage(
 
 private fun parseUserMessage(content: String): ParsedUserMessage {
     val voiceNotes = VOICE_NOTE_REGEX.findAll(content).map { match ->
-        val raw = match.groupValues[1].ifEmpty {
-            match.groupValues[2].ifEmpty {
-                match.groupValues[3].ifEmpty { match.groupValues[4] }
-            }
-        }
-        if (raw.contains(":")) raw.trim() else "0:00"
+        val raw = match.groupValues.drop(1).firstOrNull { it.isNotEmpty() }.orEmpty()
+        if (raw.contains(":")) raw.trim() else ""
     }.toList()
 
     val rawImagePaths = IMAGE_REGEX.findAll(content).mapNotNull { match ->

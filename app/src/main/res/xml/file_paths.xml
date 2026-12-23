@@ -5,6 +5,7 @@
     <files-path name="workspaces" path="workspaces" />
     <files-path name="home_workspaces" path="home/workspaces" />
     <files-path name="home_workspace" path="home/workspace" />
+    <files-path name="home_attachments" path="home/attachments" />
     <cache-path name="internal_cache" path="shared" />
     <cache-path name="exports" path="exports" />
     <external-files-path name="external_files" path="." />

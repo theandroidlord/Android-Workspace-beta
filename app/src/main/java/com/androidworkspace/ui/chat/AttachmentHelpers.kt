@@ -2,6 +2,9 @@ package com.androidworkspace.ui.chat
 
 import android.content.Context
 import android.content.res.AssetFileDescriptor
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.net.Uri
 import android.provider.OpenableColumns
 import java.io.BufferedOutputStream
@@ -45,26 +48,47 @@ object AttachmentHelpers {
     private val INTERNAL_FILE_PREFIX_REGEX = Regex("""^attached_file_\d+_[a-f0-9]+_(.+)$""", RegexOption.IGNORE_CASE)
     private val UNSAFE_NAME_CHARS_REGEX = Regex("""[^A-Za-z0-9._-]+""")
     private val MULTI_UNDERSCORE_REGEX = Regex("""_+""")
+    private val ATTACHED_IMAGE_LINE_REGEX = Regex("""!\[(?:Attached Image|Image)\]\(([^)]+)\)""")
+    private val ATTACHED_FILE_LINE_REGEX = Regex("""\[Attached File(?::\s*[^\]]+)?\]\(([^)]+)\)""")
+    private val CLI_NATIVE_IMAGE_EXTENSIONS = setOf("png", "jpg", "jpeg", "gif", "webp", "bmp", "tiff", "tif", "svg")
+    private val TRANSCODE_TO_JPEG_EXTENSIONS = setOf("heic", "heif", "avif")
+
+    fun isCliNativeImageExtension(ext: String?): Boolean {
+        val clean = ext?.trim()?.trimStart('.')?.lowercase(Locale.US).orEmpty()
+        return clean in CLI_NATIVE_IMAGE_EXTENSIONS
+    }
+
+    fun shouldTranscodeImageToJpeg(ext: String?): Boolean {
+        val clean = ext?.trim()?.trimStart('.')?.lowercase(Locale.US).orEmpty()
+        return clean in TRANSCODE_TO_JPEG_EXTENSIONS
+    }
 
     fun extensionFromMimeType(mimeType: String?, defaultExt: String = "jpg"): String {
-        val clean = mimeType?.trim()?.lowercase(Locale.US).orEmpty()
+        val baseMime = mimeType?.substringBefore(';')?.trim()?.lowercase(Locale.US).orEmpty()
         return when {
-            clean.contains("png") -> "png"
-            clean.contains("webp") -> "webp"
-            clean.contains("gif") -> "gif"
-            clean.contains("heic") -> "heic"
-            clean.contains("heif") -> "heif"
-            clean.contains("avif") -> "avif"
-            clean.contains("bmp") -> "bmp"
-            clean.contains("jpeg") || clean.contains("jpg") -> "jpg"
-            clean == "application/pdf" -> "pdf"
-            clean == "application/json" -> "json"
-            clean == "text/plain" -> "txt"
-            clean == "text/markdown" -> "md"
-            clean == "text/csv" -> "csv"
-            clean == "text/html" -> "html"
-            clean == "text/xml" || clean == "application/xml" -> "xml"
-            clean == "application/zip" -> "zip"
+            baseMime.contains("png") -> "png"
+            baseMime.contains("webp") -> "webp"
+            baseMime.contains("gif") -> "gif"
+            baseMime.contains("heic") -> "heic"
+            baseMime.contains("heif") -> "heif"
+            baseMime.contains("avif") -> "avif"
+            baseMime.contains("bmp") -> "bmp"
+            baseMime.contains("tiff") -> "tiff"
+            baseMime.contains("svg") -> "svg"
+            baseMime.contains("jpeg") || baseMime.contains("jpg") -> "jpg"
+            baseMime == "application/pdf" -> "pdf"
+            baseMime == "application/json" -> "json"
+            baseMime == "text/plain" -> "txt"
+            baseMime == "text/markdown" || baseMime == "text/x-markdown" -> "md"
+            baseMime == "text/csv" -> "csv"
+            baseMime == "text/html" -> "html"
+            baseMime == "text/xml" || baseMime == "application/xml" -> "xml"
+            baseMime == "application/zip" || baseMime == "application/x-zip-compressed" -> "zip"
+            baseMime == "text/x-kotlin" || baseMime == "application/x-kotlin" -> "kt"
+            baseMime == "text/x-python" -> "py"
+            baseMime == "text/javascript" || baseMime == "application/javascript" -> "js"
+            baseMime == "application/typescript" || baseMime == "text/typescript" -> "ts"
+            baseMime == "text/yaml" || baseMime == "application/x-yaml" -> "yaml"
             else -> defaultExt
         }
     }
@@ -209,6 +233,96 @@ object AttachmentHelpers {
         return parts.joinToString("\n")
     }
 
+    /**
+     * Expands embedded attachment markers into an explicit multi-file instruction block
+     * for text-only CLI transports (`stream-json`, `opencode`, `codex`) so the agent reliably
+     * inspects every attached image and file using its file-reading tool (`view_file`).
+     * Keeps the original prompt text intact for UI rendering and history persistence.
+     */
+    fun formatLlmPromptWithAttachments(rawPrompt: String): String {
+        val imagePaths = ATTACHED_IMAGE_LINE_REGEX.findAll(rawPrompt)
+            .map { it.groupValues[1].trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .toList()
+        val filePaths = ATTACHED_FILE_LINE_REGEX.findAll(rawPrompt)
+            .map { it.groupValues[1].trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .toList()
+        if (imagePaths.isEmpty() && filePaths.isEmpty()) {
+            return rawPrompt
+        }
+
+        val cleanText = rawPrompt
+            .replace(ATTACHED_IMAGE_LINE_REGEX, "")
+            .replace(ATTACHED_FILE_LINE_REGEX, "")
+            .trim()
+
+        val sb = StringBuilder()
+        if (cleanText.isNotEmpty()) {
+            sb.append(cleanText).append("\n\n")
+        }
+        val total = imagePaths.size + filePaths.size
+        sb.append("Attached ")
+        sb.append(if (total == 1) "file" else "files ($total total)")
+        sb.append(" — inspect ")
+        sb.append(if (total == 1) "it" else "every item below")
+        sb.append(" using your file-reading tool (e.g. view_file) before answering:\n")
+        var idx = 1
+        for (path in imagePaths) {
+            sb.append(idx++).append(". Image: \"").append(path).append("\"\n")
+        }
+        for (path in filePaths) {
+            sb.append(idx++).append(". File: \"").append(path).append("\"\n")
+        }
+        return sb.toString().trimEnd()
+    }
+
+    fun formatFileSize(bytes: Long): String {
+        if (bytes < 0L) return ""
+        return when {
+            bytes < 1024L -> "$bytes B"
+            bytes < 1024L * 1024L -> {
+                val kb = bytes / 1024.0
+                if (kb >= 100.0) String.format(Locale.US, "%.0f KB", kb)
+                else String.format(Locale.US, "%.1f KB", kb)
+            }
+            bytes < 1024L * 1024L * 1024L -> {
+                String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+            }
+            else -> {
+                String.format(Locale.US, "%.2f GB", bytes / (1024.0 * 1024.0 * 1024.0))
+            }
+        }
+    }
+
+    fun middleEllipsizeFileName(name: String, maxLength: Int = 26): String {
+        val clean = name.trim()
+        if (clean.length <= maxLength || maxLength < 10) return clean
+        val dotIdx = clean.lastIndexOf('.')
+        val hasExt = dotIdx > 0 && dotIdx < clean.length - 1 && (clean.length - dotIdx) <= 10
+        val ext = if (hasExt) clean.substring(dotIdx) else ""
+        val stem = if (hasExt) clean.substring(0, dotIdx) else clean
+        val availableForStem = (maxLength - ext.length - 1).coerceAtLeast(4)
+        val keepStart = (availableForStem * 2) / 3
+        val keepEnd = (availableForStem - keepStart).coerceAtLeast(1)
+        return if (stem.length <= keepStart + keepEnd) {
+            clean
+        } else {
+            stem.take(keepStart) + "…" + stem.takeLast(keepEnd) + ext
+        }
+    }
+
+    fun deleteAttachmentFilesQuietly(paths: Collection<String>) {
+        for (raw in paths) {
+            val clean = raw.removePrefix("file://").trim()
+            if (clean.isNotEmpty()) {
+                runCatching { File(clean).delete() }
+            }
+        }
+    }
+
     fun detectImageExtension(header: ByteArray): String? {
         if (header.size >= 3 &&
             header[0] == 0xFF.toByte() &&
@@ -250,6 +364,12 @@ object AttachmentHelpers {
         ) {
             return "bmp"
         }
+        if (header.size >= 4 &&
+            ((header[0] == 'I'.code.toByte() && header[1] == 'I'.code.toByte() && header[2] == 0x2A.toByte() && header[3] == 0x00.toByte()) ||
+                (header[0] == 'M'.code.toByte() && header[1] == 'M'.code.toByte() && header[2] == 0x00.toByte() && header[3] == 0x2A.toByte()))
+        ) {
+            return "tiff"
+        }
         if (header.size >= 12 &&
             header[4] == 'f'.code.toByte() &&
             header[5] == 't'.code.toByte() &&
@@ -263,6 +383,10 @@ object AttachmentHelpers {
                 "avif", "avis" -> "avif"
                 else -> null
             }
+        }
+        val textPeek = String(header, 0, header.size, Charsets.UTF_8).trimStart('\uFEFF', ' ', '\t', '\r', '\n').lowercase(Locale.US)
+        if (textPeek.startsWith("<svg") || (textPeek.startsWith("<?xml") && textPeek.contains("<svg"))) {
+            return "svg"
         }
         return null
     }
@@ -280,15 +404,27 @@ object AttachmentHelpers {
                 val headerLen = minOf(fileLen, 32L).toInt()
                 val header = ByteArray(headerLen)
                 raf.readFully(header)
-                val ext = detectImageExtension(header) ?: return ImageValidationResult.Valid(null)
-                when (ext) {
+                var ext = detectImageExtension(header)
+                if (ext == null) {
+                    // Check a larger text prefix for SVG documents with XML prologs/comments
+                    val peekLen = minOf(fileLen, 512L).toInt()
+                    val peek = ByteArray(peekLen)
+                    raf.seek(0L)
+                    raf.readFully(peek)
+                    ext = detectImageExtension(peek)
+                }
+                val resolvedExt = ext
+                    ?: return ImageValidationResult.Invalid("unrecognized image format")
+                when (resolvedExt) {
                     "jpg" -> validateJpegTail(raf, fileLen)
                     "png" -> validatePngTail(raf, fileLen)
                     "gif" -> validateGifTail(raf, fileLen)
                     "webp" -> validateWebpContainer(header, fileLen)
                     "bmp" -> validateBmpHeader(header, fileLen)
-                    "heic", "heif", "avif" -> validateBmffBoxes(raf, fileLen, ext)
-                    else -> ImageValidationResult.Valid(ext)
+                    "tiff" -> if (fileLen >= 8L) ImageValidationResult.Valid("tiff") else ImageValidationResult.Invalid("truncated tiff")
+                    "svg" -> ImageValidationResult.Valid("svg")
+                    "heic", "heif", "avif" -> validateBmffBoxes(raf, fileLen, resolvedExt)
+                    else -> ImageValidationResult.Valid(resolvedExt)
                 }
             }
         } catch (e: Exception) {
@@ -615,12 +751,30 @@ object AttachmentHelpers {
                 } else {
                     mimeType
                 }
+                val shouldTranscode = isImage && shouldTranscodeImageToJpeg(detectedExt)
+                val finalMimeType = if (shouldTranscode) "image/jpeg" else effectiveMimeType
                 val targetFile = resolveUniqueAttachmentFile(
                     attachmentsDir = attachmentsDir,
                     isImage = isImage,
                     displayName = displayName,
-                    mimeType = effectiveMimeType
+                    mimeType = finalMimeType
                 )
+                if (shouldTranscode) {
+                    val transcoded = transcodeImageFileToJpeg(tempFile, targetFile)
+                    if (transcoded) {
+                        tempFile.delete()
+                        return targetFile.absolutePath
+                    }
+                    // Fallback to keeping original validated container if platform decoder unavailable
+                    val fallbackTarget = resolveUniqueAttachmentFile(
+                        attachmentsDir = attachmentsDir,
+                        isImage = true,
+                        displayName = displayName,
+                        mimeType = effectiveMimeType
+                    )
+                    commitTempFile(tempFile, fallbackTarget, copiedBytes)
+                    return fallbackTarget.absolutePath
+                }
                 commitTempFile(tempFile, targetFile, copiedBytes)
                 return targetFile.absolutePath
             } catch (e: IllegalStateException) {
@@ -639,6 +793,41 @@ object AttachmentHelpers {
             }
         }
         throw lastError ?: IllegalStateException("Unable to copy selected attachment")
+    }
+
+    private fun transcodeImageFileToJpeg(sourceFile: File, targetFile: File): Boolean {
+        val decoded: Bitmap = try {
+            val source = ImageDecoder.createSource(sourceFile)
+            ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            }
+        } catch (_: Throwable) {
+            try {
+                BitmapFactory.decodeFile(sourceFile.absolutePath)
+            } catch (_: Throwable) {
+                null
+            }
+        } ?: return false
+        return try {
+            val success = FileOutputStream(targetFile).use { fos ->
+                BufferedOutputStream(fos, COPY_BUFFER_BYTES).use { bos ->
+                    val ok = decoded.compress(Bitmap.CompressFormat.JPEG, 92, bos)
+                    bos.flush()
+                    fos.flush()
+                    runCatching { fos.fd.sync() }
+                    ok && targetFile.exists() && targetFile.length() > 0L
+                }
+            }
+            if (!success) {
+                targetFile.delete()
+            }
+            success
+        } catch (_: Throwable) {
+            targetFile.delete()
+            false
+        } finally {
+            decoded.recycle()
+        }
     }
 
     private fun querySize(context: Context, uri: Uri): Long {

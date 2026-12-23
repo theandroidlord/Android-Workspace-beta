@@ -1113,11 +1113,13 @@ class StreamJsonStateSyncTest {
             currentExecutionMode = "default",
             currentSandbox = true,
             targetConversationId = "conv-123",
-            remoteAgent = false
+            remoteAgent = false,
+            attachmentsDir = "/data/user/0/com.androidworkspace/files/home/attachments"
         )
 
         assertFalse(args.contains("--remote-agent"))
         assertTrue(args.contains("--sandbox"))
+        assertTrue(args.containsAll(listOf("--add-dir", "/data/user/0/com.androidworkspace/files/home/attachments")))
         assertTrue(args.containsAll(listOf("--conversation", "conv-123")))
         assertFalse("Effort-encoded model should omit --effort", args.contains("--effort"))
         assertFalse("Default mode should omit --mode", args.contains("--mode"))

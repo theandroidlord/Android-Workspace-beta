@@ -162,7 +162,8 @@ class StreamJsonManager private constructor(
             currentExecutionMode: String,
             currentSandbox: Boolean,
             targetConversationId: String?,
-            remoteAgent: Boolean
+            remoteAgent: Boolean,
+            attachmentsDir: String? = null
         ): List<String> {
             val engineArgs = if (remoteAgent) {
                 // agy --remote-agent is interactive TUI-only and rejects --print / stream-json
@@ -197,6 +198,11 @@ class StreamJsonManager private constructor(
             // do not pass local OS containment --sandbox flag when --remote-agent is enabled.
             if (!remoteAgent && currentSandbox) {
                 engineArgs.add("--sandbox")
+            }
+
+            val cleanAttachmentsDir = attachmentsDir?.trim().orEmpty()
+            if (!remoteAgent && cleanAttachmentsDir.isNotEmpty()) {
+                engineArgs.addAll(listOf("--add-dir", cleanAttachmentsDir))
             }
 
             if (!targetConversationId.isNullOrBlank()) {
@@ -848,13 +854,17 @@ class StreamJsonManager private constructor(
             logger.logProcess("ENGINE_PRECHECK", "engine: $enginePath (exists=${engineFile.exists()}, canExec=${engineFile.canExecute()}, size=${engineFile.length()})")
             logger.logProcess("ENGINE_PRECHECK", "libraryPath: $libraryPath")
 
+            val attachmentsDir = java.io.File(bootstrapper.homeDir, "attachments").apply {
+                if (!exists()) runCatching { mkdirs() }
+            }
             val engineArgs = buildAgyEngineArgs(
                 currentModel = currentModel,
                 currentEffort = currentEffort,
                 currentExecutionMode = currentExecutionMode,
                 currentSandbox = currentSandbox,
                 targetConversationId = targetConv,
-                remoteAgent = currentRemote
+                remoteAgent = currentRemote,
+                attachmentsDir = if (currentRemote) null else attachmentsDir.absolutePath
             )
             logger.logProcess(
                 "PERMISSION_MODE",
@@ -1223,8 +1233,14 @@ class StreamJsonManager private constructor(
             }
         }
 
-        if (_isRemoteAgentSession.value && (prompt.contains("![Attached Image](") || prompt.contains("[Attached File](") || prompt.contains("[Attached File:"))) {
-            val notice = "File and image attachments are not supported in Remote VM sessions yet. Switch to Local to attach files or images."
+        if (_isRemoteAgentSession.value && (
+                prompt.contains("![Attached Image](") ||
+                    prompt.contains("[Attached File](") ||
+                    prompt.contains("[Attached File:") ||
+                    prompt.contains("[Attached audio:")
+                )
+        ) {
+            val notice = "File, image, and audio attachments are not supported in Remote VM sessions yet. Switch to Local to attach files, images, or voice notes."
             logger.logProcess("REMOTE_IMAGE_UNSUPPORTED", notice)
             addSystemNotice(notice, isError = true)
             return Result.failure(IllegalStateException(notice))
@@ -1260,15 +1276,18 @@ class StreamJsonManager private constructor(
             } else {
                 // Format verified NDJSON input event:
                 // {"event":"user","message":{"content":"..."}}
+                // Expand multi-file / multi-image attachment markers into explicit absolute paths
+                // with a view_file directive while keeping ChatMessage.User.content clean for UI/history.
+                val cliPrompt = com.androidworkspace.ui.chat.AttachmentHelpers.formatLlmPromptWithAttachments(prompt)
                 val payload = JSONObject().apply {
                     put("event", "user")
                     put("message", JSONObject().apply {
-                        put("content", prompt)
+                        put("content", cliPrompt)
                     })
                 }
 
                 val jsonString = payload.toString()
-                logger.logProcess("SEND_USER_PROMPT", prompt)
+                logger.logProcess("SEND_USER_PROMPT", cliPrompt)
                 Log.i(TAG, "Sending turn: ${ChatLogger.sanitizeLogText(jsonString)}")
                 writeStdinLine(jsonString)
             }
@@ -1331,9 +1350,22 @@ class StreamJsonManager private constructor(
         linkedTodoTitle: String? = null
     ): Boolean {
         val effectivePrompt = formatQueuedPromptText(text, attachedImagePaths, attachedFilePaths, attachedAudioPath)
+        val audioPath = attachedAudioPath?.trim()?.takeIf { it.isNotEmpty() }
         if (!_isGenerating.value) {
             scope.launch(Dispatchers.IO) {
-                sendUserPrompt(effectivePrompt, linkedTodoId, linkedTodoTitle)
+                if (audioPath != null) {
+                    val userNote = formatQueuedPromptText(text, attachedImagePaths, attachedFilePaths, null)
+                    val placeholder = "[Attached audio: $audioPath]" + if (userNote.isNotBlank()) "\n$userNote" else ""
+                    sendVoicePrompt(
+                        audioFile = File(audioPath),
+                        placeholder = placeholder,
+                        userNote = userNote,
+                        linkedTodoId = linkedTodoId,
+                        linkedTodoTitle = linkedTodoTitle
+                    )
+                } else {
+                    sendUserPrompt(effectivePrompt, linkedTodoId, linkedTodoTitle)
+                }
             }
             return true
         }
@@ -1386,16 +1418,63 @@ class StreamJsonManager private constructor(
         }
     }
 
+    private fun deleteUnreferencedQueuedAttachments(candidates: Collection<String>) {
+        if (candidates.isEmpty()) return
+        val stillQueued = synchronized(queuedPromptsLock) {
+            _queuedPrompts.value.flatMap { item ->
+                buildList {
+                    addAll(item.attachedImagePaths)
+                    addAll(item.attachedFilePaths)
+                    item.attachedAudioPath?.let { add(it) }
+                }
+            }.toSet()
+        }
+        val protected = stillQueued + preservedAudioPaths
+        val messageContents = synchronized(messagesLock) {
+            _messages.value.filterIsInstance<ChatMessage.User>().map { it.content }
+        }
+        val safeToDelete = candidates.distinct().filter { path ->
+            path !in protected && messageContents.none { it.contains(path) }
+        }
+        if (safeToDelete.isNotEmpty()) {
+            scope.launch(Dispatchers.IO) {
+                com.androidworkspace.ui.chat.AttachmentHelpers.deleteAttachmentFilesQuietly(safeToDelete)
+            }
+        }
+    }
+
     fun cancelQueuedPrompt(id: String) {
-        synchronized(queuedPromptsLock) {
-            _queuedPrompts.value = _queuedPrompts.value.filterNot { it.id == id }
+        val removed = synchronized(queuedPromptsLock) {
+            val target = _queuedPrompts.value.firstOrNull { it.id == id }
+            if (target != null) {
+                _queuedPrompts.value = _queuedPrompts.value.filterNot { it.id == id }
+            }
+            target
+        }
+        if (removed != null) {
+            val toDelete = buildList {
+                addAll(removed.attachedImagePaths)
+                addAll(removed.attachedFilePaths)
+                removed.attachedAudioPath?.let { add(it) }
+            }
+            deleteUnreferencedQueuedAttachments(toDelete)
         }
     }
 
     fun clearQueuedPrompts() {
-        synchronized(queuedPromptsLock) {
+        val removed = synchronized(queuedPromptsLock) {
+            val current = _queuedPrompts.value
             _queuedPrompts.value = emptyList()
+            current
         }
+        val toDelete = removed.flatMap { item ->
+            buildList {
+                addAll(item.attachedImagePaths)
+                addAll(item.attachedFilePaths)
+                item.attachedAudioPath?.let { add(it) }
+            }
+        }
+        deleteUnreferencedQueuedAttachments(toDelete)
     }
 
     /**
@@ -1522,7 +1601,13 @@ class StreamJsonManager private constructor(
      * Handles a recorded voice note turn. Preserves the local recording and submits only an
      * explicit text prompt when present; audio-only notes without speech-to-text emit an honest notice.
      */
-    suspend fun sendVoicePrompt(audioFile: java.io.File, placeholder: String, userNote: String): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun sendVoicePrompt(
+        audioFile: java.io.File,
+        placeholder: String,
+        userNote: String,
+        linkedTodoId: String? = null,
+        linkedTodoTitle: String? = null
+    ): Result<Unit> = withContext(Dispatchers.IO) {
         sendPromptMutex.withLock {
             runCatching {
                 val userMsgId = UUID.randomUUID().toString()
@@ -1546,6 +1631,20 @@ class StreamJsonManager private constructor(
                     return@runCatching
                 }
 
+                if (_isRemoteAgentSession.value && (
+                        prompt.contains("![Attached Image](") ||
+                            prompt.contains("[Attached File](") ||
+                            prompt.contains("[Attached File:") ||
+                            prompt.contains("[Attached audio:")
+                        )
+                ) {
+                    val notice = "File, image, and audio attachments are not supported in Remote VM sessions yet. Switch to Local to attach files, images, or voice notes."
+                    logger.logProcess("REMOTE_IMAGE_UNSUPPORTED", notice)
+                    addSystemNotice(notice, isError = true)
+                    setGeneratingState(false, "Ready")
+                    return@runCatching
+                }
+
                 pendingAudioFiles[userMsgId] = audioFile
                 val currentEngine = AppSettings.getInstance(context).selectedEngine.value
                 if (currentEngine.isExternalCli) {
@@ -1555,8 +1654,8 @@ class StreamJsonManager private constructor(
                         prompt = prompt,
                         addUserMessage = false,
                         userMessageId = userMsgId,
-                        linkedTodoId = null,
-                        linkedTodoTitle = null
+                        linkedTodoId = linkedTodoId,
+                        linkedTodoTitle = linkedTodoTitle
                     ).getOrThrow()
                     return@runCatching
                 }
@@ -1567,18 +1666,24 @@ class StreamJsonManager private constructor(
                     resetAgentAccumulatorLocked()
                 }
                 setGeneratingState(true, "Sending prompt...")
+                activeLinkedTodo = if (!linkedTodoId.isNullOrBlank() && !linkedTodoTitle.isNullOrBlank()) {
+                    linkedTodoId to linkedTodoTitle
+                } else {
+                    null
+                }
                 logger.logProcess("SEND_VOICE_NOTE", "Submitted text prompt with preserved local recording: ${audioFile.name} (${audioFile.length()} bytes)")
                 turnStartNs.set(System.nanoTime())
 
+                val cliPrompt = com.androidworkspace.ui.chat.AttachmentHelpers.formatLlmPromptWithAttachments(prompt)
                 if (_isRemoteAgentSession.value) {
                     val bridge = awaitRemotePtyReady(timeoutMs = 15_000L)
                     _statusText.value = "Thinking..."
-                    bridge.sendPrompt(prompt)
+                    bridge.sendPrompt(cliPrompt)
                 } else {
                     val payload = JSONObject().apply {
                         put("event", "user")
                         put("message", JSONObject().apply {
-                            put("content", prompt)
+                            put("content", cliPrompt)
                         })
                     }
 
@@ -3571,18 +3676,36 @@ class StreamJsonManager private constructor(
             }
         }
         if (nextQueued != null) {
-            val effectivePrompt = formatQueuedPromptText(
-                nextQueued.text,
-                nextQueued.attachedImagePaths,
-                nextQueued.attachedFilePaths,
-                nextQueued.attachedAudioPath
-            )
+            val audioPath = nextQueued.attachedAudioPath?.trim()?.takeIf { it.isNotEmpty() }
             scope.launch(Dispatchers.IO) {
-                sendUserPrompt(
-                    effectivePrompt,
-                    nextQueued.linkedTodoId,
-                    nextQueued.linkedTodoTitle
-                )
+                if (audioPath != null) {
+                    val userNote = formatQueuedPromptText(
+                        nextQueued.text,
+                        nextQueued.attachedImagePaths,
+                        nextQueued.attachedFilePaths,
+                        null
+                    )
+                    val placeholder = "[Attached audio: $audioPath]" + if (userNote.isNotBlank()) "\n$userNote" else ""
+                    sendVoicePrompt(
+                        audioFile = File(audioPath),
+                        placeholder = placeholder,
+                        userNote = userNote,
+                        linkedTodoId = nextQueued.linkedTodoId,
+                        linkedTodoTitle = nextQueued.linkedTodoTitle
+                    )
+                } else {
+                    val effectivePrompt = formatQueuedPromptText(
+                        nextQueued.text,
+                        nextQueued.attachedImagePaths,
+                        nextQueued.attachedFilePaths,
+                        null
+                    )
+                    sendUserPrompt(
+                        effectivePrompt,
+                        nextQueued.linkedTodoId,
+                        nextQueued.linkedTodoTitle
+                    )
+                }
             }
         }
     }
@@ -3698,10 +3821,11 @@ class StreamJsonManager private constructor(
                     }
                 }
 
+                val cliPrompt = com.androidworkspace.ui.chat.AttachmentHelpers.formatLlmPromptWithAttachments(prompt)
                 when (engine) {
                     EngineType.OPENCODE -> {
                         val res = openCodeAdapter.executeTurn(
-                            prompt = prompt,
+                            prompt = cliPrompt,
                             sessionId = sessionIdAtStart,
                             model = model,
                             workingDir = workingDir.absolutePath,
@@ -3734,7 +3858,7 @@ class StreamJsonManager private constructor(
                     }
                     EngineType.CODEX -> {
                         val res = codexAdapter.executeTurn(
-                            prompt = prompt,
+                            prompt = cliPrompt,
                             threadId = sessionIdAtStart,
                             model = model,
                             workingDir = workingDir.absolutePath,

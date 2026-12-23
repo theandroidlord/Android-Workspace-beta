@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -137,6 +138,7 @@ import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.Bolt
@@ -212,6 +214,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -512,8 +515,31 @@ fun ChatScreen(
     var showAttachMenu by remember { mutableStateOf(false) }
     var previewImagePath by rememberSaveable { mutableStateOf<String?>(null) }
     var showImagePreviewDialog by rememberSaveable { mutableStateOf(false) }
+    var lightboxImagePaths by rememberSaveable(stateSaver = stringListSaver) {
+        mutableStateOf(emptyList())
+    }
+    var lightboxInitialIndex by rememberSaveable { mutableStateOf(0) }
+    var lightboxFromComposer by rememberSaveable { mutableStateOf(false) }
     var activeAttachmentCopies by remember { mutableStateOf(0) }
-    val attachmentSourceUriByPath = remember { mutableStateMapOf<String, String>() }
+    var pendingAttachmentItemsCount by remember { mutableStateOf(0) }
+    var pendingCameraPhotoPath by rememberSaveable { mutableStateOf<String?>(null) }
+    val stringMapSaver = remember {
+        listSaver<androidx.compose.runtime.snapshots.SnapshotStateMap<String, String>, String>(
+            save = { map -> map.entries.flatMap { listOf(it.key, it.value) } },
+            restore = { saved ->
+                mutableStateMapOf<String, String>().apply {
+                    var i = 0
+                    while (i + 1 < saved.size) {
+                        put(saved[i], saved[i + 1])
+                        i += 2
+                    }
+                }
+            }
+        )
+    }
+    val attachmentSourceUriByPath = rememberSaveable(saver = stringMapSaver) {
+        mutableStateMapOf<String, String>()
+    }
     var quotedPassage by rememberSaveable { mutableStateOf<String?>(null) }
     var isQueueExpanded by rememberSaveable { mutableStateOf(false) }
     var workspaceMentions by remember(activeWorkspace) { mutableStateOf<List<MentionCandidate>>(emptyList()) }
@@ -621,6 +647,7 @@ fun ChatScreen(
         inFlightAttachmentUris.addAll(urisKeys)
         val token = attachmentSessionToken
         activeAttachmentCopies++
+        pendingAttachmentItemsCount += urisToCopy.size
         var job: Job? = null
         val launchedJob = scope.launch {
             val copiedPairs = mutableListOf<Pair<String, String>>()
@@ -638,6 +665,12 @@ fun ChatScreen(
                                     uri = pickedUri,
                                     isImage = isImage
                                 )
+                            }
+                            if (token != attachmentSessionToken) {
+                                kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                                    runCatching { File(copiedPath).delete() }
+                                }
+                                break
                             }
                             copiedPairs.add(pickedUri.toString() to copiedPath)
                         } catch (e: CancellationException) {
@@ -719,12 +752,31 @@ fun ChatScreen(
                 }
                 inFlightAttachmentUris.removeAll(urisKeys.toSet())
                 activeAttachmentCopies = (activeAttachmentCopies - 1).coerceAtLeast(0)
+                pendingAttachmentItemsCount = (pendingAttachmentItemsCount - urisToCopy.size).coerceAtLeast(0)
                 job?.let { activeAttachmentJobs.remove(it) }
             }
         }
         job = launchedJob
         if (!launchedJob.isCompleted) {
             activeAttachmentJobs.add(launchedJob)
+        }
+    }
+
+    fun clearAllDraftAttachments() {
+        val toDelete = attachedImagePaths + attachedFilePaths
+        attachmentSessionToken++
+        attachedImagePaths = emptyList()
+        attachedFilePaths = emptyList()
+        attachmentSourceUriByPath.clear()
+        previewImagePath = null
+        if (lightboxFromComposer) {
+            showImagePreviewDialog = false
+            lightboxImagePaths = emptyList()
+        }
+        if (toDelete.isNotEmpty()) {
+            scope.launch(Dispatchers.IO) {
+                AttachmentHelpers.deleteAttachmentFilesQuietly(toDelete)
+            }
         }
     }
 
@@ -749,6 +801,62 @@ fun ChatScreen(
     ) { uris: List<Uri> ->
         if (uris.isNotEmpty()) {
             stageAndAttachUris(uris, isImage = false)
+        }
+    }
+
+    val takePictureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success: Boolean ->
+        val path = pendingCameraPhotoPath
+        pendingCameraPhotoPath = null
+        if (path == null) return@rememberLauncherForActivityResult
+        if (success) {
+            scope.launch {
+                val file = File(path)
+                val valid = withContext(Dispatchers.IO) {
+                    file.exists() && file.length() > 0L &&
+                        AttachmentHelpers.validateImageFile(file) is AttachmentHelpers.ImageValidationResult.Valid
+                }
+                if (valid) {
+                    val merged = AttachmentHelpers.mergeAttachments(
+                        existing = attachedImagePaths,
+                        incoming = listOf(path),
+                        maxCount = AttachmentHelpers.MAX_ATTACHED_IMAGES
+                    )
+                    attachedImagePaths = merged
+                    if (path !in merged) {
+                        withContext(Dispatchers.IO) { runCatching { file.delete() } }
+                        showComposerSnackbar("Maximum of ${AttachmentHelpers.MAX_ATTACHED_IMAGES} images attached")
+                    }
+                } else {
+                    withContext(Dispatchers.IO) { runCatching { file.delete() } }
+                    showComposerSnackbar("Captured photo was empty or invalid")
+                }
+            }
+        } else {
+            scope.launch(Dispatchers.IO) { runCatching { File(path).delete() } }
+        }
+    }
+
+    fun launchCameraCapture() {
+        if (attachedImagePaths.size >= AttachmentHelpers.MAX_ATTACHED_IMAGES) {
+            showComposerSnackbar("Maximum of ${AttachmentHelpers.MAX_ATTACHED_IMAGES} images attached")
+            return
+        }
+        runCatching {
+            val dir = File(context.filesDir, "home/attachments").apply { if (!exists()) mkdirs() }
+            val photoFile = AttachmentHelpers.resolveUniqueAttachmentFile(
+                attachmentsDir = dir,
+                isImage = true,
+                mimeType = "image/jpeg"
+            )
+            pendingCameraPhotoPath = photoFile.absolutePath
+            val authority = "${context.packageName}.fileprovider"
+            val photoUri = FileProvider.getUriForFile(context, authority, photoFile)
+            takePictureLauncher.launch(photoUri)
+        }.onFailure { err ->
+            pendingCameraPhotoPath = null
+            showComposerSnackbar("Unable to launch camera: ${err.message ?: "unknown error"}")
         }
     }
 
@@ -865,13 +973,7 @@ fun ChatScreen(
                 message = "Remove attached images or files before recording a voice note",
                 actionLabel = "Clear"
             ) {
-                val toDelete = attachedImagePaths + attachedFilePaths
-                attachedImagePaths = emptyList()
-                attachedFilePaths = emptyList()
-                toDelete.forEach { attachmentSourceUriByPath.remove(it) }
-                scope.launch(Dispatchers.IO) {
-                    toDelete.forEach { File(it).delete() }
-                }
+                clearAllDraftAttachments()
             }
             return
         }
@@ -1841,6 +1943,13 @@ fun ChatScreen(
                             },
                             onDismissBtw = { btwId ->
                                 viewModel.dismissBtw(btwId)
+                            },
+                            onPreviewImages = { paths, tappedIndex ->
+                                lightboxImagePaths = paths
+                                lightboxInitialIndex = tappedIndex
+                                lightboxFromComposer = false
+                                previewImagePath = paths.getOrNull(tappedIndex)
+                                showImagePreviewDialog = true
                             }
                         )
                     }
@@ -2751,13 +2860,7 @@ fun ChatScreen(
                         message = "Send or remove attached images/files before sending a voice note",
                         actionLabel = "Clear"
                     ) {
-                        val toDelete = attachedImagePaths + attachedFilePaths
-                        attachedImagePaths = emptyList()
-                        attachedFilePaths = emptyList()
-                        toDelete.forEach { attachmentSourceUriByPath.remove(it) }
-                        scope.launch(Dispatchers.IO) {
-                            toDelete.forEach { File(it).delete() }
-                        }
+                        clearAllDraftAttachments()
                     }
                 } else if (audioPath != null) {
                     val audioFile = File(audioPath)
@@ -2788,6 +2891,10 @@ fun ChatScreen(
                         attachedFilePaths = emptyList()
                         attachmentSourceUriByPath.clear()
                         previewImagePath = null
+                        if (lightboxFromComposer) {
+                            showImagePreviewDialog = false
+                            lightboxImagePaths = emptyList()
+                        }
                         quotedPassage = null
                         if (unsentToDelete.isNotEmpty()) {
                             scope.launch(Dispatchers.IO) {
@@ -2805,6 +2912,13 @@ fun ChatScreen(
                     val bodyWithQuote = (quotedPrefix + trimmed).trim()
                     if (activeAttachmentCopies > 0) {
                         showComposerSnackbar("Please wait for attachments to finish loading")
+                    } else if (isRemoteAgentSession && hasMedia) {
+                        showComposerSnackbar(
+                            message = "File and image attachments aren't supported in Remote VM sessions yet. Switch to Local or clear attachments.",
+                            actionLabel = "Clear"
+                        ) {
+                            clearAllDraftAttachments()
+                        }
                     } else if (bodyWithQuote.isNotEmpty() || hasMedia) {
                         cancelOrClearVoice()
                         inputText = TextFieldValue("")
@@ -2813,6 +2927,10 @@ fun ChatScreen(
                         attachedFilePaths = emptyList()
                         attachmentSourceUriByPath.clear()
                         previewImagePath = null
+                        if (lightboxFromComposer) {
+                            showImagePreviewDialog = false
+                            lightboxImagePaths = emptyList()
+                        }
                         quotedPassage = null
                         viewModel.sendComposerMessage(
                             text = bodyWithQuote,
@@ -2884,22 +3002,26 @@ fun ChatScreen(
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 queuedPrompts.forEach { item ->
+                                    val queuedAttachCount = item.attachedImagePaths.size +
+                                        item.attachedFilePaths.size +
+                                        (if (item.attachedAudioPath != null) 1 else 0)
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .defaultMinSize(minHeight = 48.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Text(
                                             text = item.text.ifBlank {
                                                 when {
-                                                    item.attachedAudioPath != null -> "[Voice Note]"
+                                                    item.attachedAudioPath != null -> "Voice Note"
                                                     item.attachedImagePaths.isNotEmpty() && item.attachedFilePaths.isNotEmpty() ->
-                                                        "[${item.attachedImagePaths.size} Image(s), ${item.attachedFilePaths.size} File(s)]"
-                                                    item.attachedImagePaths.size > 1 -> "[${item.attachedImagePaths.size} Images]"
-                                                    item.attachedImagePaths.isNotEmpty() -> "[Image]"
-                                                    item.attachedFilePaths.size > 1 -> "[${item.attachedFilePaths.size} Files]"
-                                                    item.attachedFilePaths.isNotEmpty() -> "[File]"
+                                                        "${item.attachedImagePaths.size} image(s), ${item.attachedFilePaths.size} file(s)"
+                                                    item.attachedImagePaths.size > 1 -> "${item.attachedImagePaths.size} images"
+                                                    item.attachedImagePaths.isNotEmpty() -> "1 image"
+                                                    item.attachedFilePaths.size > 1 -> "${item.attachedFilePaths.size} files"
+                                                    item.attachedFilePaths.isNotEmpty() -> "1 file"
                                                     else -> "(empty)"
                                                 }
                                             },
@@ -2909,6 +3031,30 @@ fun ChatScreen(
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f)
                                         )
+                                        if (queuedAttachCount > 0) {
+                                            Surface(
+                                                shape = RoundedCornerShape(100.dp),
+                                                color = MaterialTheme.colorScheme.surfaceContainerHighest
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.AttachFile,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(12.dp)
+                                                    )
+                                                    Text(
+                                                        text = queuedAttachCount.toString(),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                        }
                                         IconButton(
                                             onClick = { viewModel.cancelQueuedPrompt(item.id) },
                                             modifier = Modifier.size(48.dp)
@@ -2958,10 +3104,14 @@ fun ChatScreen(
                         onExpand = { viewModel.expandLiveVoice() },
                         onToggleMute = { viewModel.toggleLiveVoiceMute() },
                         onUploadImage = {
-                            val request = androidx.activity.result.PickVisualMediaRequest.Builder()
-                                .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                .build()
-                            photoPickerLauncher.launch(request)
+                            if (isRemoteAgentSession) {
+                                showComposerSnackbar("Image upload is not supported in Remote VM sessions yet. Switch to Local to attach images.")
+                            } else {
+                                val request = androidx.activity.result.PickVisualMediaRequest.Builder()
+                                    .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    .build()
+                                photoPickerLauncher.launch(request)
+                            }
                         },
                         onEndSession = { viewModel.stopLiveVoice() }
                     )
@@ -3123,194 +3273,173 @@ fun ChatScreen(
                             enter = trayEnter,
                             exit = trayExit
                         ) {
-                            Row(
+                            val totalDraftCount = attachedImagePaths.size + attachedFilePaths.size
+                            val canAddMore = attachedImagePaths.size < AttachmentHelpers.MAX_ATTACHED_IMAGES ||
+                                attachedFilePaths.size < AttachmentHelpers.MAX_ATTACHED_FILES
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState())
-                                    .padding(horizontal = 4.dp, vertical = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .padding(top = 2.dp, bottom = 4.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                attachedImagePaths.forEachIndexed { idx, imgPath ->
-                                    val thumbBitmap by produceState<ImageBitmap?>(
-                                        initialValue = null,
-                                        imgPath,
-                                        thumbnailSizePx
+                                // Compact header summary + Clear all action
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        value = decodeSampledImageBitmap(imgPath, thumbnailSizePx)
-                                    }
-                                    val imgLabel = AttachmentHelpers.formatAttachmentDisplayName(
-                                        rawPath = imgPath,
-                                        index = idx,
-                                        totalCount = attachedImagePaths.size,
-                                        isImage = true
-                                    )
-                                    Surface(
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .clickable {
-                                                previewImagePath = imgPath
-                                                showImagePreviewDialog = true
-                                            }
-                                            .semantics {
-                                                role = Role.Button
-                                                contentDescription = "Preview $imgLabel"
-                                            }
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(start = 6.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            val thumb = thumbBitmap
-                                            if (thumb != null) {
-                                                Image(
-                                                    bitmap = thumb,
-                                                    contentDescription = imgLabel,
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier
-                                                        .size(40.dp)
-                                                        .clip(RoundedCornerShape(10.dp))
-                                                )
-                                            } else {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(40.dp)
-                                                        .clip(RoundedCornerShape(10.dp))
-                                                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.Image,
-                                                        contentDescription = null,
-                                                        tint = MaterialTheme.colorScheme.primary,
-                                                        modifier = Modifier.size(20.dp)
-                                                    )
-                                                }
-                                            }
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                text = imgLabel,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.widthIn(max = 96.dp)
+                                        if (activeAttachmentCopies > 0) {
+                                            LoadingMorphIndicator(
+                                                size = 14.dp,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                contentDescription = "Attaching items"
                                             )
-                                            IconButton(
-                                                onClick = {
+                                            val countLabel = if (pendingAttachmentItemsCount > 1) {
+                                                "Adding $pendingAttachmentItemsCount items..."
+                                            } else {
+                                                "Adding attachment..."
+                                            }
+                                            Text(
+                                                text = countLabel,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        } else {
+                                            Text(
+                                                text = if (totalDraftCount == 1) "1 attachment" else "$totalDraftCount attachments",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        }
+                                    }
+                                    if (totalDraftCount > 1) {
+                                        Text(
+                                            text = "Clear all",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .clickable(role = Role.Button) { clearAllDraftAttachments() }
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+
+                                // Image thumbnail strip (square visual tiles + trailing '+' ghost tile)
+                                if (attachedImagePaths.isNotEmpty()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState())
+                                            .padding(horizontal = 4.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        attachedImagePaths.forEachIndexed { idx, imgPath ->
+                                            val imgLabel = AttachmentHelpers.formatAttachmentDisplayName(
+                                                rawPath = imgPath,
+                                                index = idx,
+                                                totalCount = attachedImagePaths.size,
+                                                isImage = true
+                                            )
+                                            AttachmentImageTile(
+                                                imagePath = imgPath,
+                                                displayLabel = imgLabel,
+                                                onPreview = {
+                                                    lightboxImagePaths = attachedImagePaths
+                                                    lightboxInitialIndex = idx
+                                                    lightboxFromComposer = true
+                                                    previewImagePath = imgPath
+                                                    showImagePreviewDialog = true
+                                                },
+                                                onRemove = {
                                                     attachedImagePaths = attachedImagePaths.filterNot { it == imgPath }
                                                     attachmentSourceUriByPath.remove(imgPath)
-                                                    if (previewImagePath == imgPath) {
+                                                    if (previewImagePath == imgPath && lightboxFromComposer) {
                                                         previewImagePath = null
                                                         showImagePreviewDialog = false
                                                     }
                                                     scope.launch(Dispatchers.IO) {
-                                                        File(imgPath).delete()
+                                                        runCatching { File(imgPath).delete() }
                                                     }
-                                                },
-                                                modifier = Modifier.size(48.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Close,
-                                                    contentDescription = "Remove $imgLabel",
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            }
+                                                }
+                                            )
+                                        }
+                                        if (canAddMore && !isRemoteAgentSession && attachedAudioPath == null) {
+                                            AttachmentAddMoreTile(onClick = { showAttachMenu = true })
                                         }
                                     }
                                 }
 
-                                attachedFilePaths.forEachIndexed { idx, filePath ->
-                                    val fileLabel = AttachmentHelpers.formatAttachmentDisplayName(
-                                        rawPath = filePath,
-                                        index = idx,
-                                        totalCount = attachedFilePaths.size,
-                                        isImage = false
-                                    )
-                                    Surface(
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                // Rich compact file cards strip
+                                if (attachedFilePaths.isNotEmpty()) {
+                                    Row(
                                         modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .clickable {
-                                                val file = File(filePath)
-                                                if (FileOpener.isPathAllowed(context, file, activeWorkspace) && file.exists()) {
-                                                    FileOpener.openFile(context, file, activeWorkspace)
-                                                } else {
-                                                    showComposerSnackbar("File is unavailable or restricted")
-                                                }
-                                            }
-                                            .semantics {
-                                                role = Role.Button
-                                                contentDescription = "Open attached file $fileLabel"
-                                            }
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState())
+                                            .padding(horizontal = 4.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Description,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(20.dp)
+                                        attachedFilePaths.forEachIndexed { idx, filePath ->
+                                            val fileLabel = AttachmentHelpers.formatAttachmentDisplayName(
+                                                rawPath = filePath,
+                                                index = idx,
+                                                totalCount = attachedFilePaths.size,
+                                                isImage = false
                                             )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                text = fileLabel,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.widthIn(max = 150.dp)
-                                            )
-                                            IconButton(
+                                            AttachmentFileCard(
+                                                filePath = filePath,
+                                                displayLabel = fileLabel,
                                                 onClick = {
+                                                    val file = File(filePath)
+                                                    if (FileOpener.isPathAllowed(context, file, activeWorkspace) && file.exists()) {
+                                                        FileOpener.openFile(context, file, activeWorkspace)
+                                                    } else {
+                                                        showComposerSnackbar("File is unavailable or restricted")
+                                                    }
+                                                },
+                                                onRemove = {
                                                     attachedFilePaths = attachedFilePaths.filterNot { it == filePath }
                                                     attachmentSourceUriByPath.remove(filePath)
                                                     scope.launch(Dispatchers.IO) {
-                                                        File(filePath).delete()
+                                                        runCatching { File(filePath).delete() }
                                                     }
-                                                },
-                                                modifier = Modifier.size(48.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Close,
-                                                    contentDescription = "Remove $fileLabel",
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            }
+                                                }
+                                            )
                                         }
-                                    }
-                                }
-
-                                if (activeAttachmentCopies > 0) {
-                                    Surface(
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                        modifier = Modifier.heightIn(min = 48.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(16.dp),
-                                                strokeWidth = 2.dp,
-                                                color = MaterialTheme.colorScheme.primary
-                                            )
-                                            Text(
-                                                text = "Attaching...",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
+                                        if (attachedImagePaths.isEmpty() && canAddMore && !isRemoteAgentSession && attachedAudioPath == null) {
+                                            Surface(
+                                                shape = RoundedCornerShape(14.dp),
+                                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                                border = BorderStroke(
+                                                    width = 1.dp,
+                                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                                ),
+                                                modifier = Modifier
+                                                    .size(56.dp)
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .clickable(role = Role.Button) { showAttachMenu = true }
+                                                    .semantics { contentDescription = "Add more attachments" }
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Add,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(22.dp)
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -3485,87 +3614,100 @@ fun ChatScreen(
                                 .animateContentSize(animationSpec = AgyMotion.spatialDefault()),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // '+' Attach Menu (Antigravity local: Images & Files multi-select; External CLIs: image picker; Remote VM: guarded)
+                            // '+' Expressive Attach Sheet Trigger (all local engines: Photos, Camera, Files, Code & Text; Remote VM: guarded)
                             val canAttachMedia = attachedAudioPath == null
                             val isAttachActionActive = canAttachMedia && !isRemoteAgentSession
-                            Box {
-                                IconButton(
-                                    onClick = {
-                                        if (isRemoteAgentSession) {
-                                            showAttachMenu = false
-                                            showComposerSnackbar("File and image upload is not supported in Remote VM sessions yet. Switch to Local to attach files or images.")
-                                        } else if (isAgyEngine) {
-                                            showAttachMenu = true
-                                        } else {
-                                            val request = androidx.activity.result.PickVisualMediaRequest.Builder()
-                                                .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                                .build()
-                                            photoPickerLauncher.launch(request)
+                            val totalAttachedCount = attachedImagePaths.size + attachedFilePaths.size
+                            val attachCorner by animateDpAsState(
+                                targetValue = if (showAttachMenu) 12.dp else 20.dp,
+                                animationSpec = AgyMotion.spatialFast(),
+                                label = "attach_btn_corner"
+                            )
+                            val attachShape = RoundedCornerShape(attachCorner)
+                            val attachContainerColor by animateColorAsState(
+                                targetValue = when {
+                                    showAttachMenu -> MaterialTheme.colorScheme.primaryContainer
+                                    totalAttachedCount > 0 && isAttachActionActive -> MaterialTheme.colorScheme.secondaryContainer
+                                    else -> Color.Transparent
+                                },
+                                animationSpec = AgyMotion.effectsFast(),
+                                label = "attach_btn_bg"
+                            )
+                            val attachIconTint by animateColorAsState(
+                                targetValue = when {
+                                    !isAttachActionActive -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                                    showAttachMenu -> MaterialTheme.colorScheme.onPrimaryContainer
+                                    totalAttachedCount > 0 -> MaterialTheme.colorScheme.onSecondaryContainer
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                animationSpec = AgyMotion.effectsFast(),
+                                label = "attach_btn_tint"
+                            )
+                            val attachRotation by animateFloatAsState(
+                                targetValue = if (showAttachMenu) 45f else 0f,
+                                animationSpec = AgyMotion.spatialFast(),
+                                label = "attach_btn_rotation"
+                            )
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(attachShape)
+                                    .clickable(
+                                        enabled = canAttachMedia,
+                                        role = Role.Button,
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            if (isRemoteAgentSession) {
+                                                showAttachMenu = false
+                                                showComposerSnackbar("File and image upload is not supported in Remote VM sessions yet. Switch to Local to attach files or images.")
+                                            } else {
+                                                showAttachMenu = !showAttachMenu
+                                            }
                                         }
-                                    },
-                                    enabled = canAttachMedia,
-                                    modifier = Modifier.size(48.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Add,
+                                    )
+                                    .semantics {
                                         contentDescription = when {
                                             !canAttachMedia -> "Remove voice note to attach files or images"
                                             isRemoteAgentSession -> "File and image upload unavailable in Remote VM"
-                                            isAgyEngine -> "Attach images or files"
-                                            else -> "Attach image"
-                                        },
-                                        tint = if (isAttachActionActive) {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-                                        },
-                                        modifier = Modifier.size(24.dp)
-                                    )
+                                            totalAttachedCount > 0 -> "Attach images or files ($totalAttachedCount attached)"
+                                            else -> "Attach images or files"
+                                        }
+                                        stateDescription = if (showAttachMenu) "Expanded" else "Collapsed"
+                                    }
+                            ) {
+                                Surface(
+                                    shape = attachShape,
+                                    color = attachContainerColor,
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Add,
+                                            contentDescription = null,
+                                            tint = attachIconTint,
+                                            modifier = Modifier
+                                                .size(22.dp)
+                                                .rotate(if (reducedMotion) 0f else attachRotation)
+                                        )
+                                    }
                                 }
-                                if (isAgyEngine && !isRemoteAgentSession) {
-                                    DropdownMenu(
-                                        expanded = showAttachMenu,
-                                        onDismissRequest = { showAttachMenu = false }
+                                if (totalAttachedCount > 0 && !showAttachMenu) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(top = 4.dp, end = 4.dp)
+                                            .size(16.dp)
                                     ) {
-                                        DropdownMenuItem(
-                                            text = { Text("Images") },
-                                            leadingIcon = {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Image,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.primary
-                                                )
-                                            },
-                                            onClick = {
-                                                showAttachMenu = false
-                                                if (attachedImagePaths.size >= AttachmentHelpers.MAX_ATTACHED_IMAGES) {
-                                                    showComposerSnackbar("Maximum of ${AttachmentHelpers.MAX_ATTACHED_IMAGES} images attached")
-                                                } else {
-                                                    val request = androidx.activity.result.PickVisualMediaRequest.Builder()
-                                                        .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                                        .build()
-                                                    multiPhotoPickerLauncher.launch(request)
-                                                }
-                                            }
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text("Files") },
-                                            leadingIcon = {
-                                                Icon(
-                                                    imageVector = Icons.Default.Description,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.primary
-                                                )
-                                            },
-                                            onClick = {
-                                                showAttachMenu = false
-                                                if (attachedFilePaths.size >= AttachmentHelpers.MAX_ATTACHED_FILES) {
-                                                    showComposerSnackbar("Maximum of ${AttachmentHelpers.MAX_ATTACHED_FILES} files attached")
-                                                } else {
-                                                    multiDocumentPickerLauncher.launch(arrayOf("*/*"))
-                                                }
-                                            }
-                                        )
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = if (totalAttachedCount > 9) "9+" else totalAttachedCount.toString(),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onPrimary
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -3716,8 +3858,9 @@ fun ChatScreen(
                                 isAgyEngine -> ComposerActionMode.LIVE_VOICE
                                 else -> ComposerActionMode.SEND
                             }
+                            val canSendNow = hasContent && activeAttachmentCopies == 0
                             val isPrimaryActionEnabled = when (actionMode) {
-                                ComposerActionMode.SEND -> hasContent
+                                ComposerActionMode.SEND -> canSendNow
                                 ComposerActionMode.LIVE_VOICE -> isAgyEngine
                                 ComposerActionMode.STOP_GENERATING,
                                 ComposerActionMode.STOP_VOICE -> true
@@ -3737,7 +3880,7 @@ fun ChatScreen(
                             val actionShape = RoundedCornerShape(actionCornerRadius)
                             val actionContainerColor by animateColorAsState(
                                 targetValue = when (actionMode) {
-                                    ComposerActionMode.SEND -> if (hasContent) {
+                                    ComposerActionMode.SEND -> if (canSendNow) {
                                         MaterialTheme.colorScheme.primary
                                     } else {
                                         MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
@@ -3751,7 +3894,7 @@ fun ChatScreen(
                             )
                             val actionContentColor by animateColorAsState(
                                 targetValue = when (actionMode) {
-                                    ComposerActionMode.SEND -> if (hasContent) {
+                                    ComposerActionMode.SEND -> if (canSendNow) {
                                         MaterialTheme.colorScheme.onPrimary
                                     } else {
                                         MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
@@ -3919,57 +4062,72 @@ fun ChatScreen(
         )
     }
 
-    val previewPath = previewImagePath ?: attachedImagePaths.firstOrNull()
-    if (showImagePreviewDialog && previewPath != null) {
-        val previewBitmap by produceState<ImageBitmap?>(
-            initialValue = null,
-            previewPath
-        ) {
-            value = decodeSampledImageBitmap(previewPath, 1280)
-        }
-        Dialog(
-            onDismissRequest = { showImagePreviewDialog = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.92f))
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .clickable { showImagePreviewDialog = false }
-            ) {
-                val fullBitmap = previewBitmap
-                if (fullBitmap != null) {
-                    Image(
-                        bitmap = fullBitmap,
-                        contentDescription = "Full size attached image preview",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(16.dp)
-                    )
-                } else {
-                    CircularProgressIndicator(
-                        color = Color.White,
-                        modifier = Modifier.align(Alignment.Center)
-                    )
-                }
-                IconButton(
-                    onClick = { showImagePreviewDialog = false },
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(12.dp)
-                        .size(48.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Close image preview",
-                        tint = Color.White
-                    )
-                }
+    if (showAttachMenu && !isRemoteAgentSession && attachedAudioPath == null) {
+        ComposerAttachmentSheet(
+            attachedImageCount = attachedImagePaths.size,
+            attachedFileCount = attachedFilePaths.size,
+            maxImages = AttachmentHelpers.MAX_ATTACHED_IMAGES,
+            maxFiles = AttachmentHelpers.MAX_ATTACHED_FILES,
+            onDismiss = { showAttachMenu = false },
+            onPickPhotos = {
+                val request = androidx.activity.result.PickVisualMediaRequest.Builder()
+                    .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    .build()
+                multiPhotoPickerLauncher.launch(request)
+            },
+            onTakePhoto = {
+                launchCameraCapture()
+            },
+            onPickFiles = {
+                multiDocumentPickerLauncher.launch(arrayOf("*/*"))
+            },
+            onPickCodeAndText = {
+                multiDocumentPickerLauncher.launch(CODE_AND_TEXT_MIME_TYPES)
+            },
+            onClearAll = if (attachedImagePaths.isNotEmpty() || attachedFilePaths.isNotEmpty()) {
+                { clearAllDraftAttachments() }
+            } else {
+                null
             }
-        }
+        )
+    }
+
+    val activeLightboxPaths = if (lightboxImagePaths.isNotEmpty()) {
+        lightboxImagePaths
+    } else {
+        previewImagePath?.let { listOf(it) } ?: attachedImagePaths
+    }
+    if (showImagePreviewDialog && activeLightboxPaths.isNotEmpty()) {
+        AttachmentImageLightbox(
+            imagePaths = activeLightboxPaths,
+            initialIndex = lightboxInitialIndex.coerceIn(0, activeLightboxPaths.lastIndex),
+            onDismiss = {
+                showImagePreviewDialog = false
+                if (!lightboxFromComposer) {
+                    lightboxImagePaths = emptyList()
+                }
+            },
+            onRemoveImage = if (lightboxFromComposer) {
+                { pathToRemove ->
+                    val updated = attachedImagePaths.filterNot { it == pathToRemove }
+                    attachedImagePaths = updated
+                    attachmentSourceUriByPath.remove(pathToRemove)
+                    lightboxImagePaths = updated
+                    if (updated.isEmpty()) {
+                        previewImagePath = null
+                        showImagePreviewDialog = false
+                    } else {
+                        lightboxInitialIndex = lightboxInitialIndex.coerceIn(0, updated.lastIndex)
+                        previewImagePath = updated[lightboxInitialIndex]
+                    }
+                    scope.launch(Dispatchers.IO) {
+                        runCatching { File(pathToRemove).delete() }
+                    }
+                }
+            } else {
+                null
+            }
+        )
     }
 
     if (showLoggerSheet) {
