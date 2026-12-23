@@ -217,13 +217,21 @@ object AttachmentHelpers {
         if (trimmed.isNotEmpty()) {
             parts.add(trimmed)
         }
+        // Only skip paths that are already represented by an attachment marker.
+        // A plain-text mention of a path must never silently detach the selected item.
+        val existingImageMarkers = ATTACHED_IMAGE_LINE_REGEX.findAll(trimmed)
+            .map { it.groupValues[1].trim() }
+            .toSet()
+        val existingFileMarkers = ATTACHED_FILE_LINE_REGEX.findAll(trimmed)
+            .map { it.groupValues[1].trim() }
+            .toSet()
         for (path in imagePaths.asSequence().map { it.trim() }.filter { it.isNotEmpty() }.distinct()) {
-            if (!trimmed.contains(path)) {
+            if (path !in existingImageMarkers) {
                 parts.add("![Attached Image]($path)")
             }
         }
         for (path in filePaths.asSequence().map { it.trim() }.filter { it.isNotEmpty() }.distinct()) {
-            if (!trimmed.contains(path)) {
+            if (path !in existingFileMarkers) {
                 parts.add("[Attached File]($path)")
             }
         }
