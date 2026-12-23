@@ -1562,8 +1562,8 @@ class StreamJsonManager private constructor(
                 turnStartNs.set(System.nanoTime())
 
                 if (_isRemoteAgentSession.value) {
-                    val bridge = remotePtyBridge
-                        ?: throw IllegalStateException("Remote VM PTY session is not running")
+                    val bridge = awaitRemotePtyReady(timeoutMs = 15_000L)
+                    _statusText.value = "Thinking..."
                     bridge.sendPrompt(prompt)
                 } else {
                     val payload = JSONObject().apply {

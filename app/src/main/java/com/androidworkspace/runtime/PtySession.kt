@@ -19,8 +19,72 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.ByteBuffer
+import java.nio.CharBuffer
+import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Stateful UTF-8 stream decoder that carries incomplete trailing multi-byte
+ * sequences across fixed-size PTY reads instead of emitting U+FFFD.
+ */
+internal class IncrementalUtf8Decoder(chunkCapacity: Int = 4096) {
+    private val decoder = StandardCharsets.UTF_8.newDecoder()
+        .onMalformedInput(CodingErrorAction.REPLACE)
+        .onUnmappableCharacter(CodingErrorAction.REPLACE)
+    private var inBuf = ByteBuffer.allocate(chunkCapacity + 8)
+    private val outBuf = CharBuffer.allocate(chunkCapacity + 8)
+    private val outText = StringBuilder()
+
+    fun decode(bytes: ByteArray, offset: Int = 0, length: Int = bytes.size): String {
+        if (length <= 0) return ""
+        if (inBuf.remaining() < length) {
+            val needed = inBuf.position() + length + 8
+            val grown = ByteBuffer.allocate(needed)
+            inBuf.flip()
+            grown.put(inBuf)
+            inBuf = grown
+        }
+        inBuf.put(bytes, offset, length)
+        inBuf.flip()
+        outText.setLength(0)
+        while (true) {
+            outBuf.clear()
+            val result = decoder.decode(inBuf, outBuf, false)
+            outBuf.flip()
+            if (outBuf.hasRemaining()) {
+                outText.append(outBuf)
+            }
+            if (!result.isOverflow) break
+        }
+        inBuf.compact()
+        return outText.toString()
+    }
+
+    fun finish(): String {
+        inBuf.flip()
+        outText.setLength(0)
+        while (true) {
+            outBuf.clear()
+            val result = decoder.decode(inBuf, outBuf, true)
+            outBuf.flip()
+            if (outBuf.hasRemaining()) {
+                outText.append(outBuf)
+            }
+            if (!result.isOverflow) break
+        }
+        outBuf.clear()
+        decoder.flush(outBuf)
+        outBuf.flip()
+        if (outBuf.hasRemaining()) {
+            outText.append(outBuf)
+        }
+        inBuf.clear()
+        decoder.reset()
+        return outText.toString()
+    }
+}
 
 /**
  * Manages an active interactive PTY session attached to the child process.
@@ -67,13 +131,20 @@ class PtySession(
         // 1. Reading loop from PTY master stream (drains until EOF/EIO or descriptor close)
         readerJob = scope.launch(Dispatchers.IO) {
             val buffer = ByteArray(READ_BUFFER_SIZE)
+            val utf8Decoder = IncrementalUtf8Decoder(READ_BUFFER_SIZE)
             try {
                 while (isActive && !descriptorsClosed.get()) {
                     val bytesRead = inputStream.read(buffer)
                     if (bytesRead > 0) {
-                        val text = String(buffer, 0, bytesRead, StandardCharsets.UTF_8)
-                        _outputFlow.emit(text)
+                        val text = utf8Decoder.decode(buffer, 0, bytesRead)
+                        if (text.isNotEmpty()) {
+                            _outputFlow.emit(text)
+                        }
                     } else if (bytesRead < 0) {
+                        val trailing = utf8Decoder.finish()
+                        if (trailing.isNotEmpty()) {
+                            _outputFlow.emit(trailing)
+                        }
                         break
                     }
                 }
