@@ -21,7 +21,7 @@ import java.util.UUID
 internal class VtScreenBuffer(
     val rows: Int = 45,
     val cols: Int = 140,
-    private val maxScrollback: Int = 2000,
+    private val maxScrollback: Int = 10000,
     private val onReply: ((String) -> Unit)? = null
 ) {
     private class ScreenRow(cols: Int) {
@@ -343,8 +343,8 @@ internal class VtScreenBuffer(
                 pendingWrap = false
             }
             '\n', '\u000B', '\u000C' -> {
+                // Bare LF keeps the column: the TUI runs in raw mode and uses LF to move straight down.
                 pendingWrap = false
-                cursorCol = 0
                 lineFeed()
             }
             '\b' -> {
@@ -586,7 +586,27 @@ internal class VtScreenBuffer(
                 cursorRow = (cursorRow - n).coerceAtLeast(0)
                 cursorCol = 0
             }
-            'G' -> {
+            'a' -> {
+                pendingWrap = false
+                cursorCol = (cursorCol + param(0, 1).coerceAtLeast(1)).coerceAtMost(cols - 1)
+            }
+            'e' -> {
+                pendingWrap = false
+                cursorRow = (cursorRow + param(0, 1).coerceAtLeast(1)).coerceAtMost(rows - 1)
+            }
+            'I' -> {
+                pendingWrap = false
+                repeat(param(0, 1).coerceIn(1, cols)) {
+                    cursorCol = (((cursorCol / 8) + 1) * 8).coerceAtMost(cols - 1)
+                }
+            }
+            'Z' -> {
+                pendingWrap = false
+                repeat(param(0, 1).coerceIn(1, cols)) {
+                    cursorCol = (((cursorCol - 1) / 8) * 8).coerceAtLeast(0)
+                }
+            }
+            'G', '`' -> {
                 pendingWrap = false
                 cursorCol = (param(0, 1) - 1).coerceIn(0, cols - 1)
             }
@@ -957,6 +977,18 @@ internal object RemotePtyTranscriptParser {
         '█', '▀', '▄', '┼', '├', '┤', '┬', '┴', ' '
     )
 
+    private val TOOL_CALL_SHAPE_REGEX = Regex("""^[●⏺✓✔✗✘⚙◆◇]\s*[A-Za-z]+\s?\(.*""")
+    private val FOOTER_HINT_REGEX = Regex(
+        """(?:^|\s{2,}|[·•|(]\s*)(?:esc\s+to\s+(?:interrupt|cancel)|\?\s+for\s+shortcuts|shift\+tab\b|ctrl\+j\b)""",
+        RegexOption.IGNORE_CASE
+    )
+    private val HORIZONTAL_RULE_REGEX = Regex("""^[─━═╌╍┄┅┈┉\s]+$""")
+    private val BOX_DRAWING_REGEX = Regex("""[\u2500-\u257F]""")
+    private val LIST_MARKER_REGEX = Regex("""^\s*(?:[-*+•]|\d+[.)])\s+.*""")
+    private val CODE_LINE_REGEX = Regex(
+        """(?:[{};]\s*$|\)\s*:?\s*$|^\s*(?:def|class|fun|val|var|const|let|import|from|return|public|private|#include|#!|\$|sudo|cd|git|npm|pip|apt|docker)\s)"""
+    )
+    private const val WRAP_JOIN_WIDTH = 134
     private val TOOL_CALL_WITH_BULLET_REGEX = Regex(
         """^[●⏺✓✔✗✘⚙◆◇]\s*(?:Ran|Running|Read|Reading|Edit|Edited|Editing|Write|Wrote|Writing|Search|Searched|Searching|List|Listed|Listing|Grep|Glob|Fetch|Fetched|WebSearch|Bash|Shell|Task|Tool)\b.*$""",
         RegexOption.IGNORE_CASE
@@ -1056,16 +1088,32 @@ internal object RemotePtyTranscriptParser {
      * where the next prompt and response will be drawn on inline redraws.
      */
     fun computeBaselineLineCount(lines: List<String>): Int {
-        var endIdx = lines.size
-        while (endIdx > 0) {
-            val t = lines[endIdx - 1].trim()
-            if (t.isEmpty() || isBottomFooterOrEmptyPromptLine(t)) {
-                endIdx--
-            } else {
-                break
-            }
+        return bottomChromeStart(lines)
+    }
+
+    /** Index where the footer, rules and empty prompt box begin. */
+    private fun bottomChromeStart(lines: List<String>): Int {
+        var end = lines.size
+        var strippedPrompt = false
+        while (end > 0) {
+            val t = lines[end - 1].trim()
+            val above = lines.getOrNull(end - 2)?.trim().orEmpty()
+            val isPromptBoxEdge = (t.startsWith("╰") && isPromptBoxLine(above)) ||
+                (t.startsWith("╭") && strippedPrompt)
+            val isChrome = t.isEmpty() || isPromptBoxEdge || isPromptBoxLine(t) ||
+                HORIZONTAL_RULE_REGEX.matches(t) ||
+                isInterruptHintLine(t) || isBottomFooterOrEmptyPromptLine(t)
+            if (!isChrome) break
+            if (isPromptBoxLine(t)) strippedPrompt = true
+            end--
         }
-        return endIdx
+        return end
+    }
+
+    private fun isPromptBoxLine(t: String): Boolean {
+        val unboxed = t.trim('│', '┃', ' ')
+        if (unboxed == ">" || unboxed == "❯") return true
+        return (t.startsWith("│") || t.startsWith("┃")) && (unboxed.startsWith(">") || unboxed.startsWith("❯"))
     }
 
     fun parseTurn(
@@ -1078,25 +1126,8 @@ internal object RemotePtyTranscriptParser {
         val ready = isSessionReady(lines)
 
         // 1. Locate and trim the bottom-anchored TUI chrome region
-        var endIdx = lines.size
-        var footerHasInterruptHint = false
-        while (endIdx > 0) {
-            val t = lines[endIdx - 1].trim()
-            if (t.isEmpty()) {
-                endIdx--
-                continue
-            }
-            if (isInterruptHintLine(t)) {
-                footerHasInterruptHint = true
-                endIdx--
-                continue
-            }
-            if (isBottomFooterOrEmptyPromptLine(t)) {
-                endIdx--
-                continue
-            }
-            break
-        }
+        val endIdx = bottomChromeStart(lines)
+        val footerHasInterruptHint = (endIdx until lines.size).any { isInterruptHintLine(lines[it].trim()) }
 
         // 2. Locate the start of the active turn (search FORWARD from baseline so we never
         // match an older turn's identical prompt OR a Markdown blockquote in the assistant's reply).
@@ -1236,13 +1267,14 @@ internal object RemotePtyTranscriptParser {
                 continue
             }
 
-            if (isPureBorderOrNoiseLine(trimmed)) {
+            if (isBodyNoiseLine(trimmed)) {
                 inToolBlock = false
                 toolHeaderExpectingClose = false
                 continue
             }
 
-            if (isToolOrExpandChromeLine(trimmed)) {
+            val nextLine = lines.getOrNull(i + 1)?.trim().orEmpty()
+            if (isToolOrExpandChromeLine(trimmed, nextLine)) {
                 inToolBlock = true
                 toolHeaderExpectingClose = TOOL_CALL_WITH_BULLET_REGEX.matches(trimmed) &&
                     !trimmed.lowercase().contains("(ctrl+o to expand)") &&
@@ -1343,9 +1375,6 @@ internal object RemotePtyTranscriptParser {
             }
 
             if (!inFence && !isFenceLine) {
-                if (current.contains('│')) {
-                    current = current.replace('│', '|')
-                }
                 if (BRAILLE_REGEX.containsMatchIn(current)) {
                     current = BRAILLE_REGEX.replace(current, "")
                 }
@@ -1360,6 +1389,83 @@ internal object RemotePtyTranscriptParser {
         while (out.isNotEmpty() && out.last().isEmpty()) {
             out.removeAt(out.lastIndex)
         }
+        return restoreMarkdown(out)
+    }
+
+    /** Glamour has already rendered the Markdown, so rebuild tables, code blocks and paragraphs. */
+    private fun restoreMarkdown(lines: List<String>): List<String> {
+        // Split into blank-separated blocks, keeping existing fences untouched
+        val out = ArrayList<String>(lines.size)
+        var i = 0
+        var previousWasList = false
+        var openCodeAt = -1 // index of the closing fence of the code block just emitted
+        var openCodeIndent = 0
+        while (i < lines.size) {
+            if (lines[i].isEmpty()) {
+                out.add("")
+                i++
+                continue
+            }
+            if (FENCE_OPEN_REGEX.containsMatchIn(lines[i])) {
+                out.add(lines[i++])
+                while (i < lines.size) {
+                    val line = lines[i++]
+                    out.add(line)
+                    if (FENCE_OPEN_REGEX.containsMatchIn(line)) break
+                }
+                openCodeAt = -1
+                continue
+            }
+            var j = i
+            while (j < lines.size && lines[j].isNotEmpty() && !FENCE_OPEN_REGEX.containsMatchIn(lines[j])) j++
+            val block = lines.subList(i, j)
+            i = j
+
+            val isTable = block.any { GENERATED_TABLE_DIVIDER_REGEX.matches(it.trim()) }
+            val isDiagram = !isTable && block.any { BOX_DRAWING_REGEX.containsMatchIn(it) }
+            val indent = block.minOf { it.length - it.trimStart().length }
+            val isCode = !isTable && !isDiagram && indent >= 2 && !previousWasList &&
+                !LIST_MARKER_REGEX.matches(block.first()) &&
+                block.any { CODE_LINE_REGEX.containsMatchIn(it) }
+
+            when {
+                isTable -> block.forEach { out.add(it.replace('│', '|')) }
+                isDiagram || isCode -> {
+                    val continues = openCodeAt >= 0 &&
+                        out.subList(openCodeAt + 1, out.size).all { it.isEmpty() }
+                    if (!continues || indent < openCodeIndent) openCodeIndent = indent
+                    val body = block.map { it.drop(openCodeIndent) }
+                    if (continues) {
+                        // Same code block continuing after a blank line
+                        out.removeAt(openCodeAt)
+                        out.addAll(body)
+                    } else {
+                        out.add("```")
+                        out.addAll(body)
+                    }
+                    out.add("```")
+                    openCodeAt = out.lastIndex
+                }
+                else -> out.addAll(joinWrapped(block))
+            }
+            previousWasList = block.any { LIST_MARKER_REGEX.matches(it) }
+        }
+        return out
+    }
+
+    private fun joinWrapped(block: List<String>): List<String> {
+        val out = ArrayList<String>(block.size)
+        var lastRawLength = 0
+        for (line in block) {
+            val text = line.trimStart()
+            val firstWord = text.substringBefore(' ')
+            val wrapped = out.isNotEmpty() &&
+                lastRawLength + 1 + firstWord.length > WRAP_JOIN_WIDTH &&
+                !LIST_MARKER_REGEX.matches(line) && !text.startsWith(">") &&
+                !text.startsWith("#") && !text.startsWith("|")
+            if (wrapped) out[out.lastIndex] = out.last() + " " + text else out.add(line)
+            lastRawLength = line.length
+        }
         return out
     }
 
@@ -1373,7 +1479,7 @@ internal object RemotePtyTranscriptParser {
         return (1..colCount).joinToString(prefix = "| ", separator = " | ", postfix = " |") { "---" }
     }
 
-    private fun isToolOrExpandChromeLine(trimmed: String): Boolean {
+    private fun isToolOrExpandChromeLine(trimmed: String, nextLine: String): Boolean {
         val lower = trimmed.lowercase()
         if (lower.contains("(ctrl+o to expand)") || lower.contains("(ctrl+r to expand)")) {
             return true
@@ -1384,7 +1490,13 @@ internal object RemotePtyTranscriptParser {
         if (EXPANDED_LINES_HINT_REGEX.matches(trimmed)) {
             return true
         }
-        if (TOOL_CALL_WITH_BULLET_REGEX.matches(trimmed) || THOUGHT_SUMMARY_REGEX.matches(trimmed)) {
+        if (THOUGHT_SUMMARY_REGEX.matches(trimmed)) {
+            return true
+        }
+        // "● Read the file first" is prose; "● Read(a.kt)" or a header with a ⎿ result is a tool call
+        if (TOOL_CALL_WITH_BULLET_REGEX.matches(trimmed) &&
+            (TOOL_CALL_SHAPE_REGEX.matches(trimmed) || nextLine.startsWith("⎿"))
+        ) {
             return true
         }
         return false
@@ -1393,6 +1505,12 @@ internal object RemotePtyTranscriptParser {
     private fun isSpinnerLine(trimmed: String): Boolean {
         val first = trimmed.firstOrNull() ?: return false
         return first in '\u2800'..'\u28FF'
+    }
+
+    private fun isBodyNoiseLine(trimmed: String): Boolean {
+        if (trimmed.length >= 40 && HORIZONTAL_RULE_REGEX.matches(trimmed)) return true
+        return trimmed.startsWith("WARNING: linker:") || trimmed.startsWith("Warning: failed to find") ||
+            trimmed.startsWith("[>") || trimmed.startsWith("[?")
     }
 
     private fun isPureBorderOrNoiseLine(trimmed: String): Boolean {
@@ -1404,31 +1522,24 @@ internal object RemotePtyTranscriptParser {
 
     private fun isInterruptHintLine(trimmed: String): Boolean {
         val lower = trimmed.lowercase()
-        return lower.contains("esc to interrupt") || lower.contains("esc to cancel")
+        if (!lower.contains("esc to interrupt") && !lower.contains("esc to cancel")) return false
+        return FOOTER_HINT_REGEX.containsMatchIn(trimmed)
     }
 
     private fun isBottomFooterOrEmptyPromptLine(trimmed: String): Boolean {
-        if (isPureBorderOrNoiseLine(trimmed)) return true
+        if (trimmed.startsWith("WARNING: linker:") || trimmed.startsWith("Warning: failed to find") ||
+            trimmed.startsWith("[>") || trimmed.startsWith("[?")
+        ) return true
         val lower = trimmed.lowercase()
         val unboxed = trimmed.trim('│', '┃', ' ')
         // Only match empty/chrome prompt boxes here (used when trimming bottom chrome from the end)
         if (unboxed == ">" || unboxed == "❯") {
             return true
         }
-        if ((trimmed.startsWith("│") || trimmed.startsWith("┃")) &&
-            (unboxed.startsWith(">") || unboxed.startsWith("❯") || unboxed.isEmpty())
-        ) {
+        if (FOOTER_HINT_REGEX.containsMatchIn(trimmed)) {
             return true
         }
-        if (lower.contains("? for shortcuts") ||
-            lower.contains("shift+tab") ||
-            lower.contains("esc to interrupt") ||
-            lower.contains("esc to cancel") ||
-            lower.contains("ctrl+j")
-        ) {
-            return true
-        }
-        if ((lower.startsWith("remote") || lower.contains(" · remote")) &&
+        if ((lower.startsWith("remote ·") || lower.contains(" · remote")) &&
             (lower.contains("gemini") || lower.contains("claude") || lower.contains("cli project") || lower.contains("turbo") || lower.contains("request"))
         ) {
             return true
@@ -1449,13 +1560,16 @@ internal class RemotePtyBridge(
     private val onAssistantDelta: (String) -> Unit,
     private val onTurnComplete: (String) -> Unit,
     private val onError: (String) -> Unit,
-    private val onProcessExit: (Int) -> Unit
+    private val onProcessExit: (Int) -> Unit,
+    private val exactText: (screenText: String, turnStartedAtMs: Long) -> String? = { _, _ -> null },
+    private val captureFile: File? = null
 ) {
     companion object {
         private const val TAG = "RemotePtyBridge"
         private const val PTY_ROWS = 45
         private const val PTY_COLS = 140
-        private const val TURN_IDLE_SETTLE_MS = 750L
+        private const val TURN_IDLE_SETTLE_MS = 1800L
+        private const val MAX_CAPTURE_CHARS = 2_000_000
         private const val SYNC_OUTPUT_FALLBACK_MS = 220L
         private const val PROMPT_ECHO_WAIT_MS = 240L
     }
@@ -1479,6 +1593,8 @@ internal class RemotePtyBridge(
     @Volatile private var turnActive = false
     @Volatile private var hasSeenTurnActivity = false
     @Volatile private var turnActivityStartedAtMs = 0L
+    @Volatile private var turnSentAtMs = 0L
+    private var capturedChars = 0
     @Volatile private var turnBaselineAbsoluteLine = 0L
     @Volatile private var lastUserPromptFirstLine: String? = null
     @Volatile private var lastUserPromptLines: List<String> = emptyList()
@@ -1509,6 +1625,9 @@ internal class RemotePtyBridge(
             lastEmittedAssistantText = ""
             lastEmittedStatus = ""
         }
+
+        capturedChars = 0
+        runCatching { captureFile?.delete() }
 
         val cmd = command.firstOrNull() ?: throw IllegalStateException("Empty PTY command")
         val argv = if (command.size > 1) command.drop(1).toTypedArray() else emptyArray()
@@ -1558,6 +1677,7 @@ internal class RemotePtyBridge(
 
         outputJob = scope.launch(Dispatchers.IO) {
             session.outputFlow.collect { chunk ->
+                capture(chunk)
                 screenBuffer.feed(chunk)
                 if (screenBuffer.isSyncOutputActive()) {
                     scheduleSyncFallback(session)
@@ -1568,6 +1688,14 @@ internal class RemotePtyBridge(
                 }
             }
         }
+    }
+
+    /** Raw TUI bytes after login, so a broken reply can be replayed in a test. */
+    private fun capture(chunk: String) {
+        val file = captureFile ?: return
+        if (!readySignaled || capturedChars + chunk.length > MAX_CAPTURE_CHARS) return
+        capturedChars += chunk.length
+        runCatching { file.appendText(chunk) }
     }
 
     private fun scheduleSyncFallback(session: PtySession) {
@@ -1741,7 +1869,10 @@ internal class RemotePtyBridge(
                     completedText = finalText
                 }
             }
-            completedText?.let { onTurnComplete(it) }
+            completedText?.let { screen ->
+                val exact = runCatching { exactText(screen, turnSentAtMs) }.getOrNull()
+                onTurnComplete(exact ?: screen)
+            }
         }
     }
 
@@ -1770,6 +1901,7 @@ internal class RemotePtyBridge(
             hasSeenTurnActivity = false
             turnActivityStartedAtMs = 0L
             turnActive = true
+            turnSentAtMs = System.currentTimeMillis()
         }
 
         // Write prompt text first, wait briefly for TUI echo, then send '\r' in a separate write
