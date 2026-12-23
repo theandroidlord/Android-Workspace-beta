@@ -61,6 +61,7 @@ jobs:
 
       - name: Upload Debug Build Artifact
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: app-debug
           path: app/build/outputs/apk/debug/*.apk
