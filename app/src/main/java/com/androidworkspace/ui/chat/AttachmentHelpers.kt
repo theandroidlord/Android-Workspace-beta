@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import java.io.BufferedOutputStream
 import java.io.File
@@ -453,6 +454,114 @@ object AttachmentHelpers {
         return markers.any { text.contains(it) }
     }
 
+    private class BufferedRafReader(
+        private val raf: RandomAccessFile,
+        private val fileLen: Long,
+        bufferSize: Int = TAIL_SCAN_BYTES
+    ) {
+        private val buf = ByteArray(bufferSize)
+        private var bufStart = 0L
+        private var bufLen = 0
+        var position: Long = 0L
+            private set
+
+        private fun ensureAvailable(pos: Long): Boolean {
+            if (pos < 0L || pos >= fileLen) return false
+            if (pos >= bufStart && pos < bufStart + bufLen) return true
+            raf.seek(pos)
+            val toRead = minOf(buf.size.toLong(), fileLen - pos).toInt()
+            var total = 0
+            while (total < toRead) {
+                val r = raf.read(buf, total, toRead - total)
+                if (r <= 0) break
+                total += r
+            }
+            bufStart = pos
+            bufLen = total
+            return total > 0
+        }
+
+        fun seek(pos: Long) {
+            position = pos
+        }
+
+        fun readByte(): Int {
+            if (!ensureAvailable(position)) return -1
+            val value = buf[(position - bufStart).toInt()].toInt() and 0xFF
+            position++
+            return value
+        }
+
+        fun skipToFf(): Boolean {
+            while (position < fileLen) {
+                if (!ensureAvailable(position)) return false
+                var idx = (position - bufStart).toInt()
+                val end = bufLen
+                while (idx < end) {
+                    if (buf[idx] == 0xFF.toByte()) {
+                        position = bufStart + idx
+                        return true
+                    }
+                    idx++
+                }
+                position = bufStart + end
+            }
+            return false
+        }
+    }
+
+    /**
+     * Walks JPEG marker segments from SOI (FF D8) per ITU-T T.81, skipping length-prefixed
+     * metadata segments (including EXIF thumbnails) and entropy-coded scan data (with FF 00
+     * byte-stuffing and RST0-RST7 handling), returning true iff a real EOI (FF D9) is reached
+     * after at least one SOS (FF DA) scan. This safely accepts valid JPEGs with arbitrary
+     * trailers after EOI (e.g. WhatsApp JFXX\0WA, Motion Photo MP4, Ultra HDR gainmaps, padding)
+     * while still rejecting truncated images even if they embed an EXIF thumbnail.
+     */
+    internal fun hasCompleteJpegEoi(raf: RandomAccessFile, fileLen: Long): Boolean {
+        if (fileLen < 4L) return false
+        val reader = BufferedRafReader(raf, fileLen)
+        if (reader.readByte() != 0xFF || reader.readByte() != 0xD8) return false
+        var seenSos = false
+        while (reader.position < fileLen) {
+            if (!reader.skipToFf()) return false
+            var b = reader.readByte()
+            while (b == 0xFF) {
+                b = reader.readByte()
+            }
+            if (b < 0) return false
+            if (b == 0x00) continue
+            if (b == 0xD9) return seenSos
+            if (b == 0xD8 || b in 0xD0..0xD7 || b == 0x01) continue
+            val lenHi = reader.readByte()
+            val lenLo = reader.readByte()
+            if (lenHi < 0 || lenLo < 0) return false
+            val segLen = (lenHi shl 8) or lenLo
+            if (segLen < 2) return false
+            val nextPos = reader.position + (segLen - 2).toLong()
+            if (nextPos > fileLen) return false
+            reader.seek(nextPos)
+            if (b == 0xDA) {
+                seenSos = true
+                while (reader.position < fileLen) {
+                    if (!reader.skipToFf()) return false
+                    val markerStart = reader.position
+                    var nb = reader.readByte()
+                    while (nb == 0xFF) {
+                        nb = reader.readByte()
+                    }
+                    if (nb < 0) return false
+                    if (nb == 0x00 || nb in 0xD0..0xD7) {
+                        continue
+                    }
+                    reader.seek(markerStart)
+                    break
+                }
+            }
+        }
+        return false
+    }
+
     private fun validateJpegTail(raf: RandomAccessFile, fileLen: Long): ImageValidationResult {
         if (fileLen < 4L) {
             return ImageValidationResult.Invalid("JPEG is too short ($fileLen bytes)")
@@ -460,14 +569,21 @@ object AttachmentHelpers {
         val tail = readTailBytes(raf, fileLen, TAIL_SCAN_BYTES)
         val lastNonZero = lastNonZeroIndex(tail)
         val trailingZeros = if (lastNonZero >= 0) (tail.size - 1) - lastNonZero else tail.size
-        if (trailingZeros >= MAX_JPEG_TRAILING_ZEROS) {
-            return ImageValidationResult.Invalid("JPEG appears zero-padded ($trailingZeros trailing zero bytes)")
-        }
         val endsWithEoi = lastNonZero >= 1 &&
             tail[lastNonZero - 1] == 0xFF.toByte() &&
             tail[lastNonZero] == 0xD9.toByte()
-        if (endsWithEoi || containsAsciiMarker(tail, JPEG_TRAILER_MARKERS)) {
+        if (trailingZeros < MAX_JPEG_TRAILING_ZEROS &&
+            (endsWithEoi || containsAsciiMarker(tail, JPEG_TRAILER_MARKERS))
+        ) {
             return ImageValidationResult.Valid("jpg")
+        }
+        // Fallback: structurally verify the JPEG marker stream for valid EOI followed by
+        // vendor/app trailers (e.g. WhatsApp JFXX\0WA, large Motion Photo MP4s, Ultra HDR, padding).
+        if (hasCompleteJpegEoi(raf, fileLen)) {
+            return ImageValidationResult.Valid("jpg")
+        }
+        if (trailingZeros >= MAX_JPEG_TRAILING_ZEROS) {
+            return ImageValidationResult.Invalid("JPEG appears zero-padded ($trailingZeros trailing zero bytes)")
         }
         return ImageValidationResult.Invalid("JPEG is truncated (missing FF D9 EOI marker)")
     }
@@ -691,27 +807,40 @@ object AttachmentHelpers {
             }
 
             val tempFile = File(attachmentsDir, ".staging_${UUID.randomUUID().toString().replace("-", "").take(12)}.tmp")
-            // Alternate between openAssetFileDescriptor and openInputStream across retries to
-            // bypass transient MediaProvider/PhotoPicker descriptor quirks.
-            val preferOpenInputStream = attempt == 1
+            // Alternate between openAssetFileDescriptor and openFileDescriptor across retries to
+            // bypass transient MediaProvider/PhotoPicker AssetFileDescriptor length quirks
+            // (note: ContentResolver.openInputStream delegates to openAssetFileDescriptor on AOSP).
+            val preferOpenFileDescriptor = attempt == 1
             var afd: AssetFileDescriptor? = null
-            var afdOwnedByStream = false
+            var pfd: ParcelFileDescriptor? = null
+            var fdOwnedByStream = false
             try {
                 val inputStream: InputStream
-                val afdLength: Long
-                if (preferOpenInputStream) {
-                    afdLength = -1L
-                    inputStream = resolver.openInputStream(uri)
-                        ?: throw IllegalStateException("Unable to open selected attachment")
+                val fdLength: Long
+                if (preferOpenFileDescriptor) {
+                    pfd = runCatching { resolver.openFileDescriptor(uri, "r") }.getOrNull()
+                    val statSize = pfd?.statSize ?: -1L
+                    if (statSize > maxBytes) {
+                        throw IllegalStateException("File exceeds ${maxBytes / (1024 * 1024)} MB limit")
+                    }
+                    if (pfd != null) {
+                        fdLength = statSize
+                        fdOwnedByStream = true
+                        inputStream = ParcelFileDescriptor.AutoCloseInputStream(pfd)
+                    } else {
+                        fdLength = -1L
+                        inputStream = resolver.openInputStream(uri)
+                            ?: throw IllegalStateException("Unable to open selected attachment")
+                    }
                 } else {
                     afd = runCatching { resolver.openAssetFileDescriptor(uri, "r") }.getOrNull()
-                    afdLength = afd?.length ?: -1L
-                    if (afdLength > maxBytes) {
+                    fdLength = afd?.length ?: -1L
+                    if (fdLength > maxBytes) {
                         throw IllegalStateException("File exceeds ${maxBytes / (1024 * 1024)} MB limit")
                     }
                     val created = afd?.createInputStream()
                     if (created != null) {
-                        afdOwnedByStream = true
+                        fdOwnedByStream = true
                         inputStream = created
                     } else {
                         runCatching { afd?.close() }
@@ -721,8 +850,12 @@ object AttachmentHelpers {
                     }
                 }
 
+                // On the final attempt, if the descriptor itself did not report a concrete byte
+                // length, avoid hard-failing solely on a potentially stale/pre-transcode
+                // OpenableColumns.SIZE for images and let structural image validation decide.
                 val expectedLength = when {
-                    afdLength > 0L -> afdLength
+                    fdLength > 0L -> fdLength
+                    isImage && attempt == MAX_COPY_ATTEMPTS - 1 -> -1L
                     queriedSize > 0L -> queriedSize
                     else -> -1L
                 }
@@ -787,8 +920,9 @@ object AttachmentHelpers {
                 tempFile.delete()
                 lastError = e
             } finally {
-                if (!afdOwnedByStream) {
+                if (!fdOwnedByStream) {
                     runCatching { afd?.close() }
+                    runCatching { pfd?.close() }
                 }
             }
         }

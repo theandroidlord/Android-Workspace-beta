@@ -244,6 +244,59 @@ class AttachmentHelpersTest {
                 "SEFTdata".toByteArray(Charsets.US_ASCII)
         )
         assertEquals(AttachmentHelpers.ImageValidationResult.Valid("jpg"), AttachmentHelpers.validateImageFile(motionPhotoJpg))
+
+        // Valid JPEG with WhatsApp JFXX\0WA trailer after EOI (missing from the 64KB marker allowlist)
+        val whatsAppTrailer = byteArrayOf(
+            0xFF.toByte(), 0xE0.toByte(), 0x00, 0x12,
+            'J'.code.toByte(), 'F'.code.toByte(), 'X'.code.toByte(), 'X'.code.toByte(), 0x00,
+            'W'.code.toByte(), 'A'.code.toByte(),
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+        )
+        val minimalMainScan = byteArrayOf(
+            0xFF.toByte(), 0xD8.toByte(),
+            0xFF.toByte(), 0xE0.toByte(), 0x00, 0x04, 0x00, 0x00,
+            0xFF.toByte(), 0xDA.toByte(), 0x00, 0x03, 0x01,
+            0x12, 0xFF.toByte(), 0x00, 0xD9.toByte(), // stuffed FF 00 D9 must NOT be treated as EOI
+            0xFF.toByte(), 0xD0.toByte(),             // RST0 restart marker must NOT stop scan
+            0x34, 0x56,
+            0xFF.toByte(), 0xD9.toByte()              // real EOI
+        )
+        val whatsAppJpg = writeTempBytes("whatsapp.jpg", minimalMainScan + whatsAppTrailer)
+        assertEquals(AttachmentHelpers.ImageValidationResult.Valid("jpg"), AttachmentHelpers.validateImageFile(whatsAppJpg))
+
+        // Valid JPEG with >64KB opaque trailer after EOI (e.g. fast-start Motion Photo MP4 mdat tail)
+        val largeOpaqueTrailer = ByteArray(70 * 1024) { 0x42 }
+        val largeTrailerJpg = writeTempBytes("large_trailer.jpg", minimalMainScan + largeOpaqueTrailer)
+        assertEquals(AttachmentHelpers.ImageValidationResult.Valid("jpg"), AttachmentHelpers.validateImageFile(largeTrailerJpg))
+
+        // Valid JPEG with >256 trailing zero bytes after a genuine EOI
+        val zeroTailAfterEoiJpg = writeTempBytes("zero_after_eoi.jpg", minimalMainScan + ByteArray(512))
+        assertEquals(AttachmentHelpers.ImageValidationResult.Valid("jpg"), AttachmentHelpers.validateImageFile(zeroTailAfterEoiJpg))
+
+        // Progressive JPEG with two SOS scans and WhatsApp trailer
+        val progressiveJpg = writeTempBytes(
+            "progressive.jpg",
+            byteArrayOf(
+                0xFF.toByte(), 0xD8.toByte(),
+                0xFF.toByte(), 0xDA.toByte(), 0x00, 0x03, 0x01, 0x11, 0x22,
+                0xFF.toByte(), 0xDA.toByte(), 0x00, 0x03, 0x02, 0x33, 0x44,
+                0xFF.toByte(), 0xD9.toByte()
+            ) + whatsAppTrailer
+        )
+        assertEquals(AttachmentHelpers.ImageValidationResult.Valid("jpg"), AttachmentHelpers.validateImageFile(progressiveJpg))
+
+        // Truncated JPEG containing an embedded EXIF APP1 thumbnail (with thumbnail's own FF D9)
+        // must still be rejected because the main scan never reaches EOI.
+        val exifWithThumb = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0x01, 0x02, 0xFF.toByte(), 0xD9.toByte())
+        val app1Len = exifWithThumb.size + 2
+        val truncWithThumb = byteArrayOf(
+            0xFF.toByte(), 0xD8.toByte(),
+            0xFF.toByte(), 0xE1.toByte(), ((app1Len ushr 8) and 0xFF).toByte(), (app1Len and 0xFF).toByte()
+        ) + exifWithThumb + byteArrayOf(
+            0xFF.toByte(), 0xDA.toByte(), 0x00, 0x03, 0x01,
+            0x12, 0xFF.toByte(), 0x00, 0xD9.toByte(), 0x34, 0x56
+        )
+        assertTrue(AttachmentHelpers.validateImageFile(writeTempBytes("trunc_thumb.jpg", truncWithThumb)) is AttachmentHelpers.ImageValidationResult.Invalid)
     }
 
     @Test
