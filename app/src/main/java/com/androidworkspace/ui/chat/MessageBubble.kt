@@ -125,6 +125,9 @@ private val VOICE_NOTE_REGEX = Regex(
 private val IMAGE_REGEX = Regex(
     """!\[Attached Image\]\(([^)]+)\)|!\[Image\]\(([^)]+)\)"""
 )
+private val FILE_REGEX = Regex(
+    """\[Attached File:\s*([^\]]+)\]\(([^)]+)\)|\[Attached File\]\(([^)]+)\)"""
+)
 
 @Composable
 fun MessageBubble(
@@ -206,6 +209,13 @@ fun MessageBubble(
                             UserImageAttachmentCard(
                                 attachment = attachment,
                                 maxBubbleWidth = maxBubbleWidth
+                            )
+                        }
+
+                        // Render file attachment chips outside SelectionContainer so taps work directly
+                        parsed.files.forEach { attachment ->
+                            UserFileAttachmentChip(
+                                attachment = attachment
                             )
                         }
 
@@ -1179,9 +1189,15 @@ private data class UserImageAttachment(
     val displayLabel: String
 )
 
+private data class UserFileAttachment(
+    val rawPath: String,
+    val displayLabel: String
+)
+
 private data class ParsedUserMessage(
     val voiceNotes: List<String>,
     val images: List<UserImageAttachment>,
+    val files: List<UserFileAttachment>,
     val cleanText: String
 )
 
@@ -1210,14 +1226,36 @@ private fun parseUserMessage(content: String): ParsedUserMessage {
         )
     }
 
+    val rawFiles = FILE_REGEX.findAll(content).mapNotNull { match ->
+        val explicitLabel = match.groupValues[1].trim()
+        val rawPath = match.groupValues[2].ifEmpty { match.groupValues[3] }.trim()
+        if (rawPath.isBlank()) null else explicitLabel to rawPath
+    }.toList()
+
+    val files = rawFiles.mapIndexed { index, (explicitLabel, rawPath) ->
+        UserFileAttachment(
+            rawPath = rawPath,
+            displayLabel = explicitLabel.ifBlank {
+                AttachmentHelpers.formatAttachmentDisplayName(
+                    rawPath = rawPath,
+                    index = index,
+                    totalCount = rawFiles.size,
+                    isImage = false
+                )
+            }
+        )
+    }
+
     val cleanText = content
         .replace(VOICE_NOTE_REGEX, "")
         .replace(IMAGE_REGEX, "")
+        .replace(FILE_REGEX, "")
         .trim()
 
     return ParsedUserMessage(
         voiceNotes = voiceNotes,
         images = images,
+        files = files,
         cleanText = cleanText
     )
 }
@@ -1346,6 +1384,76 @@ private fun UserImageAttachmentCard(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun UserFileAttachmentChip(
+    attachment: UserFileAttachment
+) {
+    val context = LocalContext.current
+    val file = remember(attachment.rawPath) {
+        File(attachment.rawPath.removePrefix("file://").trim())
+    }
+    val existsState by produceState(initialValue = true, key1 = file.absolutePath) {
+        value = withContext(Dispatchers.IO) {
+            val activeWorkspace = AppSettings.getInstance(context).activeWorkspace.value
+            FileOpener.isPathAllowed(context, file, activeWorkspace) && file.exists()
+        }
+    }
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(enabled = existsState) {
+                val activeWorkspace = AppSettings.getInstance(context).activeWorkspace.value
+                if (FileOpener.isPathAllowed(context, file, activeWorkspace) && file.exists()) {
+                    FileOpener.openFile(context, file, activeWorkspace)
+                } else {
+                    Toast.makeText(context, "File is unavailable or restricted", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                contentDescription = "Open file ${attachment.displayLabel}"
+            }
+    ) {
+        Row(
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Default.Description,
+                contentDescription = null,
+                tint = if (existsState) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = if (existsState) {
+                    attachment.displayLabel
+                } else {
+                    "${attachment.displayLabel} (unavailable)"
+                },
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
+                color = if (existsState) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

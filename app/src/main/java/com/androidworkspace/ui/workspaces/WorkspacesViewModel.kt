@@ -989,12 +989,12 @@ class WorkspacesViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun deleteConversation(id: String) {
+    fun deleteConversation(id: String, engine: com.androidworkspace.service.EngineType? = null) {
         viewModelScope.launch {
             val streamManager = StreamJsonManager.getInstance(getApplication())
             val isActive = streamManager.conversationId.value == id ||
                 appSettings.targetConversationId.value == id
-            val deleted = conversationManager.deleteConversation(id)
+            val deleted = conversationManager.deleteConversation(id, engine)
             if (deleted && isActive) {
                 streamManager.resetConversationSession()
             }
@@ -1002,9 +1002,13 @@ class WorkspacesViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun exportConversation(id: String, onExportReady: (markdown: String) -> Unit) {
+    fun exportConversation(
+        id: String,
+        engine: com.androidworkspace.service.EngineType? = null,
+        onExportReady: (markdown: String) -> Unit
+    ) {
         viewModelScope.launch {
-            val md = conversationManager.exportTranscriptMarkdown(id)
+            val md = conversationManager.exportTranscriptMarkdown(id, engine)
             onExportReady(md)
         }
     }

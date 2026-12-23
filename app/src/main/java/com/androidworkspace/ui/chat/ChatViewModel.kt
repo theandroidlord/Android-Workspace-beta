@@ -801,12 +801,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun sendComposerMessage(
         text: String,
         attachedImagePaths: List<String> = emptyList(),
+        attachedFilePaths: List<String> = emptyList(),
         attachedAudioPath: String? = null
     ) {
         val trimmed = text.trim()
-        if (trimmed.isEmpty() && attachedImagePaths.isEmpty() && attachedAudioPath == null) return
+        if (trimmed.isEmpty() && attachedImagePaths.isEmpty() && attachedFilePaths.isEmpty() && attachedAudioPath == null) return
 
-        if (trimmed.startsWith("/") && attachedImagePaths.isEmpty() && attachedAudioPath == null) {
+        if (trimmed.startsWith("/") && attachedImagePaths.isEmpty() && attachedFilePaths.isEmpty() && attachedAudioPath == null) {
             handleSlashCommand(trimmed)
             return
         }
@@ -815,6 +816,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val accepted = streamManager.enqueueOrSendPrompt(
                 text = trimmed,
                 attachedImagePaths = attachedImagePaths,
+                attachedFilePaths = attachedFilePaths,
                 attachedAudioPath = attachedAudioPath,
                 mode = appSettings.queuedMessagesMode.value
             )
@@ -827,12 +829,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        val effectivePrompt = if (attachedImagePaths.isNotEmpty()) {
-            val tags = attachedImagePaths.joinToString("\n") { "![Attached Image]($it)" }
-            if (trimmed.isNotEmpty()) "$tags\n$trimmed" else tags
-        } else {
-            trimmed
-        }
+        val effectivePrompt = AttachmentHelpers.formatAttachmentsPrompt(
+            text = trimmed,
+            imagePaths = attachedImagePaths,
+            filePaths = attachedFilePaths
+        )
         if (!attachedAudioPath.isNullOrBlank()) {
             sendVoiceNote(File(attachedAudioPath), durationSeconds = 0, userPrompt = effectivePrompt)
             return
@@ -1671,14 +1672,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         startNewChat()
     }
 
-    fun resumeConversation(conversationId: String) {
+    fun resumeConversation(conversationId: String, engine: EngineType? = null) {
         if (_isSwitchingConversation.value) return
         _isSwitchingConversation.value = true
         liveVoiceCoordinator.stopLiveSession()
         liveVoiceCoordinator.stopAutoReadSpeaking()
         viewModelScope.launch {
             try {
-                streamManager.switchConversation(conversationId)
+                streamManager.switchConversation(conversationId, engine)
             } finally {
                 _isSwitchingConversation.value = false
             }

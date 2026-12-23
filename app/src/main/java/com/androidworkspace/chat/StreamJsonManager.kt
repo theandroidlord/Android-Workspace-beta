@@ -308,6 +308,7 @@ class StreamJsonManager private constructor(
     @Volatile private var deferredRestartPending: Boolean = false
     @Volatile private var deferredWorkspaceSwitchPending: Boolean = false
     @Volatile private var deferredEngineSwitchPending: Boolean = false
+    @Volatile private var suppressedEngineSwitchTarget: EngineType? = null
     @Volatile private var activeEngineType: EngineType = AppSettings.getInstance(context).selectedEngine.value
     @Volatile private var activeOpenCodeSessionId: String? = null
     @Volatile private var activeCodexThreadId: String? = null
@@ -650,6 +651,11 @@ class StreamJsonManager private constructor(
                 if (newEngine != lastObservedEngine) {
                     val previous = lastObservedEngine
                     lastObservedEngine = newEngine
+                    if (suppressedEngineSwitchTarget == newEngine) {
+                        suppressedEngineSwitchTarget = null
+                        logger.logSettings("ENGINE_SWITCH_SUPPRESSED", "${previous.id} -> ${newEngine.id} (handled by switchConversation)")
+                        return@collect
+                    }
                     if (_isGenerating.value) {
                         deferredEngineSwitchPending = true
                         logger.logSettings("DEFERRED_ENGINE_CHANGE", "${previous.id} -> ${newEngine.id} (queued, generating)")
@@ -666,6 +672,9 @@ class StreamJsonManager private constructor(
                         try {
                             withContext(Dispatchers.IO) {
                                 sessionMutex.withLock {
+                                    if (activeEngineType == newEngine) {
+                                        return@withLock
+                                    }
                                     stopSessionLocked()
                                     activeEngineType = newEngine
                                     clearExternalSessionIdsLocked(keepEngine = newEngine)
@@ -1214,8 +1223,8 @@ class StreamJsonManager private constructor(
             }
         }
 
-        if (_isRemoteAgentSession.value && prompt.contains("![Attached Image](")) {
-            val notice = "Image attachments are not supported in Remote VM sessions yet. Switch to Local to analyze images."
+        if (_isRemoteAgentSession.value && (prompt.contains("![Attached Image](") || prompt.contains("[Attached File](") || prompt.contains("[Attached File:"))) {
+            val notice = "File and image attachments are not supported in Remote VM sessions yet. Switch to Local to attach files or images."
             logger.logProcess("REMOTE_IMAGE_UNSUPPORTED", notice)
             addSystemNotice(notice, isError = true)
             return Result.failure(IllegalStateException(notice))
@@ -1297,21 +1306,15 @@ class StreamJsonManager private constructor(
     private fun formatQueuedPromptText(
         text: String,
         attachedImagePaths: List<String>,
+        attachedFilePaths: List<String>,
         attachedAudioPath: String?
     ): String {
-        val parts = mutableListOf<String>()
-        if (text.isNotBlank()) {
-            parts.add(text)
-        }
-        for (path in attachedImagePaths) {
-            if (!text.contains(path)) {
-                parts.add("![Attached Image]($path)")
-            }
-        }
-        if (!attachedAudioPath.isNullOrBlank() && !text.contains(attachedAudioPath)) {
-            parts.add("[Attached audio: $attachedAudioPath]")
-        }
-        return parts.joinToString("\n")
+        return com.androidworkspace.ui.chat.AttachmentHelpers.formatAttachmentsPrompt(
+            text = text,
+            imagePaths = attachedImagePaths,
+            filePaths = attachedFilePaths,
+            audioPath = attachedAudioPath
+        )
     }
 
     /**
@@ -1321,12 +1324,13 @@ class StreamJsonManager private constructor(
     fun enqueueOrSendPrompt(
         text: String,
         attachedImagePaths: List<String> = emptyList(),
+        attachedFilePaths: List<String> = emptyList(),
         attachedAudioPath: String? = null,
         mode: String = "queue",
         linkedTodoId: String? = null,
         linkedTodoTitle: String? = null
     ): Boolean {
-        val effectivePrompt = formatQueuedPromptText(text, attachedImagePaths, attachedAudioPath)
+        val effectivePrompt = formatQueuedPromptText(text, attachedImagePaths, attachedFilePaths, attachedAudioPath)
         if (!_isGenerating.value) {
             scope.launch(Dispatchers.IO) {
                 sendUserPrompt(effectivePrompt, linkedTodoId, linkedTodoTitle)
@@ -1371,6 +1375,7 @@ class StreamJsonManager private constructor(
                     id = UUID.randomUUID().toString(),
                     text = text,
                     attachedImagePaths = attachedImagePaths,
+                    attachedFilePaths = attachedFilePaths,
                     attachedAudioPath = attachedAudioPath,
                     linkedTodoId = linkedTodoId,
                     linkedTodoTitle = linkedTodoTitle
@@ -3063,27 +3068,58 @@ class StreamJsonManager private constructor(
     }
 
     /**
-     * Resets the active session and connects to a target conversation.
+     * Resets the active session and connects to a target conversation across any engine.
      */
-    suspend fun switchConversation(conversationId: String?) = withContext(Dispatchers.IO) {
+    suspend fun switchConversation(
+        conversationId: String?,
+        engine: EngineType? = null
+    ) = withContext(Dispatchers.IO) {
         sessionMutex.withLock {
             val appSettings = AppSettings.getInstance(context)
-            val currentEngine = appSettings.selectedEngine.value
-            if (currentEngine.isExternalCli) {
+            val convMgr = ConversationManager(context)
+            val trimmedId = conversationId?.trim()?.takeIf { ConversationManager.isValidConversationId(it) }
+            val targetEngine = engine
+                ?: (trimmedId?.let { convMgr.resolveConversationEngine(it) })
+                ?: appSettings.selectedEngine.value
+
+            activeEngineType = targetEngine
+            if (appSettings.selectedEngine.value != targetEngine) {
+                suppressedEngineSwitchTarget = targetEngine
+                appSettings.setSelectedEngine(targetEngine)
+            }
+
+            if (targetEngine.isExternalCli) {
                 activeLinkedTodo = null
                 clearQueuedPrompts()
                 stopSessionLocked()
                 cleanupPendingAudio(deletePreserved = true)
                 clearMessages()
-                val trimmedId = conversationId?.trim()?.takeIf { it.isNotBlank() }
-                when (currentEngine) {
-                    EngineType.OPENCODE -> activeOpenCodeSessionId = trimmedId?.takeIf { it.startsWith("ses_") }
-                    EngineType.CODEX -> activeCodexThreadId = trimmedId?.takeIf { knownCodexThreadIds.contains(it) }
+                clearExternalSessionIdsLocked(keepEngine = targetEngine)
+                when (targetEngine) {
+                    EngineType.OPENCODE -> {
+                        activeOpenCodeSessionId = trimmedId
+                    }
+                    EngineType.CODEX -> {
+                        activeCodexThreadId = trimmedId
+                        if (trimmedId != null) {
+                            knownCodexThreadIds.add(trimmedId)
+                        }
+                    }
                     EngineType.AGY -> Unit
                 }
-                _conversationId.value = externalSessionIdFor(currentEngine)
-                _sessionTokenUsage.value = TokenUsage()
-                _latestTurnTokenUsage.value = TokenUsage()
+                _conversationId.value = externalSessionIdFor(targetEngine)
+                _activeModel.value = appSettings.modelForEngine(targetEngine).ifBlank { "${targetEngine.id}-default" }
+
+                if (!trimmedId.isNullOrBlank()) {
+                    val history = convMgr.loadConversationMessages(trimmedId, targetEngine)
+                    seedEmittedUsageFromHistory(history)
+                    updateMessages { history }
+                    recalculateSessionTokenUsage()
+                    logger.logProcess("LOAD_EXT_HISTORY", "Loaded ${history.size} messages for ${targetEngine.id} session $trimmedId")
+                } else {
+                    _sessionTokenUsage.value = TokenUsage()
+                    _latestTurnTokenUsage.value = TokenUsage()
+                }
                 return@withContext
             }
             activeLinkedTodo = null
@@ -3098,16 +3134,13 @@ class StreamJsonManager private constructor(
                 count++
             }
             clearMessages()
-            activeOpenCodeSessionId = null
-            val agyConversationId = conversationId?.trim()?.takeIf {
-                it.isNotBlank() && !it.startsWith("ses_")
-            }
+            clearExternalSessionIdsLocked()
+            val agyConversationId = trimmedId?.takeIf { !it.startsWith("ses_") }
             _conversationId.value = agyConversationId
             appSettings.setTargetConversation(agyConversationId)
 
             if (!agyConversationId.isNullOrBlank()) {
-                val convMgr = ConversationManager(context)
-                val history = convMgr.loadConversationMessages(agyConversationId)
+                val history = convMgr.loadConversationMessages(agyConversationId, EngineType.AGY)
                 seedEmittedUsageFromHistory(history)
                 updateMessages { history }
                 recalculateSessionTokenUsage()
@@ -3541,6 +3574,7 @@ class StreamJsonManager private constructor(
             val effectivePrompt = formatQueuedPromptText(
                 nextQueued.text,
                 nextQueued.attachedImagePaths,
+                nextQueued.attachedFilePaths,
                 nextQueued.attachedAudioPath
             )
             scope.launch(Dispatchers.IO) {
@@ -3674,7 +3708,7 @@ class StreamJsonManager private constructor(
                             onSessionId = { sid ->
                                 if (sessionGeneration.get() == generation &&
                                     activeEngineType == EngineType.OPENCODE &&
-                                    sid.startsWith("ses_")
+                                    ConversationManager.isValidConversationId(sid)
                                 ) {
                                     activeOpenCodeSessionId = sid
                                     _conversationId.value = sid
@@ -3705,7 +3739,10 @@ class StreamJsonManager private constructor(
                             model = model,
                             workingDir = workingDir.absolutePath,
                             onThreadId = { tid ->
-                                if (sessionGeneration.get() == generation && activeEngineType == EngineType.CODEX) {
+                                if (sessionGeneration.get() == generation &&
+                                    activeEngineType == EngineType.CODEX &&
+                                    ConversationManager.isValidConversationId(tid)
+                                ) {
                                     knownCodexThreadIds.add(tid)
                                     activeCodexThreadId = tid
                                     _conversationId.value = tid
@@ -3738,10 +3775,11 @@ class StreamJsonManager private constructor(
                             },
                             onError = onErr
                         )
-                        res.threadId?.takeIf { it.isNotBlank() }?.let { tid ->
+                        res.threadId?.takeIf { ConversationManager.isValidConversationId(it) }?.let { tid ->
                             knownCodexThreadIds.add(tid)
                             if (sessionGeneration.get() == generation && activeEngineType == EngineType.CODEX) {
                                 activeCodexThreadId = tid
+                                _conversationId.value = tid
                             }
                         }
                         turnUsage = res.usage
@@ -3796,6 +3834,25 @@ class StreamJsonManager private constructor(
                     activeLinkedTodo = null
                     if (!turnIsError && todoCandidate != null) {
                         completedTodoToEmit = todoCandidate
+                    }
+
+                    // Persist app-managed transcript mirror BEFORE any deferred workspace/engine switch clears _messages
+                    val resolvedExtId = when (engine) {
+                        EngineType.OPENCODE -> activeOpenCodeSessionId ?: sessionIdAtStart
+                        EngineType.CODEX -> activeCodexThreadId ?: sessionIdAtStart
+                        EngineType.AGY -> null
+                    }?.takeIf { ConversationManager.isValidConversationId(it) }
+                    if (resolvedExtId != null) {
+                        val titleHint = context.getSharedPreferences("agy_conversation_titles", Context.MODE_PRIVATE)
+                            .getString(resolvedExtId, null)
+                        val snapshotMessages = _messages.value
+                        ConversationManager(context).saveExternalConversation(
+                            engine = engine,
+                            conversationId = resolvedExtId,
+                            messages = snapshotMessages,
+                            titleOverride = titleHint,
+                            model = resolvedModelTier
+                        )
                     }
 
                     val needsEngineSwitch = deferredEngineSwitchPending ||

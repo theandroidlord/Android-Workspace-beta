@@ -14,7 +14,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -22,9 +24,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.File
+import java.io.IOException
 import java.io.InputStreamReader
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 sealed class OpenCodeStreamEvent {
     abstract val sessionId: String?
@@ -89,6 +93,56 @@ class OpenCodeStreamAdapter(private val context: Context) {
     companion object {
         private const val TAG = "OpenCodeStreamAdapter"
         private const val ONE_SHOT_TIMEOUT_MS = 60_000L
+        internal const val POST_TERMINAL_GRACE_MS = 3_000L
+        internal const val POST_EOF_EXIT_TIMEOUT_MS = 3_000L
+        internal const val POST_TERMINAL_WAIT_MS = 500L
+
+        private val TERMINAL_STEP_FINISH_REASONS = setOf(
+            "stop",
+            "end_turn",
+            "end-turn",
+            "length",
+            "max_tokens",
+            "max-tokens",
+            "content-filter",
+            "content_filter",
+            "error",
+            "cancelled",
+            "canceled",
+            "abort",
+            "aborted",
+            "other"
+        )
+
+        /**
+         * Returns true when an OpenCode `step_finish` reason indicates the turn is complete
+         * (as opposed to continuing with another step such as `tool-calls`).
+         */
+        internal fun isTerminalStepFinishReason(reason: String): Boolean {
+            val normalized = reason.trim().lowercase()
+            if (normalized.isEmpty()) return false
+            return normalized in TERMINAL_STEP_FINISH_REASONS
+        }
+
+        /**
+         * Decides whether a non-zero exit code should be surfaced as a turn error.
+         * Suppresses spurious exit codes (e.g., SIGTERM 143 / SIGKILL 137) caused by manual stop
+         * or automatic cleanup of a lingering process after a terminal `step_finish`.
+         */
+        internal fun shouldReportNonZeroExit(
+            exitCode: Int,
+            hasErrorMessage: Boolean,
+            manuallyStopped: Boolean,
+            terminatedAfterTerminalFinish: Boolean,
+            terminatedAfterPostEofTimeout: Boolean,
+            sawTerminalStepFinish: Boolean
+        ): Boolean {
+            if (exitCode == 0 || hasErrorMessage) return false
+            if (manuallyStopped || terminatedAfterTerminalFinish || terminatedAfterPostEofTimeout) {
+                return false
+            }
+            return !sawTerminalStepFinish
+        }
 
         internal fun buildRunArgs(
             prompt: String,
@@ -502,11 +556,46 @@ class OpenCodeStreamAdapter(private val context: Context) {
         var totalTokens = 0
         var hasUsage = false
         var errorMessage: String? = null
+        val sawTerminalStepFinish = AtomicBoolean(false)
+        val terminatedAfterTerminalFinish = AtomicBoolean(false)
+        val terminatedAfterPostEofTimeout = AtomicBoolean(false)
+        val terminalGraceGeneration = AtomicInteger(0)
+        var terminalGraceJob: Job? = null
+
+        fun cancelTerminalGrace(clearTerminalFlag: Boolean) {
+            terminalGraceGeneration.incrementAndGet()
+            if (clearTerminalFlag) {
+                sawTerminalStepFinish.set(false)
+            }
+            terminalGraceJob?.cancel()
+            terminalGraceJob = null
+        }
 
         try {
             runCatching { proc.outputStream.close() }
 
             coroutineScope {
+                fun scheduleTerminalGrace() {
+                    terminalGraceJob?.cancel()
+                    val expectedGen = terminalGraceGeneration.incrementAndGet()
+                    terminalGraceJob = launch(Dispatchers.IO) {
+                        delay(POST_TERMINAL_GRACE_MS)
+                        if (terminalGraceGeneration.get() == expectedGen &&
+                            activeTurn === turnControl &&
+                            !turnControl.manuallyStopped.get()
+                        ) {
+                            logger.logProcess(
+                                "OPENCODE_GRACE_STOP",
+                                "OpenCode lingered ${POST_TERMINAL_GRACE_MS}ms after terminal event; terminating to complete turn"
+                            )
+                            terminatedAfterTerminalFinish.set(true)
+                            runCatching { proc.inputStream.close() }
+                            runCatching { proc.errorStream.close() }
+                            destroyProcessCleanly(proc)
+                        }
+                    }
+                }
+
                 val stderrDeferred = async(Dispatchers.IO) {
                     val sb = StringBuilder()
                     runCatching {
@@ -531,72 +620,107 @@ class OpenCodeStreamAdapter(private val context: Context) {
                     sb.toString().trim()
                 }
 
-                BufferedReader(InputStreamReader(proc.inputStream, Charsets.UTF_8)).use { reader ->
-                    while (currentCoroutineContext().isActive) {
-                        val line = reader.readLine() ?: break
-                        logger.logStdout(line)
-                        val event = parseOpenCodeEvent(line) ?: continue
+                try {
+                    BufferedReader(InputStreamReader(proc.inputStream, Charsets.UTF_8)).use { reader ->
+                        while (currentCoroutineContext().isActive) {
+                            val line = reader.readLine() ?: break
+                            logger.logStdout(line)
+                            val event = parseOpenCodeEvent(line) ?: continue
 
-                        event.sessionId?.let { sid ->
-                            if (sid.isNotBlank() && capturedSessionId.toString() != sid) {
-                                capturedSessionId.setLength(0)
-                                capturedSessionId.append(sid)
-                                onSessionId(sid)
-                            }
-                        }
-
-                        when (event) {
-                            is OpenCodeStreamEvent.StepStart -> Unit
-
-                            is OpenCodeStreamEvent.Text -> {
-                                val delta = resolvePartDelta(
-                                    partId = event.partId,
-                                    incoming = event.text,
-                                    isDelta = event.isDelta,
-                                    seenMap = seenTextByPartId
-                                )
-                                if (delta.isNotEmpty()) {
-                                    finalText.append(delta)
-                                    onTextDelta(delta)
+                            event.sessionId?.let { sid ->
+                                if (sid.isNotBlank() && capturedSessionId.toString() != sid) {
+                                    capturedSessionId.setLength(0)
+                                    capturedSessionId.append(sid)
+                                    onSessionId(sid)
                                 }
                             }
 
-                            is OpenCodeStreamEvent.Reasoning -> {
-                                val delta = resolvePartDelta(
-                                    partId = event.partId,
-                                    incoming = event.text,
-                                    isDelta = event.isDelta,
-                                    seenMap = seenReasoningByPartId
-                                )
-                                if (delta.isNotEmpty()) {
-                                    onReasoningDelta(delta)
+                            when (event) {
+                                is OpenCodeStreamEvent.StepStart -> {
+                                    cancelTerminalGrace(clearTerminalFlag = true)
                                 }
-                            }
 
-                            is OpenCodeStreamEvent.ToolUse -> {
-                                onToolUse(event)
-                            }
-
-                            is OpenCodeStreamEvent.StepFinish -> {
-                                event.usage?.let { u ->
-                                    hasUsage = true
-                                    totalInput += u.inputTokens
-                                    totalOutput += u.outputTokens
-                                    totalThinking += u.thinkingTokens
-                                    totalTokens += u.totalTokens
+                                is OpenCodeStreamEvent.Text -> {
+                                    cancelTerminalGrace(clearTerminalFlag = true)
+                                    val delta = resolvePartDelta(
+                                        partId = event.partId,
+                                        incoming = event.text,
+                                        isDelta = event.isDelta,
+                                        seenMap = seenTextByPartId
+                                    )
+                                    if (delta.isNotEmpty()) {
+                                        finalText.append(delta)
+                                        onTextDelta(delta)
+                                    }
                                 }
-                                onStepFinish(event)
-                            }
 
-                            is OpenCodeStreamEvent.Error -> {
-                                errorMessage = event.message
-                                onError(event.message)
+                                is OpenCodeStreamEvent.Reasoning -> {
+                                    cancelTerminalGrace(clearTerminalFlag = true)
+                                    val delta = resolvePartDelta(
+                                        partId = event.partId,
+                                        incoming = event.text,
+                                        isDelta = event.isDelta,
+                                        seenMap = seenReasoningByPartId
+                                    )
+                                    if (delta.isNotEmpty()) {
+                                        onReasoningDelta(delta)
+                                    }
+                                }
+
+                                is OpenCodeStreamEvent.ToolUse -> {
+                                    cancelTerminalGrace(clearTerminalFlag = true)
+                                    onToolUse(event)
+                                }
+
+                                is OpenCodeStreamEvent.StepFinish -> {
+                                    event.usage?.let { u ->
+                                        hasUsage = true
+                                        totalInput += u.inputTokens
+                                        totalOutput += u.outputTokens
+                                        totalThinking += u.thinkingTokens
+                                        totalTokens += u.totalTokens
+                                    }
+                                    onStepFinish(event)
+                                    if (isTerminalStepFinishReason(event.reason)) {
+                                        sawTerminalStepFinish.set(true)
+                                        scheduleTerminalGrace()
+                                    } else {
+                                        cancelTerminalGrace(clearTerminalFlag = true)
+                                    }
+                                }
+
+                                is OpenCodeStreamEvent.Error -> {
+                                    errorMessage = event.message
+                                    onError(event.message)
+                                    scheduleTerminalGrace()
+                                }
                             }
                         }
                     }
+                } catch (e: IOException) {
+                    if (!terminatedAfterTerminalFinish.get() && !turnControl.manuallyStopped.get()) {
+                        throw e
+                    }
+                } finally {
+                    cancelTerminalGrace(clearTerminalFlag = false)
                 }
 
-                val exitCode = proc.waitFor()
+                val waitMs = if (terminatedAfterTerminalFinish.get()) POST_TERMINAL_WAIT_MS else POST_EOF_EXIT_TIMEOUT_MS
+                val exited = runCatching { proc.waitFor(waitMs, TimeUnit.MILLISECONDS) }.getOrDefault(false)
+                val exitCode = if (exited) {
+                    runCatching { proc.exitValue() }.getOrDefault(0)
+                } else {
+                    if (!terminatedAfterTerminalFinish.get() && !turnControl.manuallyStopped.get()) {
+                        logger.logProcess(
+                            "OPENCODE_EOF_STOP",
+                            "OpenCode did not exit within ${POST_EOF_EXIT_TIMEOUT_MS}ms after stdout EOF; terminating"
+                        )
+                        terminatedAfterPostEofTimeout.set(true)
+                    }
+                    runCatching { proc.errorStream.close() }
+                    destroyProcessCleanly(proc)
+                    0
+                }
                 val stderrText = withTimeoutOrNull(2000L) {
                     stderrDeferred.await()
                 } ?: run {
@@ -605,7 +729,15 @@ class OpenCodeStreamAdapter(private val context: Context) {
                     ""
                 }
 
-                if (exitCode != 0 && errorMessage == null && !turnControl.manuallyStopped.get()) {
+                if (shouldReportNonZeroExit(
+                        exitCode = exitCode,
+                        hasErrorMessage = errorMessage != null,
+                        manuallyStopped = turnControl.manuallyStopped.get(),
+                        terminatedAfterTerminalFinish = terminatedAfterTerminalFinish.get(),
+                        terminatedAfterPostEofTimeout = terminatedAfterPostEofTimeout.get(),
+                        sawTerminalStepFinish = sawTerminalStepFinish.get()
+                    )
+                ) {
                     val fallbackErr = stderrText.ifBlank { "OpenCode exited with code $exitCode" }
                     errorMessage = fallbackErr
                     onError(fallbackErr)
@@ -630,9 +762,11 @@ class OpenCodeStreamAdapter(private val context: Context) {
                 errorMessage = errorMessage
             )
         } catch (e: CancellationException) {
+            cancelTerminalGrace(clearTerminalFlag = false)
             destroyProcessNonBlocking(proc)
             throw e
         } finally {
+            cancelTerminalGrace(clearTerminalFlag = false)
             cancelHandle?.dispose()
             if (activeTurn === turnControl) {
                 activeTurn = null
@@ -709,7 +843,16 @@ class OpenCodeStreamAdapter(private val context: Context) {
                             }
                         }
 
-                        val exitCode = proc.waitFor()
+                        val exited = runCatching {
+                            proc.waitFor(POST_EOF_EXIT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                        }.getOrDefault(false)
+                        val exitCode = if (exited) {
+                            runCatching { proc.exitValue() }.getOrDefault(0)
+                        } else {
+                            runCatching { proc.errorStream.close() }
+                            destroyProcessCleanly(proc)
+                            0
+                        }
                         val stderrText = withTimeoutOrNull(2000L) {
                             stderrDeferred.await()
                         } ?: run {

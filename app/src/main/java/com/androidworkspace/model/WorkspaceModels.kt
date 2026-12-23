@@ -1,5 +1,7 @@
 package com.androidworkspace.model
 
+import com.androidworkspace.service.EngineType
+
 /**
  * Metadata representation of a historical conversation session stored on disk.
  */
@@ -10,7 +12,8 @@ data class ConversationItem(
     val relativeTime: String,
     val turnCount: Int,
     val firstUserPrompt: String,
-    val transcriptPath: String
+    val transcriptPath: String,
+    val engine: EngineType = EngineType.AGY
 )
 
 /**

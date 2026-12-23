@@ -189,4 +189,113 @@ class OpenCodeStreamAdapterTest {
         assertEquals("raw1", OpenCodeStreamAdapter.resolvePartDelta(null, "raw1", isDelta = false, seen))
         assertEquals("", OpenCodeStreamAdapter.resolvePartDelta(null, "", isDelta = false, seen))
     }
+
+    @Test
+    fun testIsTerminalStepFinishReason_distinguishesTerminalVsToolContinuation() {
+        assertTrue(OpenCodeStreamAdapter.isTerminalStepFinishReason("stop"))
+        assertTrue(OpenCodeStreamAdapter.isTerminalStepFinishReason(" STOP "))
+        assertTrue(OpenCodeStreamAdapter.isTerminalStepFinishReason("end_turn"))
+        assertTrue(OpenCodeStreamAdapter.isTerminalStepFinishReason("end-turn"))
+        assertTrue(OpenCodeStreamAdapter.isTerminalStepFinishReason("length"))
+        assertTrue(OpenCodeStreamAdapter.isTerminalStepFinishReason("max_tokens"))
+        assertTrue(OpenCodeStreamAdapter.isTerminalStepFinishReason("content-filter"))
+        assertTrue(OpenCodeStreamAdapter.isTerminalStepFinishReason("error"))
+        assertTrue(OpenCodeStreamAdapter.isTerminalStepFinishReason("cancelled"))
+        assertTrue(OpenCodeStreamAdapter.isTerminalStepFinishReason("abort"))
+
+        // Multi-step continuations and blank/unknown reasons must NOT trigger early termination
+        assertFalse(OpenCodeStreamAdapter.isTerminalStepFinishReason("tool-calls"))
+        assertFalse(OpenCodeStreamAdapter.isTerminalStepFinishReason("tool_calls"))
+        assertFalse(OpenCodeStreamAdapter.isTerminalStepFinishReason("tool_use"))
+        assertFalse(OpenCodeStreamAdapter.isTerminalStepFinishReason(""))
+        assertFalse(OpenCodeStreamAdapter.isTerminalStepFinishReason("   "))
+        assertFalse(OpenCodeStreamAdapter.isTerminalStepFinishReason("streaming"))
+    }
+
+    @Test
+    fun testShouldReportNonZeroExit_suppressesExpectedCleanupExits() {
+        // Real crash without terminal finish should report error
+        assertTrue(
+            OpenCodeStreamAdapter.shouldReportNonZeroExit(
+                exitCode = 1,
+                hasErrorMessage = false,
+                manuallyStopped = false,
+                terminatedAfterTerminalFinish = false,
+                terminatedAfterPostEofTimeout = false,
+                sawTerminalStepFinish = false
+            )
+        )
+
+        // Clean exit code 0 never reports error
+        assertFalse(
+            OpenCodeStreamAdapter.shouldReportNonZeroExit(
+                exitCode = 0,
+                hasErrorMessage = false,
+                manuallyStopped = false,
+                terminatedAfterTerminalFinish = false,
+                terminatedAfterPostEofTimeout = false,
+                sawTerminalStepFinish = false
+            )
+        )
+
+        // Already reported error event must not duplicate exit error
+        assertFalse(
+            OpenCodeStreamAdapter.shouldReportNonZeroExit(
+                exitCode = 1,
+                hasErrorMessage = true,
+                manuallyStopped = false,
+                terminatedAfterTerminalFinish = false,
+                terminatedAfterPostEofTimeout = false,
+                sawTerminalStepFinish = false
+            )
+        )
+
+        // Manual stop (SIGTERM 143) must not report error
+        assertFalse(
+            OpenCodeStreamAdapter.shouldReportNonZeroExit(
+                exitCode = 143,
+                hasErrorMessage = false,
+                manuallyStopped = true,
+                terminatedAfterTerminalFinish = false,
+                terminatedAfterPostEofTimeout = false,
+                sawTerminalStepFinish = false
+            )
+        )
+
+        // Grace termination after terminal step_finish must not report error
+        assertFalse(
+            OpenCodeStreamAdapter.shouldReportNonZeroExit(
+                exitCode = 137,
+                hasErrorMessage = false,
+                manuallyStopped = false,
+                terminatedAfterTerminalFinish = true,
+                terminatedAfterPostEofTimeout = false,
+                sawTerminalStepFinish = true
+            )
+        )
+
+        // Non-zero exit after terminal step_finish already completed turn must not report error
+        assertFalse(
+            OpenCodeStreamAdapter.shouldReportNonZeroExit(
+                exitCode = 143,
+                hasErrorMessage = false,
+                manuallyStopped = false,
+                terminatedAfterTerminalFinish = false,
+                terminatedAfterPostEofTimeout = false,
+                sawTerminalStepFinish = true
+            )
+        )
+
+        // Post-EOF hang cleanup must not report error
+        assertFalse(
+            OpenCodeStreamAdapter.shouldReportNonZeroExit(
+                exitCode = 143,
+                hasErrorMessage = false,
+                manuallyStopped = false,
+                terminatedAfterTerminalFinish = false,
+                terminatedAfterPostEofTimeout = true,
+                sawTerminalStepFinish = false
+            )
+        )
+    }
 }

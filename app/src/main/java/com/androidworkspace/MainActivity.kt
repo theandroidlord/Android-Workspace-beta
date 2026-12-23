@@ -609,8 +609,8 @@ fun MainAppScaffold(
                             showEngineHub = false
                             selectedTabIndex = tab.ordinal
                         },
-                        onResumeConversation = { convId ->
-                            chatViewModel.resumeConversation(convId)
+                        onResumeConversation = { convId, engine ->
+                            chatViewModel.resumeConversation(convId, engine)
                             showEngineHub = false
                             selectedTabIndex = AppTab.CHAT.ordinal
                         },
@@ -771,8 +771,8 @@ fun MainAppScaffold(
                             selectedTabIndex = tab.ordinal
                             scope.launch { drawerState.close() }
                         },
-                        onResumeConversation = { convId ->
-                            chatViewModel.resumeConversation(convId)
+                        onResumeConversation = { convId, engine ->
+                            chatViewModel.resumeConversation(convId, engine)
                             showEngineHub = false
                             selectedTabIndex = AppTab.CHAT.ordinal
                             scope.launch { drawerState.close() }
@@ -973,7 +973,7 @@ private fun ColumnScope.DrawerContentBody(
     onCloseDrawer: () -> Unit,
     onNewChat: () -> Unit,
     onSelectTab: (AppTab) -> Unit,
-    onResumeConversation: (String) -> Unit,
+    onResumeConversation: (String, com.androidworkspace.service.EngineType) -> Unit,
     onOpenAbout: () -> Unit
 ) {
     // Drawer Header
@@ -1154,7 +1154,7 @@ private fun ColumnScope.DrawerContentBody(
                 .weight(1f)
                 .padding(horizontal = 12.dp)
         ) {
-            items(conversations, key = { it.id }) { conv ->
+            items(conversations, key = { "${it.engine.id}:${it.id}" }) { conv ->
                 val isActiveConv = conv.id == activeConversationId
                 NavigationDrawerItem(
                     icon = {
@@ -1165,7 +1165,7 @@ private fun ColumnScope.DrawerContentBody(
                         )
                     },
                     label = {
-                        Column {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 text = conv.title.ifBlank { "Untitled Conversation" },
                                 style = MaterialTheme.typography.bodyMedium,
@@ -1173,21 +1173,39 @@ private fun ColumnScope.DrawerContentBody(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            if (conv.relativeTime.isNotBlank()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
                                 Text(
-                                    text = conv.relativeTime,
-                                    style = MaterialTheme.typography.bodySmall,
+                                    text = conv.engine.displayName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = if (isActiveConv) {
                                         MaterialTheme.colorScheme.onSecondaryContainer
                                     } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    }
+                                        MaterialTheme.colorScheme.primary
+                                    },
+                                    maxLines = 1
                                 )
+                                if (conv.relativeTime.isNotBlank()) {
+                                    Text(
+                                        text = "• ${conv.relativeTime}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (isActiveConv) {
+                                            MaterialTheme.colorScheme.onSecondaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     },
                     selected = isActiveConv,
-                    onClick = { onResumeConversation(conv.id) },
+                    onClick = { onResumeConversation(conv.id, conv.engine) },
                     shape = CircleShape,
                     colors = recentItemColors
                 )
@@ -1309,8 +1327,8 @@ private fun MainTabContent(
                 AppTab.WORKSPACES -> {
                     WorkspacesScreen(
                         workspacesViewModel = workspacesViewModel,
-                        onResumeConversation = { convId ->
-                            chatViewModel.resumeConversation(convId)
+                        onResumeConversation = { convId, engine ->
+                            chatViewModel.resumeConversation(convId, engine)
                             onSelectTab(AppTab.CHAT)
                         },
                         onStartNewChat = {

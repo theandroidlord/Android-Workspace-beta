@@ -162,6 +162,7 @@ import com.androidworkspace.model.WorkspaceFolder
 import com.androidworkspace.model.WorkspaceSearchResult
 import com.androidworkspace.model.WorkspaceTreeNode
 import com.androidworkspace.service.CodeSymbol
+import com.androidworkspace.service.EngineType
 import com.androidworkspace.service.FileOpener
 import com.androidworkspace.service.SafUriUtils
 import com.androidworkspace.ui.chat.MarkdownContent
@@ -179,7 +180,7 @@ import java.util.Locale
 @Composable
 fun WorkspacesScreen(
     workspacesViewModel: WorkspacesViewModel,
-    onResumeConversation: (conversationId: String) -> Unit,
+    onResumeConversation: (conversationId: String, engine: EngineType) -> Unit,
     onStartNewChat: () -> Unit,
     modifier: Modifier = Modifier,
     isDrawerOpen: Boolean = false,
@@ -582,7 +583,7 @@ fun WorkspacesScreen(
                     }
                 }
             } else {
-                items(conversations, key = { it.id }) { conv ->
+                items(conversations, key = { "${it.engine.id}:${it.id}" }) { conv ->
                     ConversationCard(
                         modifier = Modifier
                             .padding(vertical = 2.dp)
@@ -592,9 +593,9 @@ fun WorkspacesScreen(
                                 placementSpec = AgyMotion.spatialDefaultSpec(wsListReducedMotion)
                             ),
                         conversation = conv,
-                        onResume = { onResumeConversation(conv.id) },
+                        onResume = { onResumeConversation(conv.id, conv.engine) },
                         onShare = {
-                            workspacesViewModel.exportConversation(conv.id) { markdown ->
+                            workspacesViewModel.exportConversation(conv.id, conv.engine) { markdown ->
                                 val sendIntent = Intent().apply {
                                     action = Intent.ACTION_SEND
                                     putExtra(Intent.EXTRA_TEXT, markdown)
@@ -1260,7 +1261,7 @@ fun WorkspacesScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        workspacesViewModel.deleteConversation(convTarget.id)
+                        workspacesViewModel.deleteConversation(convTarget.id, convTarget.engine)
                         conversationToDeleteId = null
                     },
                     colors = ButtonDefaults.buttonColors(
@@ -3658,13 +3659,42 @@ fun ConversationCard(
                 )
             },
             supportingContent = {
-                Column {
-                    Text(
-                        text = "${conversation.turnCount} turns • ID: ${conversation.id.take(8)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = MonospaceFontFamily,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val badgeContainer = when (conversation.engine) {
+                            EngineType.AGY -> MaterialTheme.colorScheme.primaryContainer
+                            EngineType.OPENCODE -> MaterialTheme.colorScheme.secondaryContainer
+                            EngineType.CODEX -> MaterialTheme.colorScheme.tertiaryContainer
+                        }
+                        val badgeContent = when (conversation.engine) {
+                            EngineType.AGY -> MaterialTheme.colorScheme.onPrimaryContainer
+                            EngineType.OPENCODE -> MaterialTheme.colorScheme.onSecondaryContainer
+                            EngineType.CODEX -> MaterialTheme.colorScheme.onTertiaryContainer
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = badgeContainer
+                        ) {
+                            Text(
+                                text = conversation.engine.displayName,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = badgeContent,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                            )
+                        }
+                        Text(
+                            text = "${conversation.turnCount} turns • ID: ${conversation.id.take(8)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = MonospaceFontFamily,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     if (conversation.relativeTime.isNotBlank()) {
                         Text(
                             text = conversation.relativeTime,

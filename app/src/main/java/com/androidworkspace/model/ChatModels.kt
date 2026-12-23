@@ -118,6 +118,7 @@ data class QueuedPrompt(
     val id: String = UUID.randomUUID().toString(),
     val text: String,
     val attachedImagePaths: List<String> = emptyList(),
+    val attachedFilePaths: List<String> = emptyList(),
     val attachedAudioPath: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val linkedTodoId: String? = null,
