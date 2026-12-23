@@ -1287,7 +1287,7 @@ class StreamJsonManager private constructor(
                 logOutboundAttachments(
                     engine = "AGY",
                     rawPrompt = prompt,
-                    workspacePath = activeWorkspace ?: appSettings.activeWorkspace.value,
+                    workspacePath = activeWorkspace ?: AppSettings.getInstance(context).activeWorkspace.value,
                     expandedPrompt = cliPrompt
                 )
                 val payload = JSONObject().apply {
@@ -1723,7 +1723,7 @@ class StreamJsonManager private constructor(
                 logOutboundAttachments(
                     engine = if (_isRemoteAgentSession.value) "AGY-REMOTE" else "AGY-VOICE",
                     rawPrompt = prompt,
-                    workspacePath = activeWorkspace ?: appSettings.activeWorkspace.value,
+                    workspacePath = activeWorkspace ?: AppSettings.getInstance(context).activeWorkspace.value,
                     expandedPrompt = cliPrompt
                 )
                 if (_isRemoteAgentSession.value) {
