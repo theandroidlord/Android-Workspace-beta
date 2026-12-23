@@ -580,4 +580,23 @@ class AttachmentHelpersTest {
         assertEquals("jpg", invalid.detectedExt)
         assertTrue("Expected eof-in-sos diagnostic, got: ${invalid.reason}", invalid.reason.contains("eof-in-sos"))
     }
+
+    @Test
+    fun testExtractPickerMediaId_andRecoverablePartialError() {
+        assertEquals(
+            "26103",
+            AttachmentHelpers.extractPickerMediaId("content://media/picker/0/com.android.providers.media.photopicker/media/26103")
+        )
+        assertEquals(
+            "4137",
+            AttachmentHelpers.extractPickerMediaId("content://media/picker/0/com.android.providers.media.photopicker/media/4137?param=1")
+        )
+        assertNull(AttachmentHelpers.extractPickerMediaId("content://media/external/images/media/26103"))
+        assertNull(AttachmentHelpers.extractPickerMediaId("content://media/picker/0/com.android.providers.media.photopicker/media/abc"))
+        assertNull(AttachmentHelpers.extractPickerMediaId("content://com.android.providers.media.documents/document/image%3A26103"))
+
+        assertTrue(AttachmentHelpers.isRecoverablePartialError(android.graphics.ImageDecoder.DecodeException.SOURCE_INCOMPLETE))
+        assertFalse(AttachmentHelpers.isRecoverablePartialError(android.graphics.ImageDecoder.DecodeException.SOURCE_MALFORMED_DATA))
+        assertFalse(AttachmentHelpers.isRecoverablePartialError(android.graphics.ImageDecoder.DecodeException.SOURCE_EXCEPTION))
+    }
 }

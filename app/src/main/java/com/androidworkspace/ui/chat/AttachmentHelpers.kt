@@ -7,11 +7,13 @@ import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import com.androidworkspace.service.ChatLogger
 import com.androidworkspace.service.LogLevel
 import java.io.BufferedOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.RandomAccessFile
@@ -1114,22 +1116,50 @@ object AttachmentHelpers {
                         }
                         is ImageValidationResult.Invalid -> {
                             val srcExt = validation.detectedExt
-                            var recoverNote = "skipped (unrecognized)"
-                            if (!srcExt.isNullOrBlank() && srcExt != "svg") {
-                                val recovery = tryRecoverWithStrictDecoder(
-                                    sourceFile = tempFile,
+                            val pickerBytes = tempFile.length()
+                            var directNote = "not-checked"
+                            if (attempt == 0) {
+                                val directResult = tryCopyFromDirectMediaStoreFile(
+                                    context = context,
+                                    uri = uri,
+                                    pickerBytes = pickerBytes,
                                     attachmentsDir = attachmentsDir,
                                     displayName = displayName,
-                                    sourceExt = srcExt
+                                    maxBytes = maxBytes
                                 )
-                                when (recovery) {
-                                    is DecodeRecoveryResult.Recovered -> {
-                                        val srcBytes = tempFile.length()
+                                when (directResult) {
+                                    is DirectFileFallbackResult.Recovered -> {
                                         tempFile.delete()
                                         val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
                                         logger?.logImageAttachment(
-                                            action = "RECOVER_OK ($kind, re-encoded)",
-                                            details = "path=${recovery.targetFile.absolutePath}\nsrcExt=$srcExt ($srcBytes B) -> ${recovery.outputExt} (${recovery.targetFile.length()} B)\ndimensions=${recovery.width}x${recovery.height}\norigFail=${validation.reason}\nattempts=${attempt + 1}, elapsedMs=$elapsedMs",
+                                            action = "DIRECT_FILE_RECOVER_OK ($kind)",
+                                            details = "path=${directResult.targetFile.absolutePath}\ndiskPath=${directResult.diskPath}\npickerBytes=$pickerBytes, diskBytes=${directResult.diskBytes}, finalBytes=${directResult.targetFile.length()}\next=${directResult.outputExt}, transcoded=${directResult.transcoded}\norigFail=${validation.reason}\nattempts=${attempt + 1}, elapsedMs=$elapsedMs",
+                                            level = LogLevel.WARN
+                                        )
+                                        return directResult.targetFile.absolutePath
+                                    }
+                                    is DirectFileFallbackResult.Unavailable -> {
+                                        directNote = directResult.status
+                                    }
+                                }
+                            }
+                            var recoverNote = "skipped (unrecognized)"
+                            if (!srcExt.isNullOrBlank() && srcExt != "svg") {
+                                val allowPartialTail = attempt >= 1
+                                val recovery = tryRecoverWithDecoder(
+                                    sourceFile = tempFile,
+                                    attachmentsDir = attachmentsDir,
+                                    displayName = displayName,
+                                    sourceExt = srcExt,
+                                    allowPartialIncomplete = allowPartialTail
+                                )
+                                when (recovery) {
+                                    is DecodeRecoveryResult.Recovered -> {
+                                        tempFile.delete()
+                                        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+                                        logger?.logImageAttachment(
+                                            action = if (recovery.partial) "RECOVER_OK ($kind, partial-tail)" else "RECOVER_OK ($kind, re-encoded)",
+                                            details = "path=${recovery.targetFile.absolutePath}\ndecoder=${recovery.decoderName}\nsrcExt=$srcExt ($pickerBytes B) -> ${recovery.outputExt} (${recovery.targetFile.length()} B)\ndimensions=${recovery.width}x${recovery.height}\norigFail=${validation.reason}\ndirectCheck=$directNote\nattempts=${attempt + 1}, elapsedMs=$elapsedMs",
                                             level = LogLevel.WARN
                                         )
                                         return recovery.targetFile.absolutePath
@@ -1142,7 +1172,7 @@ object AttachmentHelpers {
                             val tailInfo = readDiagnosticTailInfo(tempFile)
                             logger?.logImageAttachment(
                                 action = "VALIDATE_FAIL",
-                                details = "attempt=${attempt + 1}/$MAX_COPY_ATTEMPTS\nmethod=$openMethod\nreason=${validation.reason}\nbytes=${tempFile.length()}, expectedLength=$expectedLength, queriedSize=$queriedSize\ntrailingZeros=${tailInfo.trailingZeros}, lastNonZeroOffset=${tailInfo.lastNonZeroOffset}\nheadHex=${tailInfo.headHex}\nlastNonZeroTailHex=${tailInfo.lastNonZeroTailHex}\ntailHex=${tailInfo.tailHex}\ndecodeCheck=$recoverNote\nmimeType=${mimeType ?: "null"}\nuri=$uri",
+                                details = "attempt=${attempt + 1}/$MAX_COPY_ATTEMPTS\nmethod=$openMethod\nreason=${validation.reason}\nbytes=$pickerBytes, expectedLength=$expectedLength, queriedSize=$queriedSize\ntrailingZeros=${tailInfo.trailingZeros}, lastNonZeroOffset=${tailInfo.lastNonZeroOffset}\nheadHex=${tailInfo.headHex}\nlastNonZeroTailHex=${tailInfo.lastNonZeroTailHex}\ntailHex=${tailInfo.tailHex}\ndirectCheck=$directNote\ndecodeCheck=$recoverNote\nmimeType=${mimeType ?: "null"}\nuri=$uri",
                                 level = LogLevel.WARN
                             )
                             tempFile.delete()
@@ -1246,18 +1276,164 @@ object AttachmentHelpers {
         throw finalErr
     }
 
+    private sealed class DirectFileFallbackResult {
+        data class Recovered(
+            val targetFile: File,
+            val diskPath: String,
+            val diskBytes: Long,
+            val outputExt: String,
+            val transcoded: Boolean
+        ) : DirectFileFallbackResult()
+
+        data class Unavailable(val status: String) : DirectFileFallbackResult()
+    }
+
+    internal fun extractPickerMediaId(uriString: String): String? {
+        val clean = uriString.substringBefore('?').substringBefore('#')
+        val marker = "/media/"
+        val idx = clean.lastIndexOf(marker)
+        if (idx < 0 || !clean.startsWith("content://media/picker/")) return null
+        val tail = clean.substring(idx + marker.length)
+        return tail.takeIf { it.isNotEmpty() && it.all { ch -> ch.isDigit() } }
+    }
+
+    private fun tryCopyFromDirectMediaStoreFile(
+        context: Context,
+        uri: Uri,
+        pickerBytes: Long,
+        attachmentsDir: File,
+        displayName: String?,
+        maxBytes: Long
+    ): DirectFileFallbackResult {
+        val resolver = context.contentResolver
+        var diskPath: String? = null
+        val mediaId = extractPickerMediaId(uri.toString())
+        if (mediaId != null) {
+            diskPath = runCatching {
+                resolver.query(
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    arrayOf(MediaStore.MediaColumns.DATA, MediaStore.MediaColumns.SIZE),
+                    "${MediaStore.MediaColumns._ID} = ?",
+                    arrayOf(mediaId),
+                    null
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idx = cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
+                        if (idx >= 0 && !cursor.isNull(idx)) cursor.getString(idx) else null
+                    } else {
+                        null
+                    }
+                }
+            }.getOrNull()
+        }
+        if (diskPath.isNullOrBlank()) {
+            diskPath = runCatching {
+                resolver.query(
+                    uri,
+                    arrayOf(MediaStore.MediaColumns.DATA),
+                    null,
+                    null,
+                    null
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idx = cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
+                        if (idx >= 0 && !cursor.isNull(idx)) cursor.getString(idx) else null
+                    } else {
+                        null
+                    }
+                }
+            }.getOrNull()
+        }
+        if (diskPath.isNullOrBlank()) {
+            return DirectFileFallbackResult.Unavailable("no-mediastore-path")
+        }
+        val directFile = File(diskPath)
+        if (!directFile.exists() || !directFile.isFile || !directFile.canRead()) {
+            return DirectFileFallbackResult.Unavailable(
+                "unreadable(path=${directFile.name}, exists=${directFile.exists()}, canRead=${directFile.canRead()})"
+            )
+        }
+        val diskBytes = directFile.length()
+        if (diskBytes <= 0L || diskBytes > maxBytes) {
+            return DirectFileFallbackResult.Unavailable("invalid-disk-size($diskBytes)")
+        }
+        val validation = validateImageFile(directFile)
+        if (validation !is ImageValidationResult.Valid) {
+            val reason = (validation as? ImageValidationResult.Invalid)?.reason ?: "invalid"
+            return DirectFileFallbackResult.Unavailable("disk-also-invalid(diskBytes=$diskBytes, pickerBytes=$pickerBytes, reason=$reason)")
+        }
+        val detectedExt = validation.detectedExt
+        val effectiveMimeType = if (!detectedExt.isNullOrBlank()) "image/$detectedExt" else "image/jpeg"
+        val shouldTranscode = shouldTranscodeImageToJpeg(detectedExt)
+        val tempCopy = File(attachmentsDir, ".staging_direct_${UUID.randomUUID().toString().replace("-", "").take(12)}.tmp")
+        return try {
+            val copied = copyStreamToTempFile(
+                inputStream = FileInputStream(directFile),
+                tempFile = tempCopy,
+                isImage = true,
+                expectedLength = diskBytes,
+                maxBytes = maxBytes
+            )
+            if (validateImageFile(tempCopy) !is ImageValidationResult.Valid) {
+                tempCopy.delete()
+                return DirectFileFallbackResult.Unavailable("direct-copy-validate-failed")
+            }
+            if (shouldTranscode) {
+                val targetFile = resolveUniqueAttachmentFile(
+                    attachmentsDir = attachmentsDir,
+                    isImage = true,
+                    displayName = displayName,
+                    mimeType = "image/jpeg"
+                )
+                if (transcodeImageFileToJpeg(tempCopy, targetFile)) {
+                    tempCopy.delete()
+                    return DirectFileFallbackResult.Recovered(
+                        targetFile = targetFile,
+                        diskPath = diskPath,
+                        diskBytes = diskBytes,
+                        outputExt = "jpg",
+                        transcoded = true
+                    )
+                }
+            }
+            val targetFile = resolveUniqueAttachmentFile(
+                attachmentsDir = attachmentsDir,
+                isImage = true,
+                displayName = displayName,
+                mimeType = effectiveMimeType
+            )
+            commitTempFile(tempCopy, targetFile, copied)
+            DirectFileFallbackResult.Recovered(
+                targetFile = targetFile,
+                diskPath = diskPath,
+                diskBytes = diskBytes,
+                outputExt = detectedExt ?: "jpg",
+                transcoded = false
+            )
+        } catch (e: Throwable) {
+            tempCopy.delete()
+            DirectFileFallbackResult.Unavailable("direct-copy-error(${e.javaClass.simpleName}: ${e.message})")
+        }
+    }
+
     private sealed class DecodeRecoveryResult {
         data class Recovered(
             val targetFile: File,
             val outputExt: String,
             val width: Int,
-            val height: Int
+            val height: Int,
+            val partial: Boolean,
+            val decoderName: String
         ) : DecodeRecoveryResult()
 
         data class Failed(
             val bounds: String,
             val status: String
         ) : DecodeRecoveryResult()
+    }
+
+    internal fun isRecoverablePartialError(errorCode: Int): Boolean {
+        return errorCode == ImageDecoder.DecodeException.SOURCE_INCOMPLETE
     }
 
     private fun decodeErrorName(errorCode: Int): String = when (errorCode) {
@@ -1267,49 +1443,102 @@ object AttachmentHelpers {
         else -> "ERROR_$errorCode"
     }
 
-    private fun tryRecoverWithStrictDecoder(
+    private fun tryRecoverWithDecoder(
         sourceFile: File,
         attachmentsDir: File,
         displayName: String?,
-        sourceExt: String
+        sourceExt: String,
+        allowPartialIncomplete: Boolean
     ): DecodeRecoveryResult {
         val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         runCatching { BitmapFactory.decodeFile(sourceFile.absolutePath, boundsOpts) }
         val bounds = "${boundsOpts.outWidth}x${boundsOpts.outHeight} (${boundsOpts.outMimeType ?: "null"})"
 
-        var partialError: ImageDecoder.DecodeException? = null
-        val decoded: Bitmap = try {
+        // Pass 1: strict complete decode (no partial/incomplete frame accepted).
+        var strictPartial: ImageDecoder.DecodeException? = null
+        var sawSourceIncomplete = false
+        var lastErrorStatus: String
+        var decoded: Bitmap? = null
+        var decoderName = "strict-ImageDecoder"
+        var isPartial = false
+        try {
             val source = ImageDecoder.createSource(sourceFile)
-            ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
+            decoded = ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                 decoder.setOnPartialImageListener { ex ->
-                    partialError = ex
+                    strictPartial = ex
                     false
                 }
             }
+            val partial = strictPartial
+            if (partial != null) {
+                sawSourceIncomplete = isRecoverablePartialError(partial.error)
+                lastErrorStatus = "partial(${decodeErrorName(partial.error)}): ${partial.message}"
+                decoded?.recycle()
+                decoded = null
+            } else {
+                lastErrorStatus = "ok"
+            }
         } catch (e: ImageDecoder.DecodeException) {
-            return DecodeRecoveryResult.Failed(
-                bounds = bounds,
-                status = "DecodeException(${decodeErrorName(e.error)}): ${e.message}"
-            )
+            sawSourceIncomplete = isRecoverablePartialError(e.error)
+            lastErrorStatus = "DecodeException(${decodeErrorName(e.error)}): ${e.message}"
         } catch (e: Throwable) {
-            return DecodeRecoveryResult.Failed(
-                bounds = bounds,
-                status = "${e.javaClass.simpleName}: ${e.message}"
-            )
+            lastErrorStatus = "${e.javaClass.simpleName}: ${e.message}"
         }
 
-        val partial = partialError
-        if (partial != null) {
-            decoded.recycle()
-            return DecodeRecoveryResult.Failed(
-                bounds = bounds,
-                status = "partial(${decodeErrorName(partial.error)}): ${partial.message}"
-            )
+        // Pass 2: if the image failed strictly with SOURCE_INCOMPLETE (e.g. truncated tail/EOI/IEND
+        // from Xiaomi HyperOS screenshots) and PFD already failed too, allow partial-tail decode
+        // and re-encode into a valid, complete container.
+        if (decoded == null && allowPartialIncomplete && sawSourceIncomplete &&
+            boundsOpts.outWidth > 0 && boundsOpts.outHeight > 0
+        ) {
+            var acceptedPartial = false
+            try {
+                val source = ImageDecoder.createSource(sourceFile)
+                val bm = ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    decoder.setOnPartialImageListener { ex ->
+                        val allow = isRecoverablePartialError(ex.error)
+                        if (allow) acceptedPartial = true
+                        allow
+                    }
+                }
+                if (bm.width > 0 && bm.height > 0) {
+                    decoded = bm
+                    isPartial = acceptedPartial || sawSourceIncomplete
+                    decoderName = "partial-ImageDecoder"
+                    lastErrorStatus = "ok"
+                } else {
+                    bm.recycle()
+                }
+            } catch (e: ImageDecoder.DecodeException) {
+                lastErrorStatus = "PartialDecodeException(${decodeErrorName(e.error)}): ${e.message}"
+            } catch (e: Throwable) {
+                lastErrorStatus = "Partial${e.javaClass.simpleName}: ${e.message}"
+            }
+
+            if (decoded == null) {
+                val fallbackBm = runCatching {
+                    val opts = BitmapFactory.Options().apply {
+                        inPreferredConfig = Bitmap.Config.ARGB_8888
+                    }
+                    BitmapFactory.decodeFile(sourceFile.absolutePath, opts)
+                }.getOrNull()
+                if (fallbackBm != null && fallbackBm.width > 0 && fallbackBm.height > 0) {
+                    decoded = fallbackBm
+                    isPartial = true
+                    decoderName = "BitmapFactory-incomplete-fallback"
+                    lastErrorStatus = "ok"
+                } else {
+                    fallbackBm?.recycle()
+                }
+            }
         }
-        if (decoded.width <= 0 || decoded.height <= 0) {
-            val dims = "${decoded.width}x${decoded.height}"
-            decoded.recycle()
+
+        val finalBitmap = decoded ?: return DecodeRecoveryResult.Failed(bounds = bounds, status = lastErrorStatus)
+        if (finalBitmap.width <= 0 || finalBitmap.height <= 0) {
+            val dims = "${finalBitmap.width}x${finalBitmap.height}"
+            finalBitmap.recycle()
             return DecodeRecoveryResult.Failed(bounds = bounds, status = "empty-bitmap($dims)")
         }
 
@@ -1323,12 +1552,12 @@ object AttachmentHelpers {
             displayName = displayName,
             mimeType = outputMime
         )
-        val width = decoded.width
-        val height = decoded.height
+        val width = finalBitmap.width
+        val height = finalBitmap.height
         return try {
             val ok = FileOutputStream(targetFile).use { fos ->
                 BufferedOutputStream(fos, COPY_BUFFER_BYTES).use { bos ->
-                    val compressed = decoded.compress(format, quality, bos)
+                    val compressed = finalBitmap.compress(format, quality, bos)
                     bos.flush()
                     fos.flush()
                     runCatching { fos.fd.sync() }
@@ -1346,14 +1575,16 @@ object AttachmentHelpers {
                     targetFile = targetFile,
                     outputExt = outputExt,
                     width = width,
-                    height = height
+                    height = height,
+                    partial = isPartial,
+                    decoderName = decoderName
                 )
             }
         } catch (e: Throwable) {
             targetFile.delete()
             DecodeRecoveryResult.Failed(bounds = bounds, status = "re-encode-${e.javaClass.simpleName}: ${e.message}")
         } finally {
-            decoded.recycle()
+            finalBitmap.recycle()
         }
     }
 
