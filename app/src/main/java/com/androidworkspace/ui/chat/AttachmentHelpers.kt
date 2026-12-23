@@ -8,6 +8,8 @@ import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
+import com.androidworkspace.service.ChatLogger
+import com.androidworkspace.service.LogLevel
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -234,13 +236,7 @@ object AttachmentHelpers {
         return parts.joinToString("\n")
     }
 
-    /**
-     * Expands embedded attachment markers into an explicit multi-file instruction block
-     * for text-only CLI transports (`stream-json`, `opencode`, `codex`) so the agent reliably
-     * inspects every attached image and file using its file-reading tool (`view_file`).
-     * Keeps the original prompt text intact for UI rendering and history persistence.
-     */
-    fun formatLlmPromptWithAttachments(rawPrompt: String): String {
+    fun extractAttachmentPaths(rawPrompt: String): Pair<List<String>, List<String>> {
         val imagePaths = ATTACHED_IMAGE_LINE_REGEX.findAll(rawPrompt)
             .map { it.groupValues[1].trim() }
             .filter { it.isNotEmpty() }
@@ -251,6 +247,17 @@ object AttachmentHelpers {
             .filter { it.isNotEmpty() }
             .distinct()
             .toList()
+        return imagePaths to filePaths
+    }
+
+    /**
+     * Expands embedded attachment markers into an explicit multi-file instruction block
+     * for text-only CLI transports (`stream-json`, `opencode`, `codex`) so the agent reliably
+     * inspects every attached image and file using its file-reading tool (`view_file`).
+     * Keeps the original prompt text intact for UI rendering and history persistence.
+     */
+    fun formatLlmPromptWithAttachments(rawPrompt: String): String {
+        val (imagePaths, filePaths) = extractAttachmentPaths(rawPrompt)
         if (imagePaths.isEmpty() && filePaths.isEmpty()) {
             return rawPrompt
         }
@@ -776,6 +783,24 @@ object AttachmentHelpers {
         }
     }
 
+    private fun readEdgeHex(file: File, edgeBytes: Int = 16): Pair<String, String> {
+        return runCatching {
+            val len = file.length()
+            if (!file.exists() || len <= 0L) return "" to ""
+            RandomAccessFile(file, "r").use { raf ->
+                val headLen = minOf(len, edgeBytes.toLong()).toInt()
+                val head = ByteArray(headLen)
+                raf.readFully(head)
+                val tailLen = minOf(len, edgeBytes.toLong()).toInt()
+                val tail = ByteArray(tailLen)
+                raf.seek(len - tailLen)
+                raf.readFully(tail)
+                val hex = { arr: ByteArray -> arr.joinToString("") { "%02x".format(it) } }
+                hex(head) to hex(tail)
+            }
+        }.getOrDefault("" to "")
+    }
+
     fun copyUriToAttachmentFile(
         context: Context,
         uri: Uri,
@@ -783,15 +808,26 @@ object AttachmentHelpers {
         attachmentsDir: File = File(context.filesDir, "home/attachments"),
         maxBytes: Long = MAX_ATTACHMENT_FILE_BYTES
     ): String {
-        if (!attachmentsDir.exists()) {
+        val startNs = System.nanoTime()
+        val logger = runCatching { ChatLogger.getInstance(context) }.getOrNull()
+        val kind = if (isImage) "image" else "file"
+        val dirCreated = if (!attachmentsDir.exists()) {
             attachmentsDir.mkdirs()
+        } else {
+            true
         }
         val resolver = context.contentResolver
         val mimeType = runCatching { resolver.getType(uri) }.getOrNull()
         val displayName = queryDisplayName(context, uri)
         val queriedSize = querySize(context, uri)
+        logger?.logImageAttachment(
+            action = "COPY_START ($kind)",
+            details = "uri=$uri\ndisplayName=${displayName ?: "null"}\nmimeType=${mimeType ?: "null"}\nqueriedSize=$queriedSize\ndestDir=${attachmentsDir.absolutePath} (ready=$dirCreated)"
+        )
         if (queriedSize > maxBytes) {
-            throw IllegalStateException("File exceeds ${maxBytes / (1024 * 1024)} MB limit")
+            val msg = "File exceeds ${maxBytes / (1024 * 1024)} MB limit"
+            logger?.logImageAttachment("COPY_FAILED ($kind)", "uri=$uri\nreason=$msg (queriedSize=$queriedSize)", LogLevel.ERROR)
+            throw IllegalStateException(msg)
         }
 
         var lastError: Exception? = null
@@ -811,6 +847,7 @@ object AttachmentHelpers {
             // bypass transient MediaProvider/PhotoPicker AssetFileDescriptor length quirks
             // (note: ContentResolver.openInputStream delegates to openAssetFileDescriptor on AOSP).
             val preferOpenFileDescriptor = attempt == 1
+            var openMethod = "unknown"
             var afd: AssetFileDescriptor? = null
             var pfd: ParcelFileDescriptor? = null
             var fdOwnedByStream = false
@@ -824,10 +861,12 @@ object AttachmentHelpers {
                         throw IllegalStateException("File exceeds ${maxBytes / (1024 * 1024)} MB limit")
                     }
                     if (pfd != null) {
+                        openMethod = "ParcelFileDescriptor"
                         fdLength = statSize
                         fdOwnedByStream = true
                         inputStream = ParcelFileDescriptor.AutoCloseInputStream(pfd)
                     } else {
+                        openMethod = "InputStream(fallbackFromPFD)"
                         fdLength = -1L
                         inputStream = resolver.openInputStream(uri)
                             ?: throw IllegalStateException("Unable to open selected attachment")
@@ -840,11 +879,13 @@ object AttachmentHelpers {
                     }
                     val created = afd?.createInputStream()
                     if (created != null) {
+                        openMethod = "AssetFileDescriptor"
                         fdOwnedByStream = true
                         inputStream = created
                     } else {
                         runCatching { afd?.close() }
                         afd = null
+                        openMethod = "InputStream(fallbackFromAFD)"
                         inputStream = resolver.openInputStream(uri)
                             ?: throw IllegalStateException("Unable to open selected attachment")
                     }
@@ -866,11 +907,27 @@ object AttachmentHelpers {
                     expectedLength = expectedLength,
                     maxBytes = maxBytes
                 )
+                logger?.logImageAttachment(
+                    action = "COPY_ATTEMPT ${attempt + 1}/$MAX_COPY_ATTEMPTS ($kind)",
+                    details = "method=$openMethod\nfdLength=$fdLength\nexpectedLength=$expectedLength\ncopiedBytes=$copiedBytes\ntempSize=${tempFile.length()}"
+                )
 
                 val detectedExt = if (isImage) {
                     when (val validation = validateImageFile(tempFile)) {
-                        is ImageValidationResult.Valid -> validation.detectedExt
+                        is ImageValidationResult.Valid -> {
+                            logger?.logImageAttachment(
+                                action = "VALIDATE_OK",
+                                details = "detectedExt=${validation.detectedExt ?: "unknown"}, cliNative=${isCliNativeImageExtension(validation.detectedExt)}, transcode=${shouldTranscodeImageToJpeg(validation.detectedExt)}\nbytes=${tempFile.length()}\nname=${displayName ?: uri.lastPathSegment}"
+                            )
+                            validation.detectedExt
+                        }
                         is ImageValidationResult.Invalid -> {
+                            val (headHex, tailHex) = readEdgeHex(tempFile)
+                            logger?.logImageAttachment(
+                                action = "VALIDATE_FAIL",
+                                details = "attempt=${attempt + 1}/$MAX_COPY_ATTEMPTS\nmethod=$openMethod\nreason=${validation.reason}\nbytes=${tempFile.length()}, expectedLength=$expectedLength, queriedSize=$queriedSize\nheadHex=$headHex\ntailHex=$tailHex\nmimeType=${mimeType ?: "null"}\nuri=$uri",
+                                level = LogLevel.WARN
+                            )
                             tempFile.delete()
                             throw IllegalStateException("Attached image appears incomplete or corrupted (${validation.reason})")
                         }
@@ -893,11 +950,26 @@ object AttachmentHelpers {
                     mimeType = finalMimeType
                 )
                 if (shouldTranscode) {
+                    logger?.logImageAttachment(
+                        action = "TRANSCODE_START",
+                        details = "from=${detectedExt ?: "unknown"} (${tempFile.length()} bytes) -> ${targetFile.name}"
+                    )
                     val transcoded = transcodeImageFileToJpeg(tempFile, targetFile)
                     if (transcoded) {
+                        val srcBytes = tempFile.length()
                         tempFile.delete()
+                        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+                        logger?.logImageAttachment(
+                            action = "COPY_OK ($kind, transcoded)",
+                            details = "path=${targetFile.absolutePath}\nfromExt=${detectedExt ?: "unknown"} ($srcBytes B) -> jpeg (${targetFile.length()} B)\nexists=${targetFile.exists()}, canRead=${targetFile.canRead()}\nattempts=${attempt + 1}, elapsedMs=$elapsedMs"
+                        )
                         return targetFile.absolutePath
                     }
+                    logger?.logImageAttachment(
+                        action = "TRANSCODE_FALLBACK",
+                        details = "Platform decoder failed for $detectedExt (${tempFile.length()} bytes); keeping original container",
+                        level = LogLevel.WARN
+                    )
                     // Fallback to keeping original validated container if platform decoder unavailable
                     val fallbackTarget = resolveUniqueAttachmentFile(
                         attachmentsDir = attachmentsDir,
@@ -906,18 +978,39 @@ object AttachmentHelpers {
                         mimeType = effectiveMimeType
                     )
                     commitTempFile(tempFile, fallbackTarget, copiedBytes)
+                    val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+                    logger?.logImageAttachment(
+                        action = "COPY_OK ($kind, original)",
+                        details = "path=${fallbackTarget.absolutePath}\nbytes=${fallbackTarget.length()}, exists=${fallbackTarget.exists()}, canRead=${fallbackTarget.canRead()}\nattempts=${attempt + 1}, elapsedMs=$elapsedMs"
+                    )
                     return fallbackTarget.absolutePath
                 }
                 commitTempFile(tempFile, targetFile, copiedBytes)
+                val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+                logger?.logImageAttachment(
+                    action = "COPY_OK ($kind)",
+                    details = "path=${targetFile.absolutePath}\nbytes=${targetFile.length()}, exists=${targetFile.exists()}, canRead=${targetFile.canRead()}\next=${detectedExt ?: "n/a"}, attempts=${attempt + 1}, elapsedMs=$elapsedMs"
+                )
                 return targetFile.absolutePath
             } catch (e: IllegalStateException) {
                 tempFile.delete()
                 if (e.message?.startsWith("File exceeds ") == true) {
+                    logger?.logImageAttachment("COPY_FAILED ($kind)", "uri=$uri\nreason=${e.message}", LogLevel.ERROR)
                     throw e
                 }
+                logger?.logImageAttachment(
+                    action = "RETRY_FAIL ${attempt + 1}/$MAX_COPY_ATTEMPTS ($kind)",
+                    details = "method=$openMethod\nerror=${e.javaClass.simpleName}: ${e.message}\nuri=$uri",
+                    level = LogLevel.WARN
+                )
                 lastError = e
             } catch (e: Exception) {
                 tempFile.delete()
+                logger?.logImageAttachment(
+                    action = "RETRY_FAIL ${attempt + 1}/$MAX_COPY_ATTEMPTS ($kind)",
+                    details = "method=$openMethod\nerror=${e.javaClass.simpleName}: ${e.message}\nuri=$uri",
+                    level = LogLevel.WARN
+                )
                 lastError = e
             } finally {
                 if (!fdOwnedByStream) {
@@ -926,7 +1019,14 @@ object AttachmentHelpers {
                 }
             }
         }
-        throw lastError ?: IllegalStateException("Unable to copy selected attachment")
+        val finalErr = lastError ?: IllegalStateException("Unable to copy selected attachment")
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+        logger?.logImageAttachment(
+            action = "COPY_FAILED ($kind)",
+            details = "uri=$uri\ndisplayName=${displayName ?: "null"}\nattempts=$MAX_COPY_ATTEMPTS\nelapsedMs=$elapsedMs\nerror=${finalErr.javaClass.simpleName}: ${finalErr.message}",
+            level = LogLevel.ERROR
+        )
+        throw finalErr
     }
 
     private fun transcodeImageFileToJpeg(sourceFile: File, targetFile: File): Boolean {

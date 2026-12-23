@@ -23,6 +23,7 @@ import com.androidworkspace.runtime.ProotRunner
 import com.androidworkspace.service.AgySessionService
 import com.androidworkspace.service.AppSettings
 import com.androidworkspace.service.ChatLogger
+import com.androidworkspace.service.LogLevel
 import com.androidworkspace.service.ConversationManager
 import com.androidworkspace.service.EngineType
 import com.androidworkspace.service.SafUriUtils
@@ -857,6 +858,10 @@ class StreamJsonManager private constructor(
             val attachmentsDir = java.io.File(bootstrapper.homeDir, "attachments").apply {
                 if (!exists()) runCatching { mkdirs() }
             }
+            logger.logImageAttachment(
+                action = "ADD_DIR_CONFIG",
+                details = "remote=$currentRemote\naddDir=${if (currentRemote) "(disabled)" else attachmentsDir.absolutePath}\nexists=${attachmentsDir.exists()}\nfileCount=${attachmentsDir.list()?.size ?: 0}"
+            )
             val engineArgs = buildAgyEngineArgs(
                 currentModel = currentModel,
                 currentEffort = currentEffort,
@@ -1279,6 +1284,12 @@ class StreamJsonManager private constructor(
                 // Expand multi-file / multi-image attachment markers into explicit absolute paths
                 // with a view_file directive while keeping ChatMessage.User.content clean for UI/history.
                 val cliPrompt = com.androidworkspace.ui.chat.AttachmentHelpers.formatLlmPromptWithAttachments(prompt)
+                logOutboundAttachments(
+                    engine = "AGY",
+                    rawPrompt = prompt,
+                    workspacePath = activeWorkspace ?: appSettings.activeWorkspace.value,
+                    expandedPrompt = cliPrompt
+                )
                 val payload = JSONObject().apply {
                     put("event", "user")
                     put("message", JSONObject().apply {
@@ -1320,6 +1331,40 @@ class StreamJsonManager private constructor(
             delay(50L)
         }
         throw IllegalStateException("Timed out waiting for agy --remote-agent to become ready")
+    }
+
+    private fun logOutboundAttachments(engine: String, rawPrompt: String, workspacePath: String, expandedPrompt: String? = null) {
+        val (imagePaths, filePaths) = com.androidworkspace.ui.chat.AttachmentHelpers.extractAttachmentPaths(rawPrompt)
+        if (imagePaths.isEmpty() && filePaths.isEmpty()) return
+        val addDirPath = File(bootstrapper.homeDir, "attachments").absolutePath
+        var missingCount = 0
+        val lines = mutableListOf<String>()
+        lines.add("engine=$engine, workspace=$workspacePath, addDir=$addDirPath, images=${imagePaths.size}, files=${filePaths.size}, cliPromptLen=${expandedPrompt?.length ?: rawPrompt.length}")
+        for ((idx, path) in imagePaths.withIndex()) {
+            val f = File(path.removePrefix("file://").trim())
+            val ok = f.exists() && f.isFile && f.canRead() && f.length() > 0L
+            if (!ok) missingCount++
+            val inAddDir = path.startsWith(addDirPath)
+            val inWorkspace = workspacePath.isNotBlank() && path.startsWith(workspacePath)
+            lines.add("img[${idx + 1}]: path=$path (exists=${f.exists()}, size=${f.length()}, canRead=${f.canRead()}, inAddDir=$inAddDir, inWorkspace=$inWorkspace)")
+        }
+        for ((idx, path) in filePaths.withIndex()) {
+            val f = File(path.removePrefix("file://").trim())
+            val ok = f.exists() && f.isFile && f.canRead() && f.length() > 0L
+            if (!ok) missingCount++
+            val inAddDir = path.startsWith(addDirPath)
+            val inWorkspace = workspacePath.isNotBlank() && path.startsWith(workspacePath)
+            lines.add("file[${idx + 1}]: path=$path (exists=${f.exists()}, size=${f.length()}, canRead=${f.canRead()}, inAddDir=$inAddDir, inWorkspace=$inWorkspace)")
+        }
+        if (!expandedPrompt.isNullOrBlank()) {
+            lines.add("cliPromptPreview=${expandedPrompt.take(400)}")
+        }
+        val level = if (missingCount > 0) LogLevel.WARN else LogLevel.INFO
+        logger.logImageAttachment(
+            action = if (missingCount > 0) "PROMPT_SEND_MISSING ($missingCount)" else "PROMPT_SEND",
+            details = lines.joinToString("\n"),
+            level = level
+        )
     }
 
     private fun formatQueuedPromptText(
@@ -1675,6 +1720,12 @@ class StreamJsonManager private constructor(
                 turnStartNs.set(System.nanoTime())
 
                 val cliPrompt = com.androidworkspace.ui.chat.AttachmentHelpers.formatLlmPromptWithAttachments(prompt)
+                logOutboundAttachments(
+                    engine = if (_isRemoteAgentSession.value) "AGY-REMOTE" else "AGY-VOICE",
+                    rawPrompt = prompt,
+                    workspacePath = activeWorkspace ?: appSettings.activeWorkspace.value,
+                    expandedPrompt = cliPrompt
+                )
                 if (_isRemoteAgentSession.value) {
                     val bridge = awaitRemotePtyReady(timeoutMs = 15_000L)
                     _statusText.value = "Thinking..."
@@ -3822,6 +3873,12 @@ class StreamJsonManager private constructor(
                 }
 
                 val cliPrompt = com.androidworkspace.ui.chat.AttachmentHelpers.formatLlmPromptWithAttachments(prompt)
+                logOutboundAttachments(
+                    engine = engine.name,
+                    rawPrompt = prompt,
+                    workspacePath = workingDir.absolutePath,
+                    expandedPrompt = cliPrompt
+                )
                 when (engine) {
                     EngineType.OPENCODE -> {
                         val res = openCodeAdapter.executeTurn(

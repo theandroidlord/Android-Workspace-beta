@@ -254,6 +254,14 @@ class ChatLogger private constructor(private val context: Context) {
         log(LogLevel.DEBUG, "IMG-PARSER", action, details)
     }
 
+    fun logImageAttachment(
+        action: String,
+        details: String,
+        level: LogLevel = LogLevel.INFO
+    ) {
+        log(level, "IMG-ATTACH", action, details)
+    }
+
     fun logSettings(action: String, details: String) {
         log(LogLevel.INFO, "SETTINGS", action, details)
     }

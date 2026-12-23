@@ -95,7 +95,7 @@ fun ChatLoggerSheet(
             "ALL" -> logs
             "STREAM" -> logs.filter { it.tag == "STDOUT" || it.tag == "STDERR" || it.tag == "EVENT" }
             "PROCESS" -> logs.filter { it.tag == "PROCESS" }
-            "IMAGES" -> logs.filter { it.tag == "IMG-PARSER" }
+            "IMAGES" -> logs.filter { it.tag == "IMG-PARSER" || it.tag == "IMG-ATTACH" }
             "SETTINGS" -> logs.filter { it.tag == "SETTINGS" }
             "ERRORS" -> logs.filter { it.level == LogLevel.ERROR || it.level == LogLevel.WARN }
             else -> logs
@@ -410,6 +410,7 @@ private fun LogItemView(entry: LogEntry) {
         "STDERR" -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
         "EVENT" -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
         "IMG-PARSER" -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+        "IMG-ATTACH" -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
         "SETTINGS" -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
         else -> MaterialTheme.colorScheme.surfaceContainerHighest to MaterialTheme.colorScheme.onSurfaceVariant
     }

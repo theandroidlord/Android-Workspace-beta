@@ -278,8 +278,10 @@ import com.androidworkspace.runtime.CodexInstallState
 import com.androidworkspace.runtime.DynamicModelRepository
 import com.androidworkspace.runtime.OpenCodeInstallState
 import com.androidworkspace.service.AppSettings
+import com.androidworkspace.service.ChatLogger
 import com.androidworkspace.service.EngineType
 import com.androidworkspace.service.FileOpener
+import com.androidworkspace.service.LogLevel
 import com.androidworkspace.service.VoiceInputManager
 import com.androidworkspace.service.VoiceRecorder
 import com.androidworkspace.ui.theme.AntigravityLogo
@@ -409,6 +411,7 @@ fun ChatScreen(
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val appSettings = remember { AppSettings.getInstance(context) }
+    val chatLogger = remember(context) { ChatLogger.getInstance(context) }
     val messages by viewModel.messages.collectAsState()
     val timelineItems = remember(messages) {
         messages.clusterAdjacentTools()
@@ -609,6 +612,7 @@ fun ChatScreen(
 
     fun stageAndAttachUris(pickedUris: List<Uri>, isImage: Boolean) {
         if (pickedUris.isEmpty()) return
+        val kind = if (isImage) "image" else "file"
         val maxItems = if (isImage) AttachmentHelpers.MAX_ATTACHED_IMAGES else AttachmentHelpers.MAX_ATTACHED_FILES
         val existingList = if (isImage) attachedImagePaths else attachedFilePaths
         val existingUriKeys = existingList.mapNotNull { attachmentSourceUriByPath[it] }.toSet()
@@ -619,6 +623,11 @@ fun ChatScreen(
                 key !in existingUriKeys && key !in inFlightAttachmentUris
             }
         if (dedupedNewUris.isEmpty()) {
+            chatLogger.logImageAttachment(
+                action = "STAGE_DEDUPED_EMPTY ($kind)",
+                details = "picked=${pickedUris.size}, existing=${existingList.size}, inFlight=${inFlightAttachmentUris.size}",
+                level = LogLevel.WARN
+            )
             showComposerSnackbar(
                 if (pickedUris.size == 1) {
                     if (isImage) "Image is already attached" else "File is already attached"
@@ -635,6 +644,11 @@ fun ChatScreen(
             (maxItems - existingList.size).coerceAtLeast(0)
         }
         if (remainingSlots <= 0) {
+            chatLogger.logImageAttachment(
+                action = "STAGE_LIMIT_REACHED ($kind)",
+                details = "existing=${existingList.size}, max=$maxItems, picked=${pickedUris.size}",
+                level = LogLevel.WARN
+            )
             showComposerSnackbar(
                 if (isImage) "Maximum of $maxItems images attached" else "Maximum of $maxItems files attached"
             )
@@ -643,6 +657,10 @@ fun ChatScreen(
 
         val urisToCopy = dedupedNewUris.take(remainingSlots)
         val skippedForLimit = dedupedNewUris.size - urisToCopy.size
+        chatLogger.logImageAttachment(
+            action = "STAGE_START ($kind)",
+            details = "picked=${pickedUris.size}, deduped=${dedupedNewUris.size}, copying=${urisToCopy.size}, skippedForLimit=$skippedForLimit, existing=${existingList.size}, liveVoice=${liveVoiceState.isActive}\nuris=${urisToCopy.joinToString("\n  ")}"
+        )
         val urisKeys = urisToCopy.map { it.toString() }
         inFlightAttachmentUris.addAll(urisKeys)
         val token = attachmentSessionToken
@@ -656,8 +674,15 @@ fun ChatScreen(
             var firstError: String? = null
             try {
                 attachmentCopyMutex.withLock {
-                    for (pickedUri in urisToCopy) {
-                        if (token != attachmentSessionToken) break
+                    for ((itemIdx, pickedUri) in urisToCopy.withIndex()) {
+                        if (token != attachmentSessionToken) {
+                            chatLogger.logImageAttachment(
+                                action = "STAGE_CANCELLED ($kind)",
+                                details = "token changed before item ${itemIdx + 1}/${urisToCopy.size}",
+                                level = LogLevel.WARN
+                            )
+                            break
+                        }
                         try {
                             val copiedPath = withContext(Dispatchers.IO) {
                                 AttachmentHelpers.copyUriToAttachmentFile(
@@ -667,6 +692,11 @@ fun ChatScreen(
                                 )
                             }
                             if (token != attachmentSessionToken) {
+                                chatLogger.logImageAttachment(
+                                    action = "STAGE_CANCELLED ($kind)",
+                                    details = "token changed after copying item ${itemIdx + 1}/${urisToCopy.size}; deleting $copiedPath",
+                                    level = LogLevel.WARN
+                                )
                                 kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
                                     runCatching { File(copiedPath).delete() }
                                 }
@@ -678,6 +708,11 @@ fun ChatScreen(
                         } catch (e: Exception) {
                             failedCount++
                             if (firstError == null) firstError = e.message
+                            chatLogger.logImageAttachment(
+                                action = "STAGE_ITEM_FAIL ${itemIdx + 1}/${urisToCopy.size} ($kind)",
+                                details = "uri=$pickedUri\nerror=${e.javaClass.simpleName}: ${e.message}",
+                                level = LogLevel.ERROR
+                            )
                         }
                     }
                 }
@@ -689,6 +724,10 @@ fun ChatScreen(
                 if (copiedPairs.isNotEmpty()) {
                     if (liveVoiceState.isActive && isImage) {
                         committed = true
+                        chatLogger.logImageAttachment(
+                            action = "STAGE_COMMIT_LIVE_VOICE ($kind)",
+                            details = "sending=${copiedPairs.size}\npaths=${copiedPairs.joinToString("\n  ") { it.second }}"
+                        )
                         viewModel.sendComposerMessage(
                             text = if (copiedPairs.size == 1) {
                                 "Analyze this attached image"
@@ -727,6 +766,10 @@ fun ChatScreen(
                         } else {
                             attachedFilePaths = merged
                         }
+                        chatLogger.logImageAttachment(
+                            action = "STAGE_COMMIT ($kind)",
+                            details = "copied=${copiedPairs.size}, dropped=${droppedPaths.size}, failed=$failedCount, totalAttached=${merged.size}\npaths=${merged.joinToString("\n  ")}"
+                        )
                         if (skippedForLimit > 0 || droppedPaths.isNotEmpty()) {
                             showComposerSnackbar(
                                 if (isImage) {
@@ -746,6 +789,11 @@ fun ChatScreen(
             } finally {
                 if (!committed && copiedPairs.isNotEmpty()) {
                     val toDelete = copiedPairs.map { it.second }
+                    chatLogger.logImageAttachment(
+                        action = "STAGE_CLEANUP_UNCOMMITTED ($kind)",
+                        details = "deleting=${toDelete.size} uncommitted file(s)",
+                        level = LogLevel.WARN
+                    )
                     kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
                         toDelete.forEach { runCatching { File(it).delete() } }
                     }
@@ -764,6 +812,12 @@ fun ChatScreen(
 
     fun clearAllDraftAttachments() {
         val toDelete = attachedImagePaths + attachedFilePaths
+        if (toDelete.isNotEmpty()) {
+            chatLogger.logImageAttachment(
+                action = "CLEAR_DRAFT",
+                details = "deleting=${toDelete.size} (images=${attachedImagePaths.size}, files=${attachedFilePaths.size})"
+            )
+        }
         attachmentSessionToken++
         attachedImagePaths = emptyList()
         attachedFilePaths = emptyList()
@@ -783,6 +837,7 @@ fun ChatScreen(
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
+        chatLogger.logImageAttachment("PICKER_SINGLE_IMAGE", "returned=${uri != null}${uri?.let { "\nuri=$it" }.orEmpty()}")
         uri?.let { stageAndAttachUris(listOf(it), isImage = true) }
     }
 
@@ -791,6 +846,10 @@ fun ChatScreen(
             ActivityResultContracts.PickMultipleVisualMedia(AttachmentHelpers.MAX_ATTACHED_IMAGES)
         }
     ) { uris: List<Uri> ->
+        chatLogger.logImageAttachment(
+            "PICKER_MULTI_IMAGE",
+            "count=${uris.size}${if (uris.isNotEmpty()) "\n" + uris.joinToString("\n") else ""}"
+        )
         if (uris.isNotEmpty()) {
             stageAndAttachUris(uris, isImage = true)
         }
@@ -799,6 +858,10 @@ fun ChatScreen(
     val multiDocumentPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris: List<Uri> ->
+        chatLogger.logImageAttachment(
+            "PICKER_MULTI_FILE",
+            "count=${uris.size}${if (uris.isNotEmpty()) "\n" + uris.joinToString("\n") else ""}"
+        )
         if (uris.isNotEmpty()) {
             stageAndAttachUris(uris, isImage = false)
         }
@@ -824,16 +887,26 @@ fun ChatScreen(
                         maxCount = AttachmentHelpers.MAX_ATTACHED_IMAGES
                     )
                     attachedImagePaths = merged
+                    chatLogger.logImageAttachment(
+                        action = "CAMERA_OK",
+                        details = "path=$path\nbytes=${file.length()}\ntotalAttached=${merged.size}"
+                    )
                     if (path !in merged) {
                         withContext(Dispatchers.IO) { runCatching { file.delete() } }
                         showComposerSnackbar("Maximum of ${AttachmentHelpers.MAX_ATTACHED_IMAGES} images attached")
                     }
                 } else {
+                    chatLogger.logImageAttachment(
+                        action = "CAMERA_INVALID",
+                        details = "path=$path\nexists=${file.exists()}\nbytes=${file.length()}",
+                        level = LogLevel.WARN
+                    )
                     withContext(Dispatchers.IO) { runCatching { file.delete() } }
                     showComposerSnackbar("Captured photo was empty or invalid")
                 }
             }
         } else {
+            chatLogger.logImageAttachment("CAMERA_CANCELLED", "deleting=$path", LogLevel.WARN)
             scope.launch(Dispatchers.IO) { runCatching { File(path).delete() } }
         }
     }
@@ -853,9 +926,11 @@ fun ChatScreen(
             pendingCameraPhotoPath = photoFile.absolutePath
             val authority = "${context.packageName}.fileprovider"
             val photoUri = FileProvider.getUriForFile(context, authority, photoFile)
+            chatLogger.logImageAttachment("CAMERA_LAUNCH", "target=${photoFile.absolutePath}\nuri=$photoUri")
             takePictureLauncher.launch(photoUri)
         }.onFailure { err ->
             pendingCameraPhotoPath = null
+            chatLogger.logImageAttachment("CAMERA_LAUNCH_FAIL", "error=${err.javaClass.simpleName}: ${err.message}", LogLevel.ERROR)
             showComposerSnackbar("Unable to launch camera: ${err.message ?: "unknown error"}")
         }
     }
@@ -2911,8 +2986,18 @@ fun ChatScreen(
                     }
                     val bodyWithQuote = (quotedPrefix + trimmed).trim()
                     if (activeAttachmentCopies > 0) {
+                        chatLogger.logImageAttachment(
+                            action = "COMPOSER_BLOCKED_COPYING",
+                            details = "activeCopies=$activeAttachmentCopies, pendingItems=$pendingAttachmentItemsCount, images=${imagesToSend.size}, files=${filesToSend.size}",
+                            level = LogLevel.WARN
+                        )
                         showComposerSnackbar("Please wait for attachments to finish loading")
                     } else if (isRemoteAgentSession && hasMedia) {
+                        chatLogger.logImageAttachment(
+                            action = "COMPOSER_BLOCKED_REMOTE",
+                            details = "images=${imagesToSend.size}, files=${filesToSend.size}",
+                            level = LogLevel.WARN
+                        )
                         showComposerSnackbar(
                             message = "File and image attachments aren't supported in Remote VM sessions yet. Switch to Local or clear attachments.",
                             actionLabel = "Clear"
@@ -2920,6 +3005,20 @@ fun ChatScreen(
                             clearAllDraftAttachments()
                         }
                     } else if (bodyWithQuote.isNotEmpty() || hasMedia) {
+                        if (hasMedia) {
+                            val summary = buildList {
+                                add("engine=${selectedEngine.name}, remote=$isRemoteAgentSession, isGenerating=$isGenerating, images=${imagesToSend.size}, files=${filesToSend.size}")
+                                imagesToSend.forEachIndexed { idx, p ->
+                                    val f = File(p)
+                                    add("img[${idx + 1}]: path=$p (exists=${f.exists()}, size=${f.length()}, canRead=${f.canRead()})")
+                                }
+                                filesToSend.forEachIndexed { idx, p ->
+                                    val f = File(p)
+                                    add("file[${idx + 1}]: path=$p (exists=${f.exists()}, size=${f.length()}, canRead=${f.canRead()})")
+                                }
+                            }.joinToString("\n")
+                            chatLogger.logImageAttachment("COMPOSER_SUBMIT", summary)
+                        }
                         cancelOrClearVoice()
                         inputText = TextFieldValue("")
                         attachmentSessionToken++
