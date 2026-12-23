@@ -29,6 +29,7 @@ object AttachmentHelpers {
     private const val MAX_NORMAL_TRAILING_ZEROS = 16
     private const val MAX_JPEG_TRAILING_ZEROS = 256
     private const val MAX_BMFF_BOXES = 1024
+    private const val MAX_PNG_CHUNKS = 100_000
     private val RETRY_BACKOFF_MS = longArrayOf(0L, 150L, 350L)
 
     private val PNG_SIGNATURE = byteArrayOf(
@@ -45,7 +46,7 @@ object AttachmentHelpers {
 
     sealed class ImageValidationResult {
         data class Valid(val detectedExt: String? = null) : ImageValidationResult()
-        data class Invalid(val reason: String) : ImageValidationResult()
+        data class Invalid(val reason: String, val detectedExt: String? = null) : ImageValidationResult()
     }
 
     private val INTERNAL_FILE_PREFIX_REGEX = Regex("""^attached_file_\d+_[a-f0-9]+_(.+)$""", RegexOption.IGNORE_CASE)
@@ -429,7 +430,7 @@ object AttachmentHelpers {
                     "gif" -> validateGifTail(raf, fileLen)
                     "webp" -> validateWebpContainer(header, fileLen)
                     "bmp" -> validateBmpHeader(header, fileLen)
-                    "tiff" -> if (fileLen >= 8L) ImageValidationResult.Valid("tiff") else ImageValidationResult.Invalid("truncated tiff")
+                    "tiff" -> if (fileLen >= 8L) ImageValidationResult.Valid("tiff") else ImageValidationResult.Invalid("truncated tiff", "tiff")
                     "svg" -> ImageValidationResult.Valid("svg")
                     "heic", "heif", "avif" -> validateBmffBoxes(raf, fileLen, resolvedExt)
                     else -> ImageValidationResult.Valid(resolvedExt)
@@ -517,6 +518,18 @@ object AttachmentHelpers {
         }
     }
 
+    internal data class JpegScanResult(
+        val hasValidEoi: Boolean,
+        val reason: String
+    )
+
+    internal data class PngScanResult(
+        val hasValidIend: Boolean,
+        val hasTrailerAfterIend: Boolean,
+        val hasNonZeroAfterIend: Boolean,
+        val reason: String
+    )
+
     /**
      * Walks JPEG marker segments from SOI (FF D8) per ITU-T T.81, skipping length-prefixed
      * metadata segments (including EXIF thumbnails) and entropy-coded scan data (with FF 00
@@ -526,38 +539,77 @@ object AttachmentHelpers {
      * while still rejecting truncated images even if they embed an EXIF thumbnail.
      */
     internal fun hasCompleteJpegEoi(raf: RandomAccessFile, fileLen: Long): Boolean {
-        if (fileLen < 4L) return false
+        return inspectJpegEoi(raf, fileLen).hasValidEoi
+    }
+
+    internal fun inspectJpegEoi(raf: RandomAccessFile, fileLen: Long): JpegScanResult {
+        if (fileLen < 4L) return JpegScanResult(false, "too-short ($fileLen bytes)")
         val reader = BufferedRafReader(raf, fileLen)
-        if (reader.readByte() != 0xFF || reader.readByte() != 0xD8) return false
+        if (reader.readByte() != 0xFF || reader.readByte() != 0xD8) {
+            return JpegScanResult(false, "missing-SOI")
+        }
         var seenSos = false
+        var sosCount = 0
+        var lastMarker = 0xD8
+        var lastMarkerPos = 0L
         while (reader.position < fileLen) {
-            if (!reader.skipToFf()) return false
+            if (!reader.skipToFf()) {
+                return JpegScanResult(
+                    false,
+                    "${if (seenSos) "eof-in-scan" else "eof-before-sos"} (last=0x%02x@$lastMarkerPos, sos=$sosCount, len=$fileLen)".format(lastMarker)
+                )
+            }
+            val markerPos = reader.position
             var b = reader.readByte()
             while (b == 0xFF) {
                 b = reader.readByte()
             }
-            if (b < 0) return false
+            if (b < 0) {
+                return JpegScanResult(
+                    false,
+                    "eof-at-marker (pos=$markerPos, sos=$sosCount, len=$fileLen)"
+                )
+            }
             if (b == 0x00) continue
-            if (b == 0xD9) return seenSos
+            lastMarker = b
+            lastMarkerPos = markerPos
+            if (b == 0xD9) {
+                return if (seenSos) {
+                    JpegScanResult(true, "ok (eoi@$markerPos, sos=$sosCount, trailer=${(fileLen - reader.position).coerceAtLeast(0L)}B)")
+                } else {
+                    JpegScanResult(false, "eoi-before-sos (pos=$markerPos, len=$fileLen)")
+                }
+            }
             if (b == 0xD8 || b in 0xD0..0xD7 || b == 0x01) continue
             val lenHi = reader.readByte()
             val lenLo = reader.readByte()
-            if (lenHi < 0 || lenLo < 0) return false
+            if (lenHi < 0 || lenLo < 0) {
+                return JpegScanResult(false, "trunc-seg-len (marker=0x%02x@$markerPos, len=$fileLen)".format(b))
+            }
             val segLen = (lenHi shl 8) or lenLo
-            if (segLen < 2) return false
+            if (segLen < 2) {
+                return JpegScanResult(false, "bad-seg-len (marker=0x%02x@$markerPos, segLen=$segLen)".format(b))
+            }
             val nextPos = reader.position + (segLen - 2).toLong()
-            if (nextPos > fileLen) return false
+            if (nextPos > fileLen) {
+                return JpegScanResult(false, "seg-oob (marker=0x%02x@$markerPos, segLen=$segLen, next=$nextPos, len=$fileLen)".format(b))
+            }
             reader.seek(nextPos)
             if (b == 0xDA) {
                 seenSos = true
+                sosCount++
                 while (reader.position < fileLen) {
-                    if (!reader.skipToFf()) return false
+                    if (!reader.skipToFf()) {
+                        return JpegScanResult(false, "eof-in-sos (sos=$sosCount, sosPos=$markerPos, len=$fileLen)")
+                    }
                     val markerStart = reader.position
                     var nb = reader.readByte()
                     while (nb == 0xFF) {
                         nb = reader.readByte()
                     }
-                    if (nb < 0) return false
+                    if (nb < 0) {
+                        return JpegScanResult(false, "eof-after-ff-in-sos (pos=$markerStart, sos=$sosCount, len=$fileLen)")
+                    }
                     if (nb == 0x00 || nb in 0xD0..0xD7) {
                         continue
                     }
@@ -566,12 +618,101 @@ object AttachmentHelpers {
                 }
             }
         }
-        return false
+        return JpegScanResult(
+            false,
+            "${if (seenSos) "eof-after-sos" else "eof-before-sos"} (last=0x%02x@$lastMarkerPos, sos=$sosCount, len=$fileLen)".format(lastMarker)
+        )
+    }
+
+    internal fun inspectPngChunks(raf: RandomAccessFile, fileLen: Long): PngScanResult {
+        if (fileLen < 45L) {
+            return PngScanResult(false, false, false, "too-short ($fileLen bytes)")
+        }
+        val sig = ByteArray(8)
+        raf.seek(0L)
+        raf.readFully(sig)
+        if (!PNG_SIGNATURE.indices.all { sig[it] == PNG_SIGNATURE[it] }) {
+            return PngScanResult(false, false, false, "bad-signature")
+        }
+        var pos = 8L
+        var chunks = 0
+        var seenIhdr = false
+        val chunkHeader = ByteArray(8)
+        val crcBuf = ByteArray(4)
+        while (pos < fileLen && chunks < MAX_PNG_CHUNKS) {
+            val remaining = fileLen - pos
+            if (remaining < 12L) {
+                return PngScanResult(false, false, false, "trunc-chunk-hdr@$pos (rem=$remaining)")
+            }
+            raf.seek(pos)
+            raf.readFully(chunkHeader)
+            val chunkLen = readUInt32BE(chunkHeader, 0)
+            val typeOk = (4 until 8).all { idx ->
+                val c = chunkHeader[idx].toInt() and 0xFF
+                (c in 'A'.code..'Z'.code) || (c in 'a'.code..'z'.code)
+            }
+            if (!typeOk) {
+                val rawType = chunkHeader.copyOfRange(4, 8).joinToString("") { "%02x".format(it) }
+                return PngScanResult(false, false, false, "bad-chunk-type=0x$rawType@$pos (chunks=$chunks)")
+            }
+            val chunkType = String(chunkHeader, 4, 4, Charsets.US_ASCII)
+            if (chunks == 0) {
+                if (chunkType != "IHDR" || chunkLen != 13L) {
+                    return PngScanResult(false, false, false, "bad-first-chunk=$chunkType (len=$chunkLen)")
+                }
+                seenIhdr = true
+            }
+            if (chunkLen > remaining - 12L) {
+                return PngScanResult(false, false, false, "trunc-chunk=$chunkType@$pos (chunkLen=$chunkLen, rem=${remaining - 12L})")
+            }
+            if (chunkType == "IEND") {
+                if (!seenIhdr || chunkLen != 0L) {
+                    return PngScanResult(false, false, false, "bad-IEND@$pos (len=$chunkLen)")
+                }
+                raf.seek(pos + 8L)
+                raf.readFully(crcBuf)
+                val crcOk = crcBuf[0] == 0xAE.toByte() &&
+                    crcBuf[1] == 0x42.toByte() &&
+                    crcBuf[2] == 0x60.toByte() &&
+                    crcBuf[3] == 0x82.toByte()
+                if (!crcOk) {
+                    val crcHex = crcBuf.joinToString("") { "%02x".format(it) }
+                    return PngScanResult(false, false, false, "bad-IEND-crc=0x$crcHex@$pos")
+                }
+                val trailerStart = pos + 12L
+                val hasTrailer = trailerStart < fileLen
+                var hasNonZero = false
+                if (hasTrailer) {
+                    val buf = ByteArray(minOf(TAIL_SCAN_BYTES.toLong(), fileLen - trailerStart).toInt())
+                    var scanPos = trailerStart
+                    raf.seek(scanPos)
+                    while (scanPos < fileLen && !hasNonZero) {
+                        val toRead = minOf(buf.size.toLong(), fileLen - scanPos).toInt()
+                        val read = raf.read(buf, 0, toRead)
+                        if (read <= 0) break
+                        for (i in 0 until read) {
+                            if (buf[i] != 0.toByte()) {
+                                hasNonZero = true
+                                break
+                            }
+                        }
+                        scanPos += read
+                    }
+                }
+                return PngScanResult(true, hasTrailer, hasNonZero, "ok (iend@$pos, chunks=${chunks + 1}, trailer=${fileLen - trailerStart}B)")
+            }
+            pos += 12L + chunkLen
+            chunks++
+        }
+        return PngScanResult(
+            false, false, false,
+            if (chunks >= MAX_PNG_CHUNKS) "too-many-chunks ($chunks)" else "eof-before-IEND@$pos (chunks=$chunks)"
+        )
     }
 
     private fun validateJpegTail(raf: RandomAccessFile, fileLen: Long): ImageValidationResult {
         if (fileLen < 4L) {
-            return ImageValidationResult.Invalid("JPEG is too short ($fileLen bytes)")
+            return ImageValidationResult.Invalid("JPEG is too short ($fileLen bytes)", "jpg")
         }
         val tail = readTailBytes(raf, fileLen, TAIL_SCAN_BYTES)
         val lastNonZero = lastNonZeroIndex(tail)
@@ -586,74 +727,79 @@ object AttachmentHelpers {
         }
         // Fallback: structurally verify the JPEG marker stream for valid EOI followed by
         // vendor/app trailers (e.g. WhatsApp JFXX\0WA, large Motion Photo MP4s, Ultra HDR, padding).
-        if (hasCompleteJpegEoi(raf, fileLen)) {
+        val scan = inspectJpegEoi(raf, fileLen)
+        if (scan.hasValidEoi) {
             return ImageValidationResult.Valid("jpg")
         }
         if (trailingZeros >= MAX_JPEG_TRAILING_ZEROS) {
-            return ImageValidationResult.Invalid("JPEG appears zero-padded ($trailingZeros trailing zero bytes)")
+            return ImageValidationResult.Invalid("JPEG appears zero-padded ($trailingZeros trailing zero bytes; ${scan.reason})", "jpg")
         }
-        return ImageValidationResult.Invalid("JPEG is truncated (missing FF D9 EOI marker)")
+        return ImageValidationResult.Invalid("JPEG is truncated (missing FF D9 EOI marker; ${scan.reason})", "jpg")
     }
 
     private fun validatePngTail(raf: RandomAccessFile, fileLen: Long): ImageValidationResult {
         if (fileLen < 45L) {
-            return ImageValidationResult.Invalid("PNG is too short ($fileLen bytes)")
+            return ImageValidationResult.Invalid("PNG is too short ($fileLen bytes)", "png")
         }
         val tail = readTailBytes(raf, fileLen, minOf(fileLen, 4096L).toInt())
         val lastNonZero = lastNonZeroIndex(tail)
         val trailingZeros = if (lastNonZero >= 0) (tail.size - 1) - lastNonZero else tail.size
-        if (trailingZeros > MAX_NORMAL_TRAILING_ZEROS) {
-            return ImageValidationResult.Invalid("PNG appears zero-padded ($trailingZeros trailing zero bytes)")
-        }
         val endExclusive = lastNonZero + 1
-        if (endExclusive < PNG_IEND_CHUNK.size) {
-            return ImageValidationResult.Invalid("PNG is truncated (missing IEND chunk)")
+        val endsWithIend = endExclusive >= PNG_IEND_CHUNK.size && run {
+            val start = endExclusive - PNG_IEND_CHUNK.size
+            PNG_IEND_CHUNK.indices.all { tail[start + it] == PNG_IEND_CHUNK[it] }
         }
-        val start = endExclusive - PNG_IEND_CHUNK.size
-        val hasIend = PNG_IEND_CHUNK.indices.all { tail[start + it] == PNG_IEND_CHUNK[it] }
-        return if (hasIend) {
-            ImageValidationResult.Valid("png")
-        } else {
-            ImageValidationResult.Invalid("PNG is truncated or corrupted (missing IEND chunk)")
+        if (trailingZeros <= MAX_NORMAL_TRAILING_ZEROS && endsWithIend) {
+            return ImageValidationResult.Valid("png")
         }
+        // Fallback: structurally walk PNG chunks to accept valid PNGs with vendor/app trailers
+        // appended after a genuine IEND chunk (length 0, valid CRC).
+        val scan = inspectPngChunks(raf, fileLen)
+        if (scan.hasValidIend && (scan.hasNonZeroAfterIend || trailingZeros <= MAX_NORMAL_TRAILING_ZEROS)) {
+            return ImageValidationResult.Valid("png")
+        }
+        if (trailingZeros > MAX_NORMAL_TRAILING_ZEROS) {
+            return ImageValidationResult.Invalid("PNG appears zero-padded ($trailingZeros trailing zero bytes; ${scan.reason})", "png")
+        }
+        return ImageValidationResult.Invalid("PNG is truncated or corrupted (missing IEND chunk; ${scan.reason})", "png")
     }
 
     private fun validateGifTail(raf: RandomAccessFile, fileLen: Long): ImageValidationResult {
         if (fileLen < 14L) {
-            return ImageValidationResult.Invalid("GIF is too short ($fileLen bytes)")
+            return ImageValidationResult.Invalid("GIF is too short ($fileLen bytes)", "gif")
         }
         val tail = readTailBytes(raf, fileLen, minOf(fileLen, 4096L).toInt())
         val lastNonZero = lastNonZeroIndex(tail)
         val trailingZeros = if (lastNonZero >= 0) (tail.size - 1) - lastNonZero else tail.size
         if (trailingZeros > MAX_NORMAL_TRAILING_ZEROS) {
-            return ImageValidationResult.Invalid("GIF appears zero-padded ($trailingZeros trailing zero bytes)")
+            return ImageValidationResult.Invalid("GIF appears zero-padded ($trailingZeros trailing zero bytes)", "gif")
         }
         return if (lastNonZero >= 0 && tail[lastNonZero] == 0x3B.toByte()) {
             ImageValidationResult.Valid("gif")
         } else {
-            ImageValidationResult.Invalid("GIF is truncated (missing 0x3B trailer)")
+            ImageValidationResult.Invalid("GIF is truncated (missing 0x3B trailer)", "gif")
         }
     }
 
     private fun validateWebpContainer(header: ByteArray, fileLen: Long): ImageValidationResult {
         if (header.size < 12 || fileLen < 12L) {
-            return ImageValidationResult.Invalid("WebP header is truncated ($fileLen bytes)")
+            return ImageValidationResult.Invalid("WebP header is truncated ($fileLen bytes)", "webp")
         }
         val riffSize = readUInt32LE(header, 4)
         val expectedMin = riffSize + 8L
         if (riffSize < 4L || fileLen < expectedMin) {
-            return ImageValidationResult.Invalid("WebP is truncated (size=$fileLen, expected>=$expectedMin)")
+            return ImageValidationResult.Invalid("WebP is truncated (size=$fileLen, expected>=$expectedMin)", "webp")
         }
         return ImageValidationResult.Valid("webp")
     }
 
     private fun validateBmpHeader(header: ByteArray, fileLen: Long): ImageValidationResult {
         if (header.size < 14 || fileLen < 14L) {
-            return ImageValidationResult.Invalid("BMP header is truncated ($fileLen bytes)")
+            return ImageValidationResult.Invalid("BMP header is truncated ($fileLen bytes)", "bmp")
         }
         val bmpSize = readUInt32LE(header, 2)
         if (bmpSize >= 14L && fileLen < bmpSize) {
-            return ImageValidationResult.Invalid("BMP is truncated (size=$fileLen, expected>=$bmpSize)")
+            return ImageValidationResult.Invalid("BMP is truncated (size=$fileLen, expected>=$bmpSize)", "bmp")
         }
         return ImageValidationResult.Valid("bmp")
     }
@@ -664,28 +810,28 @@ object AttachmentHelpers {
         val sizeBuf = ByteArray(8)
         while (pos < fileLen && boxes < MAX_BMFF_BOXES) {
             if (fileLen - pos < 8L) {
-                return ImageValidationResult.Invalid("${ext.uppercase(Locale.US)} box header is truncated at offset $pos")
+                return ImageValidationResult.Invalid("${ext.uppercase(Locale.US)} box header is truncated at offset $pos", ext)
             }
             raf.seek(pos)
             raf.readFully(sizeBuf, 0, 4)
             var boxSize = readUInt32BE(sizeBuf, 0)
             if (boxSize == 1L) {
                 if (fileLen - pos < 16L) {
-                    return ImageValidationResult.Invalid("${ext.uppercase(Locale.US)} extended box header is truncated at offset $pos")
+                    return ImageValidationResult.Invalid("${ext.uppercase(Locale.US)} extended box header is truncated at offset $pos", ext)
                 }
                 raf.seek(pos + 8L)
                 raf.readFully(sizeBuf, 0, 8)
                 boxSize = readInt64BE(sizeBuf, 0)
                 if (boxSize < 16L) {
-                    return ImageValidationResult.Invalid("${ext.uppercase(Locale.US)} extended box size is invalid at offset $pos")
+                    return ImageValidationResult.Invalid("${ext.uppercase(Locale.US)} extended box size is invalid at offset $pos", ext)
                 }
             } else if (boxSize == 0L) {
                 return ImageValidationResult.Valid(ext)
             } else if (boxSize < 8L) {
-                return ImageValidationResult.Invalid("${ext.uppercase(Locale.US)} box size is invalid at offset $pos ($boxSize)")
+                return ImageValidationResult.Invalid("${ext.uppercase(Locale.US)} box size is invalid at offset $pos ($boxSize)", ext)
             }
             if (pos > fileLen - boxSize) {
-                return ImageValidationResult.Invalid("${ext.uppercase(Locale.US)} box at offset $pos exceeds file length ($fileLen)")
+                return ImageValidationResult.Invalid("${ext.uppercase(Locale.US)} box at offset $pos exceeds file length ($fileLen)", ext)
             }
             pos += boxSize
             boxes++
@@ -783,22 +929,67 @@ object AttachmentHelpers {
         }
     }
 
-    private fun readEdgeHex(file: File, edgeBytes: Int = 16): Pair<String, String> {
+    private data class DiagnosticTailInfo(
+        val headHex: String,
+        val tailHex: String,
+        val trailingZeros: Long,
+        val lastNonZeroOffset: Long,
+        val lastNonZeroTailHex: String
+    )
+
+    private fun readDiagnosticTailInfo(file: File, edgeBytes: Int = 16): DiagnosticTailInfo {
         return runCatching {
             val len = file.length()
-            if (!file.exists() || len <= 0L) return "" to ""
+            if (!file.exists() || len <= 0L) {
+                return DiagnosticTailInfo("", "", 0L, -1L, "")
+            }
             RandomAccessFile(file, "r").use { raf ->
+                val hex = { arr: ByteArray -> arr.joinToString("") { "%02x".format(it) } }
                 val headLen = minOf(len, edgeBytes.toLong()).toInt()
                 val head = ByteArray(headLen)
                 raf.readFully(head)
+
                 val tailLen = minOf(len, edgeBytes.toLong()).toInt()
                 val tail = ByteArray(tailLen)
                 raf.seek(len - tailLen)
                 raf.readFully(tail)
-                val hex = { arr: ByteArray -> arr.joinToString("") { "%02x".format(it) } }
-                hex(head) to hex(tail)
+
+                var scanEnd = len
+                val scanBuf = ByteArray(minOf(len, 4096L).toInt())
+                var lastNonZeroOffset = -1L
+                while (scanEnd > 0L && lastNonZeroOffset < 0L) {
+                    val chunkLen = minOf(scanBuf.size.toLong(), scanEnd).toInt()
+                    val startPos = scanEnd - chunkLen
+                    raf.seek(startPos)
+                    raf.readFully(scanBuf, 0, chunkLen)
+                    for (i in chunkLen - 1 downTo 0) {
+                        if (scanBuf[i] != 0.toByte()) {
+                            lastNonZeroOffset = startPos + i
+                            break
+                        }
+                    }
+                    scanEnd = startPos
+                }
+                val trailingZeros = if (lastNonZeroOffset >= 0L) (len - 1L) - lastNonZeroOffset else len
+                val lastNonZeroTailHex = if (lastNonZeroOffset >= 0L) {
+                    val endExc = lastNonZeroOffset + 1L
+                    val sliceLen = minOf(endExc, edgeBytes.toLong()).toInt()
+                    val slice = ByteArray(sliceLen)
+                    raf.seek(endExc - sliceLen)
+                    raf.readFully(slice)
+                    hex(slice)
+                } else {
+                    ""
+                }
+                DiagnosticTailInfo(
+                    headHex = hex(head),
+                    tailHex = hex(tail),
+                    trailingZeros = trailingZeros,
+                    lastNonZeroOffset = lastNonZeroOffset,
+                    lastNonZeroTailHex = lastNonZeroTailHex
+                )
             }
-        }.getOrDefault("" to "")
+        }.getOrDefault(DiagnosticTailInfo("", "", -1L, -1L, ""))
     }
 
     fun copyUriToAttachmentFile(
@@ -922,10 +1113,36 @@ object AttachmentHelpers {
                             validation.detectedExt
                         }
                         is ImageValidationResult.Invalid -> {
-                            val (headHex, tailHex) = readEdgeHex(tempFile)
+                            val srcExt = validation.detectedExt
+                            var recoverNote = "skipped (unrecognized)"
+                            if (!srcExt.isNullOrBlank() && srcExt != "svg") {
+                                val recovery = tryRecoverWithStrictDecoder(
+                                    sourceFile = tempFile,
+                                    attachmentsDir = attachmentsDir,
+                                    displayName = displayName,
+                                    sourceExt = srcExt
+                                )
+                                when (recovery) {
+                                    is DecodeRecoveryResult.Recovered -> {
+                                        val srcBytes = tempFile.length()
+                                        tempFile.delete()
+                                        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+                                        logger?.logImageAttachment(
+                                            action = "RECOVER_OK ($kind, re-encoded)",
+                                            details = "path=${recovery.targetFile.absolutePath}\nsrcExt=$srcExt ($srcBytes B) -> ${recovery.outputExt} (${recovery.targetFile.length()} B)\ndimensions=${recovery.width}x${recovery.height}\norigFail=${validation.reason}\nattempts=${attempt + 1}, elapsedMs=$elapsedMs",
+                                            level = LogLevel.WARN
+                                        )
+                                        return recovery.targetFile.absolutePath
+                                    }
+                                    is DecodeRecoveryResult.Failed -> {
+                                        recoverNote = "bounds=${recovery.bounds}, decode=${recovery.status}"
+                                    }
+                                }
+                            }
+                            val tailInfo = readDiagnosticTailInfo(tempFile)
                             logger?.logImageAttachment(
                                 action = "VALIDATE_FAIL",
-                                details = "attempt=${attempt + 1}/$MAX_COPY_ATTEMPTS\nmethod=$openMethod\nreason=${validation.reason}\nbytes=${tempFile.length()}, expectedLength=$expectedLength, queriedSize=$queriedSize\nheadHex=$headHex\ntailHex=$tailHex\nmimeType=${mimeType ?: "null"}\nuri=$uri",
+                                details = "attempt=${attempt + 1}/$MAX_COPY_ATTEMPTS\nmethod=$openMethod\nreason=${validation.reason}\nbytes=${tempFile.length()}, expectedLength=$expectedLength, queriedSize=$queriedSize\ntrailingZeros=${tailInfo.trailingZeros}, lastNonZeroOffset=${tailInfo.lastNonZeroOffset}\nheadHex=${tailInfo.headHex}\nlastNonZeroTailHex=${tailInfo.lastNonZeroTailHex}\ntailHex=${tailInfo.tailHex}\ndecodeCheck=$recoverNote\nmimeType=${mimeType ?: "null"}\nuri=$uri",
                                 level = LogLevel.WARN
                             )
                             tempFile.delete()
@@ -1027,6 +1244,117 @@ object AttachmentHelpers {
             level = LogLevel.ERROR
         )
         throw finalErr
+    }
+
+    private sealed class DecodeRecoveryResult {
+        data class Recovered(
+            val targetFile: File,
+            val outputExt: String,
+            val width: Int,
+            val height: Int
+        ) : DecodeRecoveryResult()
+
+        data class Failed(
+            val bounds: String,
+            val status: String
+        ) : DecodeRecoveryResult()
+    }
+
+    private fun decodeErrorName(errorCode: Int): String = when (errorCode) {
+        ImageDecoder.DecodeException.SOURCE_EXCEPTION -> "SOURCE_EXCEPTION"
+        ImageDecoder.DecodeException.SOURCE_INCOMPLETE -> "SOURCE_INCOMPLETE"
+        ImageDecoder.DecodeException.SOURCE_MALFORMED_DATA -> "SOURCE_MALFORMED_DATA"
+        else -> "ERROR_$errorCode"
+    }
+
+    private fun tryRecoverWithStrictDecoder(
+        sourceFile: File,
+        attachmentsDir: File,
+        displayName: String?,
+        sourceExt: String
+    ): DecodeRecoveryResult {
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        runCatching { BitmapFactory.decodeFile(sourceFile.absolutePath, boundsOpts) }
+        val bounds = "${boundsOpts.outWidth}x${boundsOpts.outHeight} (${boundsOpts.outMimeType ?: "null"})"
+
+        var partialError: ImageDecoder.DecodeException? = null
+        val decoded: Bitmap = try {
+            val source = ImageDecoder.createSource(sourceFile)
+            ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                decoder.setOnPartialImageListener { ex ->
+                    partialError = ex
+                    false
+                }
+            }
+        } catch (e: ImageDecoder.DecodeException) {
+            return DecodeRecoveryResult.Failed(
+                bounds = bounds,
+                status = "DecodeException(${decodeErrorName(e.error)}): ${e.message}"
+            )
+        } catch (e: Throwable) {
+            return DecodeRecoveryResult.Failed(
+                bounds = bounds,
+                status = "${e.javaClass.simpleName}: ${e.message}"
+            )
+        }
+
+        val partial = partialError
+        if (partial != null) {
+            decoded.recycle()
+            return DecodeRecoveryResult.Failed(
+                bounds = bounds,
+                status = "partial(${decodeErrorName(partial.error)}): ${partial.message}"
+            )
+        }
+        if (decoded.width <= 0 || decoded.height <= 0) {
+            val dims = "${decoded.width}x${decoded.height}"
+            decoded.recycle()
+            return DecodeRecoveryResult.Failed(bounds = bounds, status = "empty-bitmap($dims)")
+        }
+
+        val outputExt = if (sourceExt == "png") "png" else "jpg"
+        val outputMime = if (outputExt == "png") "image/png" else "image/jpeg"
+        val format = if (outputExt == "png") Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
+        val quality = if (outputExt == "png") 100 else 92
+        val targetFile = resolveUniqueAttachmentFile(
+            attachmentsDir = attachmentsDir,
+            isImage = true,
+            displayName = displayName,
+            mimeType = outputMime
+        )
+        val width = decoded.width
+        val height = decoded.height
+        return try {
+            val ok = FileOutputStream(targetFile).use { fos ->
+                BufferedOutputStream(fos, COPY_BUFFER_BYTES).use { bos ->
+                    val compressed = decoded.compress(format, quality, bos)
+                    bos.flush()
+                    fos.flush()
+                    runCatching { fos.fd.sync() }
+                    compressed && targetFile.exists() && targetFile.length() > 0L
+                }
+            }
+            if (!ok) {
+                targetFile.delete()
+                DecodeRecoveryResult.Failed(bounds = bounds, status = "re-encode-failed")
+            } else if (validateImageFile(targetFile) !is ImageValidationResult.Valid) {
+                targetFile.delete()
+                DecodeRecoveryResult.Failed(bounds = bounds, status = "re-encode-invalid")
+            } else {
+                DecodeRecoveryResult.Recovered(
+                    targetFile = targetFile,
+                    outputExt = outputExt,
+                    width = width,
+                    height = height
+                )
+            }
+        } catch (e: Throwable) {
+            targetFile.delete()
+            DecodeRecoveryResult.Failed(bounds = bounds, status = "re-encode-${e.javaClass.simpleName}: ${e.message}")
+        } finally {
+            decoded.recycle()
+        }
     }
 
     private fun transcodeImageFileToJpeg(sourceFile: File, targetFile: File): Boolean {

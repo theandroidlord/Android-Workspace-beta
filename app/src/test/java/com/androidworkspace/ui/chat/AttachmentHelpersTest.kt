@@ -520,4 +520,64 @@ class AttachmentHelpersTest {
         assertTrue(ellipsized.contains("…"))
         assertTrue(ellipsized.length <= 22)
     }
+
+    @Test
+    fun testValidateImageFile_pngWithVendorTrailerAfterIend() {
+        val trailer = byteArrayOf(
+            0x00, 0xC2.toByte(), 0xA4.toByte(), 0x0E,
+            0x00, 0x00, 0x20, 0x4C,
+            0xEA.toByte(), 0x00, 0x00, 0x00,
+            0xC2.toByte(), 0xA4.toByte(), 0x0E, 0x00
+        )
+        val pngWithTrailer = writeTempBytes("vendor_trailer.png", makeMinimalPng() + trailer)
+        assertEquals(
+            AttachmentHelpers.ImageValidationResult.Valid("png"),
+            AttachmentHelpers.validateImageFile(pngWithTrailer)
+        )
+
+        val pngWithTrailerAndZeros = writeTempBytes("vendor_trailer_zeros.png", makeMinimalPng() + trailer + ByteArray(64))
+        assertEquals(
+            AttachmentHelpers.ImageValidationResult.Valid("png"),
+            AttachmentHelpers.validateImageFile(pngWithTrailerAndZeros)
+        )
+
+        // Bad IEND CRC must still be rejected
+        val badCrcPngBytes = makeMinimalPng().copyOf().apply {
+            this[lastIndex] = 0x00
+        }
+        val badCrcRes = AttachmentHelpers.validateImageFile(writeTempBytes("bad_crc.png", badCrcPngBytes))
+        assertTrue(badCrcRes is AttachmentHelpers.ImageValidationResult.Invalid)
+        assertEquals("png", (badCrcRes as AttachmentHelpers.ImageValidationResult.Invalid).detectedExt)
+        assertTrue(badCrcRes.reason.contains("bad-IEND-crc"))
+
+        // Truncated PNG (>=45 bytes) reports detectedExt and structural reason
+        val partialIdat = byteArrayOf(
+            0x00, 0x00, 0x00, 0x20,
+            'I'.code.toByte(), 'D'.code.toByte(), 'A'.code.toByte(), 'T'.code.toByte(),
+            0x01, 0x02, 0x03, 0x04
+        )
+        val truncPng = makeMinimalPng().copyOfRange(0, 33) + partialIdat
+        val truncRes = AttachmentHelpers.validateImageFile(writeTempBytes("trunc_diag.png", truncPng))
+        assertTrue(truncRes is AttachmentHelpers.ImageValidationResult.Invalid)
+        assertEquals("png", (truncRes as AttachmentHelpers.ImageValidationResult.Invalid).detectedExt)
+        assertTrue("Expected trunc-chunk diagnostic, got: ${truncRes.reason}", truncRes.reason.contains("trunc-chunk"))
+    }
+
+    @Test
+    fun testValidateImageFile_jpegDiagnosticsIncludeScanStopReason() {
+        val truncJpg = writeTempBytes(
+            "trunc_sos.jpg",
+            byteArrayOf(
+                0xFF.toByte(), 0xD8.toByte(),
+                0xFF.toByte(), 0xE1.toByte(), 0x00, 0x04, 0x00, 0x00,
+                0xFF.toByte(), 0xDA.toByte(), 0x00, 0x03, 0x01,
+                0x12, 0x34, 0x56
+            ) + ByteArray(20)
+        )
+        val res = AttachmentHelpers.validateImageFile(truncJpg)
+        assertTrue(res is AttachmentHelpers.ImageValidationResult.Invalid)
+        val invalid = res as AttachmentHelpers.ImageValidationResult.Invalid
+        assertEquals("jpg", invalid.detectedExt)
+        assertTrue("Expected eof-in-sos diagnostic, got: ${invalid.reason}", invalid.reason.contains("eof-in-sos"))
+    }
 }
