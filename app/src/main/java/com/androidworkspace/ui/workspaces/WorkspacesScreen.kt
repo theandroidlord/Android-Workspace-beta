@@ -1780,15 +1780,15 @@ fun ActiveWorkspaceCard(
 
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (activePath.isNotBlank()) {
                         RunSitePillButton(
                             isRunning = isThisServerRunning,
                             isStarting = isThisServerStarting,
                             port = webDevServerState.port,
-                            onClick = onRunSite
+                            onClick = onRunSite,
+                            modifier = Modifier.align(Alignment.CenterVertically)
                         )
                     }
                     OutlinedButton(
