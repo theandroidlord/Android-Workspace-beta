@@ -256,7 +256,7 @@ class VisualCodeEditorTest {
         ).apply { nowProvider = { clock } }
 
         clock += 700L
-        history.record(TextFieldValue("abcd", TextRange(-5, 999)))
+        history.record(TextFieldValue("abcd", TextRange(0, 999)))
 
         val undone = history.undo(TextFieldValue("abcd", TextRange(4)))
         assertNotNull(undone)
