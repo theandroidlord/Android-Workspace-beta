@@ -1,5 +1,7 @@
 <div align="center">
 
+![Android WorkSpace banner](screenshots/banner.png)
+
 # Android WorkSpace
 
 **Antigravity, Codex & OpenCode — right in your pocket.**
@@ -8,7 +10,7 @@ Built for developers who don't want to wait until they're back at a desk. Chat w
 
 <br/>
 
-[![Download](https://img.shields.io/badge/Download-v1.2.75-6750A4?style=for-the-badge)](https://github.com/theandroidlord/android-workspace/releases/latest)
+[![Download](https://img.shields.io/badge/Download-v1.2.76-6750A4?style=for-the-badge)](https://github.com/theandroidlord/android-workspace/releases/latest)
 [![Android](https://img.shields.io/badge/Android-10%2B%20ARM64-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://developer.android.com)
 [![Sponsor](https://img.shields.io/badge/GitHub%20Sponsor-Support%20Android%20WorkSpace-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/theandroidlord)
 [![UPI Donate](https://img.shields.io/badge/UPI%20Donate-theandroidlord%40aubank-5F259F?style=for-the-badge&logo=googlepay&logoColor=white)](#support-android-workspace)
