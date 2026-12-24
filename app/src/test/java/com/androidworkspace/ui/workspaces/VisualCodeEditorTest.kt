@@ -1,0 +1,249 @@
+package com.androidworkspace.ui.workspaces
+
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class VisualCodeEditorTest {
+
+    // ---- CodeEditorTextOps.insertTextAtCursor ----
+
+    @Test
+    fun insertTextAtCursor_insertsAtCollapsedCursorAndAdvancesCaret() {
+        val initial = TextFieldValue("hello world", TextRange(5))
+        val updated = CodeEditorTextOps.insertTextAtCursor(initial, " brave")
+
+        assertEquals("hello brave world", updated.text)
+        assertEquals(TextRange(11), updated.selection)
+    }
+
+    @Test
+    fun insertTextAtCursor_replacesForwardAndReversedSelectionsCleanly() {
+        val forward = TextFieldValue("hello world", TextRange(6, 11))
+        val updatedForward = CodeEditorTextOps.insertTextAtCursor(forward, "compose")
+        assertEquals("hello compose", updatedForward.text)
+        assertEquals(TextRange(13), updatedForward.selection)
+
+        val reversed = TextFieldValue("hello world", TextRange(11, 6))
+        val updatedReversed = CodeEditorTextOps.insertTextAtCursor(reversed, "kotlin")
+        assertEquals("hello kotlin", updatedReversed.text)
+        assertEquals(TextRange(12), updatedReversed.selection)
+    }
+
+    @Test
+    fun insertTextAtCursor_respectsCursorOffsetFromEndAndClampsBounds() {
+        val initial = TextFieldValue("fn()", TextRange(3))
+        val inside = CodeEditorTextOps.insertTextAtCursor(initial, "arg1, arg2", cursorOffsetFromEnd = 6)
+        assertEquals("fn(arg1, arg2)", inside.text)
+        assertEquals(TextRange(7), inside.selection)
+
+        val clampedHigh = CodeEditorTextOps.insertTextAtCursor(
+            TextFieldValue("ab", TextRange(99)),
+            "c",
+            cursorOffsetFromEnd = 50
+        )
+        assertEquals("abc", clampedHigh.text)
+        assertEquals(TextRange(0), clampedHigh.selection)
+    }
+
+    // ---- CodeEditorTextOps.smartPairOrInsert ----
+
+    @Test
+    fun smartPairOrInsert_pairsDelimitersAndPlacesCursorInside() {
+        val pairs = listOf("{}", "()", "[]", "\"\"", "''", "<>")
+        for (pair in pairs) {
+            val base = TextFieldValue("val x = ", TextRange(8))
+            val result = CodeEditorTextOps.smartPairOrInsert(base, pair)
+            assertEquals("val x = $pair", result.text)
+            assertEquals(TextRange(9), result.selection)
+        }
+    }
+
+    @Test
+    fun smartPairOrInsert_tabInsertsTwoSpacesAndOtherTokensInsertVerbatim() {
+        val base = TextFieldValue("line", TextRange(0))
+        val tabbed = CodeEditorTextOps.smartPairOrInsert(base, "Tab")
+        assertEquals("  line", tabbed.text)
+        assertEquals(TextRange(2), tabbed.selection)
+
+        for (token in listOf("=", "\"", "'", ";", ":", "/")) {
+            val inserted = CodeEditorTextOps.smartPairOrInsert(TextFieldValue("a", TextRange(1)), token)
+            assertEquals("a$token", inserted.text)
+            assertEquals(TextRange(2), inserted.selection)
+        }
+    }
+
+    // ---- CodeEditorTextOps.findMatchRanges ----
+
+    @Test
+    fun findMatchRanges_isCaseInsensitiveAndNonOverlapping() {
+        val matches = CodeEditorTextOps.findMatchRanges("Foo foo FOO", "foo")
+        assertEquals(listOf(0..2, 4..6, 8..10), matches)
+
+        val nonOverlapping = CodeEditorTextOps.findMatchRanges("aaaaa", "aa")
+        assertEquals(listOf(0..1, 2..3), nonOverlapping)
+    }
+
+    @Test
+    fun findMatchRanges_returnsEmptyForEmptyTextOrQuery() {
+        assertTrue(CodeEditorTextOps.findMatchRanges("", "abc").isEmpty())
+        assertTrue(CodeEditorTextOps.findMatchRanges("abc", "").isEmpty())
+    }
+
+    // ---- CodeEditorTextOps.lineColumnForOffset ----
+
+    @Test
+    fun lineColumnForOffset_returnsOneBasedCoordinatesAndClamps() {
+        val text = "first\nsecond\nthird"
+        assertEquals(1 to 1, CodeEditorTextOps.lineColumnForOffset(text, -5))
+        assertEquals(1 to 1, CodeEditorTextOps.lineColumnForOffset(text, 0))
+        assertEquals(1 to 6, CodeEditorTextOps.lineColumnForOffset(text, 5))
+        assertEquals(2 to 1, CodeEditorTextOps.lineColumnForOffset(text, 6))
+        assertEquals(2 to 4, CodeEditorTextOps.lineColumnForOffset(text, 9))
+        assertEquals(3 to 6, CodeEditorTextOps.lineColumnForOffset(text, 999))
+    }
+
+    // ---- CodeEditorHistory ----
+
+    @Test
+    fun history_groupsRapidSingleCharTypingWithin600ms() {
+        var clock = 1_000L
+        val history = CodeEditorHistory("").apply { nowProvider = { clock } }
+
+        assertFalse(history.canUndo)
+        assertFalse(history.canRedo)
+
+        history.record(TextFieldValue("h", TextRange(1)))
+        clock += 120L
+        history.record(TextFieldValue("he", TextRange(2)))
+        clock += 120L
+        history.record(TextFieldValue("hel", TextRange(3)))
+        clock += 120L
+        history.record(TextFieldValue("hell", TextRange(4)))
+        clock += 120L
+        history.record(TextFieldValue("hello", TextRange(5)))
+
+        assertTrue(history.canUndo)
+        val undone = history.undo(TextFieldValue("hello", TextRange(5)))
+        assertNotNull(undone)
+        assertEquals("", undone!!.text)
+        assertFalse(history.canUndo)
+        assertTrue(history.canRedo)
+
+        val redone = history.redo(undone)
+        assertNotNull(redone)
+        assertEquals("hello", redone!!.text)
+        assertEquals(TextRange(5), redone.selection)
+        assertFalse(history.canRedo)
+    }
+
+    @Test
+    fun history_breaksSnapshotOnTimeoutWhitespaceNewlinePunctuationAndForce() {
+        var clock = 1_000L
+        val history = CodeEditorHistory("").apply { nowProvider = { clock } }
+
+        // Word 1: "ab"
+        history.record(TextFieldValue("a", TextRange(1)))
+        clock += 100L
+        history.record(TextFieldValue("ab", TextRange(2)))
+
+        // Space boundary
+        clock += 100L
+        history.record(TextFieldValue("ab ", TextRange(3)))
+
+        // Word 2: "cd"
+        clock += 100L
+        history.record(TextFieldValue("ab c", TextRange(4)))
+        clock += 100L
+        history.record(TextFieldValue("ab cd", TextRange(5)))
+
+        // Pause > 600ms
+        clock += 700L
+        history.record(TextFieldValue("ab cde", TextRange(6)))
+
+        // Punctuation boundary
+        clock += 50L
+        history.record(TextFieldValue("ab cde;", TextRange(7)))
+
+        // Newline boundary
+        clock += 50L
+        history.record(TextFieldValue("ab cde;\n", TextRange(8)))
+
+        // Force snapshot even on rapid letter
+        clock += 50L
+        history.record(TextFieldValue("ab cde;\nx", TextRange(9)))
+        clock += 50L
+        history.record(TextFieldValue("ab cde;\nxy", TextRange(10)), forceSnapshot = true)
+
+        assertEquals("ab cde;\nx", history.undo(TextFieldValue("ab cde;\nxy"))?.text)
+        assertEquals("ab cde;\n", history.undo(TextFieldValue("ab cde;\nx"))?.text)
+        assertEquals("ab cde;", history.undo(TextFieldValue("ab cde;\n"))?.text)
+        assertEquals("ab cde", history.undo(TextFieldValue("ab cde;"))?.text)
+        assertEquals("ab cd", history.undo(TextFieldValue("ab cde"))?.text)
+        assertEquals("ab ", history.undo(TextFieldValue("ab cd"))?.text)
+        assertEquals("ab", history.undo(TextFieldValue("ab "))?.text)
+        assertEquals("", history.undo(TextFieldValue("ab"))?.text)
+        assertNull(history.undo(TextFieldValue("")))
+    }
+
+    @Test
+    fun history_clearsRedoBranchOnNewEditAndIgnoresSelectionOnlyChanges() {
+        var clock = 1_000L
+        val history = CodeEditorHistory("start").apply { nowProvider = { clock } }
+
+        // Selection-only update should not create an undo entry
+        history.record(TextFieldValue("start", TextRange(2)))
+        assertFalse(history.canUndo)
+
+        clock += 100L
+        history.record(TextFieldValue("start1", TextRange(6)))
+        clock += 700L
+        history.record(TextFieldValue("start12", TextRange(7)))
+
+        val undone = history.undo(TextFieldValue("start12", TextRange(7)))
+        assertEquals("start1", undone?.text)
+        assertTrue(history.canRedo)
+
+        // New edit discards redo tail ("start12") and must not merge into restored "start1"
+        clock += 50L
+        history.record(TextFieldValue("start1x", TextRange(7)))
+        assertFalse(history.canRedo)
+        assertNull(history.redo(TextFieldValue("start1x", TextRange(7))))
+
+        assertEquals("start1", history.undo(TextFieldValue("start1x", TextRange(7)))?.text)
+        assertEquals("start", history.undo(TextFieldValue("start1", TextRange(6)))?.text)
+    }
+
+    @Test
+    fun history_enforcesMaxSnapshotsAndSupportsReset() {
+        var clock = 1_000L
+        val history = CodeEditorHistory("0", maxSnapshots = 4).apply { nowProvider = { clock } }
+
+        for (i in 1..6) {
+            clock += 700L
+            history.record(TextFieldValue("0".repeat(i + 1), TextRange(i + 1)))
+        }
+
+        val popped = mutableListOf<String>()
+        var current = TextFieldValue("0".repeat(7))
+        while (history.canUndo) {
+            val prev = history.undo(current)!!
+            popped.add(prev.text)
+            current = prev
+        }
+
+        // maxSnapshots = 4 retains 4 states -> 3 undo steps
+        assertEquals(listOf("000000", "00000", "0000"), popped)
+
+        history.reset("fresh")
+        assertFalse(history.canUndo)
+        assertFalse(history.canRedo)
+        assertNull(history.undo(TextFieldValue("fresh")))
+        assertNull(history.redo(TextFieldValue("fresh")))
+    }
+}

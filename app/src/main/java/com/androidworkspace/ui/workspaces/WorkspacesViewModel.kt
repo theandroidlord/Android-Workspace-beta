@@ -15,7 +15,10 @@ import com.androidworkspace.model.WorkspaceTreeNode
 import com.androidworkspace.service.AppSettings
 import com.androidworkspace.service.CodeSymbol
 import com.androidworkspace.service.ConversationManager
+import com.androidworkspace.service.DetectedWebProject
 import com.androidworkspace.service.SafUriUtils
+import com.androidworkspace.service.WebDevServerManager
+import com.androidworkspace.service.WebDevServerState
 import com.androidworkspace.service.WorkspaceManager
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -46,6 +49,9 @@ class WorkspacesViewModel(application: Application) : AndroidViewModel(applicati
     private val conversationManager = ConversationManager(application)
     private val workspaceManager = WorkspaceManager(application)
     private val appSettings = AppSettings.getInstance(application)
+    private val webDevServerManager = WebDevServerManager.getInstance(application)
+
+    val webDevServerState: StateFlow<WebDevServerState> = webDevServerManager.state
 
     private val _conversations = MutableStateFlow<List<ConversationItem>>(emptyList())
     val conversations: StateFlow<List<ConversationItem>> = _conversations.asStateFlow()
@@ -730,6 +736,7 @@ class WorkspacesViewModel(application: Application) : AndroidViewModel(applicati
             )
             saveRes.fold(
                 onSuccess = { updatedItem ->
+                    webDevServerManager.notifyFileSaved(workspace.path)
                     val symbols = workspaceManager.extractCodeStructure(newContent, updatedItem.extension)
                     if (gen == browserGeneration && _browsingWorkspace.value?.path == workspace.path) {
                         _fileSymbols.value = symbols
@@ -961,6 +968,32 @@ class WorkspacesViewModel(application: Application) : AndroidViewModel(applicati
             }
             onResult(res)
         }
+    }
+
+    fun clearWebDevLogs() {
+        webDevServerManager.clearLogs()
+    }
+
+    fun detectWebProject(workspacePath: String): DetectedWebProject {
+        return webDevServerManager.detectProject(workspacePath)
+    }
+
+    fun startWebDevServer(
+        workspacePath: String,
+        workspaceName: String,
+        customCommand: String? = null,
+        preferredPort: Int? = null
+    ) {
+        webDevServerManager.startServer(
+            workspacePath = workspacePath,
+            workspaceName = workspaceName,
+            customCommand = customCommand,
+            preferredPort = preferredPort
+        )
+    }
+
+    fun stopWebDevServer() {
+        webDevServerManager.stopServer()
     }
 
     fun exportWorkspace(folder: WorkspaceFolder, onReady: (File) -> Unit, onError: (String) -> Unit) {

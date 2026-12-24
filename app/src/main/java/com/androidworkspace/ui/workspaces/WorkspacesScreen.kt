@@ -10,6 +10,24 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -55,6 +73,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AlternateEmail
@@ -81,6 +101,8 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NoteAdd
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.SdCard
@@ -123,6 +145,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -132,6 +155,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -148,7 +172,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -162,16 +188,23 @@ import com.androidworkspace.model.WorkspaceFolder
 import com.androidworkspace.model.WorkspaceSearchResult
 import com.androidworkspace.model.WorkspaceTreeNode
 import com.androidworkspace.service.CodeSymbol
+import com.androidworkspace.service.DetectedWebProject
 import com.androidworkspace.service.EngineType
 import com.androidworkspace.service.FileOpener
 import com.androidworkspace.service.SafUriUtils
+import com.androidworkspace.service.WebDevServerState
+import com.androidworkspace.service.WebServerStatus
 import com.androidworkspace.ui.chat.MarkdownContent
 import com.androidworkspace.ui.components.highlightCodeLine
 import com.androidworkspace.ui.components.rememberCodeHighlightColors
 import com.androidworkspace.ui.theme.AgyMotion
+import com.androidworkspace.ui.theme.LocalIsDarkTheme
 import com.androidworkspace.ui.theme.LocalReducedMotion
 import com.androidworkspace.ui.theme.MonospaceFontFamily
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -211,10 +244,19 @@ fun WorkspacesScreen(
     val filePreviewResult by workspacesViewModel.filePreviewResult.collectAsState()
     val isLoadingPreview by workspacesViewModel.isLoadingPreview.collectAsState()
     val fileSymbols by workspacesViewModel.fileSymbols.collectAsState()
+    val webDevServerState by workspacesViewModel.webDevServerState.collectAsState()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val sheetSnackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+
+    var previewSiteWorkspacePath by rememberSaveable { mutableStateOf<String?>(null) }
+    var previewSiteWorkspaceName by rememberSaveable { mutableStateOf("") }
+
+    fun openWebPreview(workspacePath: String, workspaceName: String) {
+        previewSiteWorkspacePath = workspacePath
+        previewSiteWorkspaceName = workspaceName
+    }
 
     var showNewFolderDialog by rememberSaveable { mutableStateOf(false) }
     var newFolderName by rememberSaveable { mutableStateOf("") }
@@ -435,9 +477,16 @@ fun WorkspacesScreen(
                     ActiveWorkspaceCard(
                         activeFolder = activeFolder,
                         activePath = activeWorkspacePath,
+                        webDevServerState = webDevServerState,
                         onBrowseFiles = {
                             val folder = activeFolder ?: fallbackFolder
                             workspacesViewModel.openFileBrowser(folder)
+                        },
+                        onRunSite = {
+                            val folder = activeFolder ?: fallbackFolder
+                            if (folder.path.isNotBlank()) {
+                                openWebPreview(folder.path, folder.name)
+                            }
                         },
                         onExport = {
                             val folder = activeFolder ?: fallbackFolder
@@ -491,6 +540,7 @@ fun WorkspacesScreen(
                         ),
                     workspace = ws,
                     isActive = ws.path == activeWorkspacePath,
+                    webDevServerState = webDevServerState,
                     onSelect = {
                         if (ws.path != activeWorkspacePath) {
                             workspacesViewModel.switchWorkspace(ws)
@@ -500,6 +550,7 @@ fun WorkspacesScreen(
                         }
                     },
                     onBrowse = { workspacesViewModel.openFileBrowser(ws) },
+                    onRunSite = { openWebPreview(ws.path, ws.name) },
                     onExport = {
                         workspacesViewModel.exportWorkspace(
                             folder = ws,
@@ -668,6 +719,8 @@ fun WorkspacesScreen(
                     searchResults = searchResults,
                     isSearching = isSearching,
                     selectedEntryPath = selectedEntryPath,
+                    webDevServerState = webDevServerState,
+                    onRunSite = { openWebPreview(activeBrowsing.path, activeBrowsing.name) },
                     onToggleTreeView = { workspacesViewModel.setTreeViewEnabled(!treeViewEnabled) },
                     onToggleTreeDirectory = { rel -> workspacesViewModel.toggleTreeDirectory(rel) },
                     onCollapseAllTree = { workspacesViewModel.collapseAllTreeDirectories() },
@@ -786,14 +839,35 @@ fun WorkspacesScreen(
 
     // File Content Syntax Preview & Edit Modal
     filePreview?.let { (fileItem, content) ->
+        val activeWs = browsingWorkspace
+        val hasWebProject by produceState(initialValue = false, activeWs?.path) {
+            val wsPath = activeWs?.path
+            value = if (wsPath.isNullOrBlank()) {
+                false
+            } else {
+                withContext(Dispatchers.IO) {
+                    val detected = workspacesViewModel.detectWebProject(wsPath)
+                    detected.kind.isDynamic || detected.entryHint != "Directory index"
+                }
+            }
+        }
+        val isServerRunningForWorkspace = activeWs != null &&
+            webDevServerState.workspacePath == activeWs.path &&
+            (webDevServerState.status == WebServerStatus.RUNNING ||
+                webDevServerState.status == WebServerStatus.STARTING)
+
         FilePreviewDialog(
             fileItem = fileItem,
             content = content,
             fileContentResult = filePreviewResult,
             isLoading = isLoadingPreview,
             symbols = fileSymbols,
-            workspacePath = browsingWorkspace?.path,
+            workspacePath = activeWs?.path,
             wordWrap = codePreviewWordWrap,
+            hasWebProject = hasWebProject || isServerRunningForWorkspace,
+            onPreviewSite = if (activeWs != null) {
+                { openWebPreview(activeWs.path, activeWs.name) }
+            } else null,
             onToggleWordWrap = { enabled -> workspacesViewModel.setCodePreviewWordWrap(enabled) },
             onSaveContent = { newContent, onResult ->
                 workspacesViewModel.savePreviewFile(newContent, onResult)
@@ -802,7 +876,6 @@ fun WorkspacesScreen(
                 Toast.makeText(context, "Code copied to clipboard!", Toast.LENGTH_SHORT).show()
             },
             onMentionInChat = {
-                val activeWs = browsingWorkspace
                 val mentionToken = if (activeWs != null) {
                     buildMentionToken(
                         workspace = activeWs,
@@ -818,6 +891,48 @@ fun WorkspacesScreen(
                 onMentionInChat(mentionToken)
             },
             onDismiss = { workspacesViewModel.closeFilePreview() }
+        )
+    }
+
+    // Live Local Web Preview Sheet
+    previewSiteWorkspacePath?.let { targetWsPath ->
+        val matchingWorkspace = workspaces.firstOrNull { it.path == targetWsPath }
+        val targetWsName = previewSiteWorkspaceName.ifBlank {
+            matchingWorkspace?.name ?: java.io.File(targetWsPath).name.ifBlank { "Workspace" }
+        }
+        val detectedProject by produceState<DetectedWebProject?>(initialValue = null, targetWsPath) {
+            value = withContext(Dispatchers.IO) {
+                workspacesViewModel.detectWebProject(targetWsPath)
+            }
+        }
+        val isSameWorkspace = webDevServerState.workspacePath == targetWsPath
+        val effectiveServerState = if (isSameWorkspace || webDevServerState.workspacePath == null) {
+            webDevServerState.copy(
+                workspacePath = webDevServerState.workspacePath ?: targetWsPath,
+                workspaceName = webDevServerState.workspaceName ?: targetWsName
+            )
+        } else {
+            WebDevServerState(
+                status = WebServerStatus.IDLE,
+                workspacePath = targetWsPath,
+                workspaceName = targetWsName
+            )
+        }
+
+        WebPreviewSheet(
+            serverState = effectiveServerState,
+            detectedProject = detectedProject,
+            onStart = { customCommand, port ->
+                workspacesViewModel.startWebDevServer(
+                    workspacePath = targetWsPath,
+                    workspaceName = targetWsName,
+                    customCommand = customCommand,
+                    preferredPort = port
+                )
+            },
+            onStop = { workspacesViewModel.stopWebDevServer() },
+            onClearLogs = { workspacesViewModel.clearWebDevLogs() },
+            onDismiss = { previewSiteWorkspacePath = null }
         )
     }
 
@@ -1364,17 +1479,141 @@ fun StoragePermissionBanner(onGrantClick: () -> Unit) {
     }
 }
 
+@Composable
+private fun RunSitePillButton(
+    isRunning: Boolean,
+    isStarting: Boolean = false,
+    port: Int = 0,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val reducedMotion = LocalReducedMotion.current
+    val isDarkTheme = LocalIsDarkTheme.current
+    val haptic = LocalHapticFeedback.current
+    val liveGreen = if (isDarkTheme) Color(0xFF4ADE80) else Color(0xFF16A34A)
+
+    val pulseAlpha = if (isRunning && !reducedMotion) {
+        val transition = rememberInfiniteTransition(label = "RunSiteLivePulse")
+        transition.animateFloat(
+            initialValue = 0.4f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 900),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "RunSitePulseAlpha"
+        ).value
+    } else {
+        1f
+    }
+
+    val containerColor by animateColorAsState(
+        targetValue = when {
+            isRunning -> liveGreen.copy(alpha = if (isDarkTheme) 0.16f else 0.12f)
+            isStarting -> MaterialTheme.colorScheme.tertiaryContainer
+            else -> MaterialTheme.colorScheme.secondaryContainer
+        },
+        animationSpec = AgyMotion.effectsFast(),
+        label = "RunSiteContainerColor"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = when {
+            isRunning -> liveGreen
+            isStarting -> MaterialTheme.colorScheme.onTertiaryContainer
+            else -> MaterialTheme.colorScheme.onSecondaryContainer
+        },
+        animationSpec = AgyMotion.effectsFast(),
+        label = "RunSiteContentColor"
+    )
+    val borderStroke = if (isRunning) {
+        BorderStroke(1.dp, liveGreen.copy(alpha = 0.42f))
+    } else {
+        null
+    }
+
+    Surface(
+        onClick = {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onClick()
+        },
+        modifier = modifier.defaultMinSize(minHeight = 36.dp),
+        shape = CircleShape,
+        color = containerColor,
+        contentColor = contentColor,
+        border = borderStroke
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            when {
+                isRunning -> {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(liveGreen.copy(alpha = pulseAlpha))
+                    )
+                }
+                isStarting -> {
+                    if (reducedMotion) {
+                        CircularProgressIndicator(
+                            progress = { 0.7f },
+                            modifier = Modifier.size(12.dp),
+                            strokeWidth = 1.75.dp,
+                            color = contentColor
+                        )
+                    } else {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(12.dp),
+                            strokeWidth = 1.75.dp,
+                            color = contentColor
+                        )
+                    }
+                }
+                else -> {
+                    Icon(
+                        imageVector = Icons.Default.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
+            Text(
+                text = when {
+                    isRunning && port > 0 -> "Live :$port"
+                    isRunning -> "Live"
+                    isStarting -> "Starting"
+                    else -> "Run Site"
+                },
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ActiveWorkspaceCard(
     activeFolder: WorkspaceFolder?,
     activePath: String,
+    webDevServerState: WebDevServerState = WebDevServerState(),
     onBrowseFiles: () -> Unit,
+    onRunSite: () -> Unit = {},
     onExport: () -> Unit = {},
     onOpenInTerminal: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
+    val isThisServerRunning = activePath.isNotBlank() &&
+        webDevServerState.workspacePath == activePath &&
+        webDevServerState.status == WebServerStatus.RUNNING
+    val isThisServerStarting = activePath.isNotBlank() &&
+        webDevServerState.workspacePath == activePath &&
+        webDevServerState.status == WebServerStatus.STARTING
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -1455,6 +1694,23 @@ fun ActiveWorkspaceCard(
                                 }
                             )
                             DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        if (isThisServerRunning && webDevServerState.port > 0) {
+                                            "Live Preview (:${webDevServerState.port})"
+                                        } else {
+                                            "Run Site"
+                                        }
+                                    )
+                                },
+                                leadingIcon = { Icon(Icons.Default.Public, contentDescription = null) },
+                                enabled = activePath.isNotBlank(),
+                                onClick = {
+                                    menuExpanded = false
+                                    onRunSite()
+                                }
+                            )
+                            DropdownMenuItem(
                                 text = { Text("Open in Terminal") },
                                 leadingIcon = { Icon(Icons.Default.Terminal, contentDescription = null) },
                                 enabled = activePath.isNotBlank(),
@@ -1524,8 +1780,17 @@ fun ActiveWorkspaceCard(
 
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (activePath.isNotBlank()) {
+                        RunSitePillButton(
+                            isRunning = isThisServerRunning,
+                            isStarting = isThisServerStarting,
+                            port = webDevServerState.port,
+                            onClick = onRunSite
+                        )
+                    }
                     OutlinedButton(
                         onClick = onExport,
                         modifier = Modifier.minimumInteractiveComponentSize(),
@@ -1573,14 +1838,20 @@ fun ActiveWorkspaceCard(
 fun WorkspaceItemCard(
     workspace: WorkspaceFolder,
     isActive: Boolean,
+    webDevServerState: WebDevServerState = WebDevServerState(),
     onSelect: () -> Unit,
     onBrowse: () -> Unit,
+    onRunSite: () -> Unit = {},
     onExport: () -> Unit = {},
     onOpenInTerminal: () -> Unit = {},
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
+    val isThisServerRunning = webDevServerState.workspacePath == workspace.path &&
+        webDevServerState.status == WebServerStatus.RUNNING
+    val isThisServerStarting = webDevServerState.workspacePath == workspace.path &&
+        webDevServerState.status == WebServerStatus.STARTING
     val icon = when {
         workspace.isDefault -> Icons.Default.Home
         workspace.isExternal -> Icons.Default.SdCard
@@ -1673,26 +1944,55 @@ fun WorkspaceItemCard(
                 }
             },
             trailingContent = {
-                Box {
-                    IconButton(onClick = { menuExpanded = true }) {
-                        Icon(
-                            imageVector = Icons.Default.MoreVert,
-                            contentDescription = "Workspace actions"
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    if (workspace.exists) {
+                        RunSitePillButton(
+                            isRunning = isThisServerRunning,
+                            isStarting = isThisServerStarting,
+                            port = webDevServerState.port,
+                            onClick = onRunSite
                         )
                     }
-                    DropdownMenu(
-                        expanded = menuExpanded,
-                        onDismissRequest = { menuExpanded = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Browse files") },
-                            leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null) },
-                            enabled = workspace.exists,
-                            onClick = {
-                                menuExpanded = false
-                                onBrowse()
-                            }
-                        )
+                    Box {
+                        IconButton(onClick = { menuExpanded = true }) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "Workspace actions"
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Browse files") },
+                                leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null) },
+                                enabled = workspace.exists,
+                                onClick = {
+                                    menuExpanded = false
+                                    onBrowse()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        if (isThisServerRunning && webDevServerState.port > 0) {
+                                            "Live Preview (:${webDevServerState.port})"
+                                        } else {
+                                            "Run Site"
+                                        }
+                                    )
+                                },
+                                leadingIcon = { Icon(Icons.Default.Public, contentDescription = null) },
+                                enabled = workspace.exists,
+                                onClick = {
+                                    menuExpanded = false
+                                    onRunSite()
+                                }
+                            )
                         DropdownMenuItem(
                             text = { Text("Open in Terminal") },
                             leadingIcon = { Icon(Icons.Default.Terminal, contentDescription = null) },
@@ -1734,6 +2034,7 @@ fun WorkspaceItemCard(
                         }
                     }
                 }
+                }
             }
         )
     }
@@ -1755,6 +2056,8 @@ fun WorkspaceFileBrowserSheet(
     searchResults: List<WorkspaceSearchResult> = emptyList(),
     isSearching: Boolean = false,
     selectedEntryPath: String? = null,
+    webDevServerState: WebDevServerState = WebDevServerState(),
+    onRunSite: () -> Unit = {},
     onToggleTreeView: () -> Unit = {},
     onToggleTreeDirectory: (String) -> Unit = {},
     onCollapseAllTree: () -> Unit = {},
@@ -1783,6 +2086,10 @@ fun WorkspaceFileBrowserSheet(
     var headerMenuExpanded by remember { mutableStateOf(false) }
     val reducedMotion = LocalReducedMotion.current
     val breadcrumbScrollState = rememberScrollState()
+    val isThisServerRunning = webDevServerState.workspacePath == workspace.path &&
+        webDevServerState.status == WebServerStatus.RUNNING
+    val isThisServerStarting = webDevServerState.workspacePath == workspace.path &&
+        webDevServerState.status == WebServerStatus.STARTING
 
     val trimmedQuery = fileSearchQuery.trim()
     val isAllFilesSearch = isSearchOpen && searchAllWorkspace && trimmedQuery.isNotEmpty()
@@ -1965,6 +2272,22 @@ fun WorkspaceFileBrowserSheet(
                             }
                         )
                         DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (isThisServerRunning && webDevServerState.port > 0) {
+                                        "Live Preview (:${webDevServerState.port})"
+                                    } else {
+                                        "Run Site"
+                                    }
+                                )
+                            },
+                            leadingIcon = { Icon(Icons.Default.Public, contentDescription = null) },
+                            onClick = {
+                                headerMenuExpanded = false
+                                onRunSite()
+                            }
+                        )
+                        DropdownMenuItem(
                             text = { Text("Open in Terminal") },
                             leadingIcon = { Icon(Icons.Default.Terminal, contentDescription = null) },
                             onClick = {
@@ -1983,13 +2306,29 @@ fun WorkspaceFileBrowserSheet(
             }
         }
 
-        // Always-visible auto-scrolling Breadcrumb bar
+        // Header Live/Run Site pill + auto-scrolling Breadcrumb bar
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(breadcrumbScrollState),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            RunSitePillButton(
+                isRunning = isThisServerRunning,
+                isStarting = isThisServerStarting,
+                port = webDevServerState.port,
+                onClick = onRunSite
+            )
+            VerticalDivider(
+                modifier = Modifier
+                    .padding(horizontal = 8.dp)
+                    .height(20.dp),
+                color = MaterialTheme.colorScheme.outlineVariant
+            )
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(breadcrumbScrollState),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
             val isAtRoot = treeViewEnabled || currentSubpath.isEmpty()
             Box(
                 modifier = Modifier
@@ -2034,6 +2373,7 @@ fun WorkspaceFileBrowserSheet(
                         )
                     }
                 }
+            }
             }
         }
 
@@ -2691,6 +3031,8 @@ fun FilePreviewDialog(
     symbols: List<CodeSymbol> = emptyList(),
     workspacePath: String? = null,
     wordWrap: Boolean = true,
+    hasWebProject: Boolean = false,
+    onPreviewSite: (() -> Unit)? = null,
     onToggleWordWrap: (Boolean) -> Unit = {},
     onSaveContent: (String, (Result<Unit>) -> Unit) -> Unit = { _, onRes ->
         onRes(Result.failure(UnsupportedOperationException("Saving is unavailable")))
@@ -2701,6 +3043,7 @@ fun FilePreviewDialog(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
     val listState = rememberLazyListState()
     val horizontalScrollState = rememberScrollState()
     val reducedMotion = LocalReducedMotion.current
@@ -2711,14 +3054,22 @@ fun FilePreviewDialog(
     var isFindOpen by rememberSaveable(fileItem.path) { mutableStateOf(false) }
     var findQuery by rememberSaveable(fileItem.path) { mutableStateOf("") }
     var currentMatchOrdinal by rememberSaveable(fileItem.path) { mutableIntStateOf(0) }
+    var editFindMatchesCount by remember(fileItem.path) { mutableIntStateOf(0) }
     var showOutlineSheet by rememberSaveable(fileItem.path) { mutableStateOf(false) }
     var overflowExpanded by remember { mutableStateOf(false) }
-    var editedContent by remember(fileItem.path, content) { mutableStateOf(content) }
+    var editedValue by remember(fileItem.path) {
+        mutableStateOf(TextFieldValue(content, TextRange(0)))
+    }
+    val editorHistory = remember(fileItem.path) { CodeEditorHistory(content) }
+    var editorVersion by remember(fileItem.path) { mutableIntStateOf(0) }
     var isSaving by remember { mutableStateOf(false) }
+    var justSaved by remember(fileItem.path) { mutableStateOf(false) }
     var pendingDiscardTarget by rememberSaveable(fileItem.path) { mutableStateOf<PreviewDiscardTarget?>(null) }
 
     val ext = fileItem.extension.lowercase()
     val isMarkdownFile = ext == "md" || ext == "markdown"
+    val isHtmlFile = ext == "html" || ext == "htm"
+    val canPreviewSite = onPreviewSite != null && (isHtmlFile || hasWebProject)
     val previewError = fileContentResult?.error
     val isTruncated = fileContentResult?.isTruncated == true
     val isBinary = remember(fileItem.extension, content, fileContentResult) {
@@ -2728,7 +3079,23 @@ fun FilePreviewDialog(
             content.startsWith("[Binary file")
     }
     val canEdit = !isBinary && !isTruncated && previewError == null
-    val hasUnsavedChanges = isEditing && editedContent != content
+    val hasUnsavedChanges = isEditing && editedValue.text != content
+
+    LaunchedEffect(fileItem.path, content) {
+        if (!isEditing) {
+            editedValue = TextFieldValue(content, TextRange(0))
+            editorHistory.reset(content)
+            editorVersion++
+            justSaved = false
+        }
+    }
+
+    LaunchedEffect(justSaved) {
+        if (justSaved) {
+            delay(1500L)
+            justSaved = false
+        }
+    }
 
     val lines = remember(content, isBinary, previewError) {
         if (isBinary || previewError != null) emptyList() else content.lines()
@@ -2753,20 +3120,36 @@ fun FilePreviewDialog(
         currentMatchOrdinal.coerceIn(0, matchingLineIndices.lastIndex)
     }
     val activeMatchLineIndex = matchingLineIndices.getOrNull(activeMatchOrdinal)
+    val activeEditMatchIndex = if (editFindMatchesCount <= 0) {
+        0
+    } else {
+        currentMatchOrdinal.coerceIn(0, editFindMatchesCount - 1)
+    }
+
+    LaunchedEffect(findQuery, isEditing) {
+        currentMatchOrdinal = 0
+    }
 
     LaunchedEffect(findQuery, matchingLineIndices) {
-        currentMatchOrdinal = 0
-        val firstIdx = matchingLineIndices.firstOrNull()
-        if (firstIdx != null) {
-            if (reducedMotion) {
-                listState.scrollToItem(firstIdx)
-            } else {
-                listState.animateScrollToItem(firstIdx)
+        if (!isEditing) {
+            currentMatchOrdinal = 0
+            val firstIdx = matchingLineIndices.firstOrNull()
+            if (firstIdx != null) {
+                if (reducedMotion) {
+                    listState.scrollToItem(firstIdx)
+                } else {
+                    listState.animateScrollToItem(firstIdx)
+                }
             }
         }
     }
 
     fun jumpToMatch(targetOrdinal: Int) {
+        if (isEditing) {
+            if (editFindMatchesCount <= 0) return
+            currentMatchOrdinal = ((targetOrdinal % editFindMatchesCount) + editFindMatchesCount) % editFindMatchesCount
+            return
+        }
         if (matchingLineIndices.isEmpty()) return
         val wrapped = ((targetOrdinal % matchingLineIndices.size) + matchingLineIndices.size) % matchingLineIndices.size
         currentMatchOrdinal = wrapped
@@ -2780,15 +3163,32 @@ fun FilePreviewDialog(
         }
     }
 
+    fun enterEditMode() {
+        if (!canEdit) return
+        isRenderedMarkdown = false
+        editedValue = TextFieldValue(content, TextRange(0))
+        editorHistory.reset(content)
+        editorVersion++
+        justSaved = false
+        currentMatchOrdinal = 0
+        isEditing = true
+    }
+
     fun performDiscardTarget(target: PreviewDiscardTarget) {
         when (target) {
             PreviewDiscardTarget.DISMISS -> onDismiss()
             PreviewDiscardTarget.EXIT_EDIT -> {
-                editedContent = content
+                editedValue = TextFieldValue(content, TextRange(0))
+                editorHistory.reset(content)
+                editorVersion++
+                justSaved = false
                 isEditing = false
             }
             PreviewDiscardTarget.SWITCH_TO_RENDERED -> {
-                editedContent = content
+                editedValue = TextFieldValue(content, TextRange(0))
+                editorHistory.reset(content)
+                editorVersion++
+                justSaved = false
                 isEditing = false
                 isRenderedMarkdown = true
             }
@@ -2806,11 +3206,11 @@ fun FilePreviewDialog(
     fun saveEdits() {
         if (isSaving || !hasUnsavedChanges) return
         isSaving = true
-        onSaveContent(editedContent) { result ->
+        onSaveContent(editedValue.text) { result ->
             isSaving = false
             result.onSuccess {
-                isEditing = false
-                Toast.makeText(context, "Saved ${fileItem.name}", Toast.LENGTH_SHORT).show()
+                justSaved = true
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             }.onFailure { err ->
                 Toast.makeText(
                     context,
@@ -2820,6 +3220,11 @@ fun FilePreviewDialog(
             }
         }
     }
+
+    // Observe editorVersion so Undo/Redo button enabled states recompose immediately
+    val historyRevision = editorVersion
+    val canUndoNow = historyRevision >= 0 && editorHistory.canUndo && !isSaving
+    val canRedoNow = historyRevision >= 0 && editorHistory.canRedo && !isSaving
 
     Dialog(
         onDismissRequest = { requestLeaveOrRun(PreviewDiscardTarget.DISMISS) },
@@ -2854,90 +3259,155 @@ fun FilePreviewDialog(
                         },
                         title = {
                             Column {
-                                Text(
-                                    text = if (hasUnsavedChanges) "${fileItem.name} •" else fileItem.name,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = fileItem.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    AnimatedVisibility(
+                                        visible = hasUnsavedChanges,
+                                        enter = fadeIn(AgyMotion.effectsFast()) + scaleIn(AgyMotion.spatialFast()),
+                                        exit = fadeOut(AgyMotion.effectsFast()) + scaleOut(AgyMotion.spatialFast())
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .padding(start = 6.dp)
+                                                .size(8.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.tertiary)
+                                        )
+                                    }
+                                }
                                 Text(
                                     text = when {
                                         isLoading -> "Loading…"
                                         isSaving -> "Saving…"
-                                        isEditing -> if (hasUnsavedChanges) "Editing • Unsaved changes" else "Editing"
+                                        isEditing -> when {
+                                            hasUnsavedChanges -> "Editing • Unsaved"
+                                            justSaved -> "Saved"
+                                            else -> "Editing"
+                                        }
                                         isBinary -> "Binary • ${formatBytes(fileItem.sizeBytes)}"
                                         previewError != null -> "Error loading file"
                                         isMarkdownFile && isRenderedMarkdown -> "Markdown • Rendered"
                                         else -> "${formatBytes(fileItem.sizeBytes)} • ${lines.size} lines"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         },
                         actions = {
-                            // Action 1: Save (when editing), Rendered/Raw toggle (Markdown), or Edit
                             if (isEditing) {
                                 IconButton(
-                                    onClick = { saveEdits() },
-                                    enabled = !isSaving && hasUnsavedChanges
+                                    onClick = {
+                                        editorHistory.undo(editedValue)?.let { restored ->
+                                            editedValue = restored
+                                            editorVersion++
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                    },
+                                    enabled = canUndoNow,
+                                    modifier = Modifier.size(40.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Save,
-                                        contentDescription = "Save file",
-                                        tint = if (hasUnsavedChanges) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        }
+                                        imageVector = Icons.AutoMirrored.Filled.Undo,
+                                        contentDescription = "Undo"
                                     )
                                 }
-                            } else if (isMarkdownFile && !isBinary && previewError == null) {
                                 IconButton(
                                     onClick = {
-                                        val nextRendered = !isRenderedMarkdown
-                                        if (nextRendered) {
-                                            isFindOpen = false
-                                            findQuery = ""
+                                        editorHistory.redo(editedValue)?.let { restored ->
+                                            editedValue = restored
+                                            editorVersion++
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         }
-                                        isRenderedMarkdown = nextRendered
-                                    }
+                                    },
+                                    enabled = canRedoNow,
+                                    modifier = Modifier.size(40.dp)
                                 ) {
                                     Icon(
-                                        imageVector = if (isRenderedMarkdown) Icons.Default.Code else Icons.Default.Article,
-                                        contentDescription = if (isRenderedMarkdown) "Show raw markdown" else "Show rendered markdown",
-                                        tint = if (isRenderedMarkdown) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        }
+                                        imageVector = Icons.AutoMirrored.Filled.Redo,
+                                        contentDescription = "Redo"
                                     )
                                 }
                             } else {
-                                IconButton(
-                                    onClick = {
-                                        isFindOpen = false
-                                        findQuery = ""
-                                        isRenderedMarkdown = false
-                                        editedContent = content
-                                        isEditing = true
-                                    },
-                                    enabled = canEdit
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Edit,
-                                        contentDescription = "Edit file",
-                                        tint = if (canEdit) {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        } else {
-                                            MaterialTheme.colorScheme.outline
+                                if (canPreviewSite && isHtmlFile) {
+                                    Surface(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onPreviewSite?.invoke()
+                                        },
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Public,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = "Preview Site",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1
+                                            )
                                         }
-                                    )
+                                    }
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                }
+                                if (isMarkdownFile && !isBinary && previewError == null) {
+                                    IconButton(
+                                        onClick = {
+                                            val nextRendered = !isRenderedMarkdown
+                                            if (nextRendered) {
+                                                isFindOpen = false
+                                                findQuery = ""
+                                            }
+                                            isRenderedMarkdown = nextRendered
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isRenderedMarkdown) Icons.Default.Code else Icons.Default.Article,
+                                            contentDescription = if (isRenderedMarkdown) "Show raw markdown" else "Show rendered markdown",
+                                            tint = if (isRenderedMarkdown) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            }
+                                        )
+                                    }
+                                } else {
+                                    IconButton(
+                                        onClick = { enterEditMode() },
+                                        enabled = canEdit
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Edit,
+                                            contentDescription = "Edit file",
+                                            tint = if (canEdit) {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            } else {
+                                                MaterialTheme.colorScheme.outline
+                                            }
+                                        )
+                                    }
                                 }
                             }
 
-                            // Action 2: Find-in-file toggle
+                            // Find-in-file toggle (available in both Read and Edit modes)
                             IconButton(
                                 onClick = {
                                     val next = !isFindOpen
@@ -2946,12 +3416,13 @@ fun FilePreviewDialog(
                                         findQuery = ""
                                     }
                                 },
-                                enabled = !isBinary && !isEditing && !isRenderedMarkdown && previewError == null
+                                enabled = !isBinary && !isRenderedMarkdown && previewError == null,
+                                modifier = if (isEditing) Modifier.size(40.dp) else Modifier
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Search,
                                     contentDescription = if (isFindOpen) "Close find" else "Find in file",
-                                    tint = if (isFindOpen && !isEditing && !isRenderedMarkdown) {
+                                    tint = if (isFindOpen && !isRenderedMarkdown) {
                                         MaterialTheme.colorScheme.primary
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant
@@ -2959,9 +3430,77 @@ fun FilePreviewDialog(
                                 )
                             }
 
-                            // Action 3: Overflow MoreVert menu
+                            if (isEditing) {
+                                val saveContainerColor by animateColorAsState(
+                                    targetValue = when {
+                                        justSaved -> MaterialTheme.colorScheme.tertiaryContainer
+                                        hasUnsavedChanges -> MaterialTheme.colorScheme.primary
+                                        else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                                    },
+                                    animationSpec = AgyMotion.effectsFast(),
+                                    label = "SavePillContainer"
+                                )
+                                val saveContentColor by animateColorAsState(
+                                    targetValue = when {
+                                        justSaved -> MaterialTheme.colorScheme.onTertiaryContainer
+                                        hasUnsavedChanges -> MaterialTheme.colorScheme.onPrimary
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                    },
+                                    animationSpec = AgyMotion.effectsFast(),
+                                    label = "SavePillContent"
+                                )
+
+                                Surface(
+                                    onClick = { saveEdits() },
+                                    enabled = !isSaving && hasUnsavedChanges,
+                                    shape = CircleShape,
+                                    color = saveContainerColor,
+                                    contentColor = saveContentColor,
+                                    modifier = Modifier.padding(horizontal = 2.dp)
+                                ) {
+                                    AnimatedContent(
+                                        targetState = justSaved,
+                                        transitionSpec = {
+                                            if (reducedMotion) {
+                                                EnterTransition.None togetherWith ExitTransition.None
+                                            } else {
+                                                (fadeIn(AgyMotion.effectsFastSpec(false)) +
+                                                    scaleIn(AgyMotion.spatialFastSpec(false), initialScale = 0.9f))
+                                                    .togetherWith(
+                                                        fadeOut(AgyMotion.effectsFastSpec(false)) +
+                                                            scaleOut(AgyMotion.spatialFastSpec(false), targetScale = 0.9f)
+                                                    )
+                                            }
+                                        },
+                                        label = "SavePillMorph"
+                                    ) { savedState ->
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (savedState) Icons.Default.Check else Icons.Default.Save,
+                                                contentDescription = if (savedState) "Saved" else "Save file",
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Text(
+                                                text = if (savedState) "Saved" else "Save",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Overflow MoreVert menu
                             Box {
-                                IconButton(onClick = { overflowExpanded = true }) {
+                                IconButton(
+                                    onClick = { overflowExpanded = true },
+                                    modifier = if (isEditing) Modifier.size(40.dp) else Modifier
+                                ) {
                                     Icon(
                                         imageVector = Icons.Default.MoreVert,
                                         contentDescription = "More options"
@@ -2974,7 +3513,7 @@ fun FilePreviewDialog(
                                     if (isEditing) {
                                         DropdownMenuItem(
                                             text = { Text("Exit Edit Mode") },
-                                            leadingIcon = { Icon(Icons.Default.Close, contentDescription = null) },
+                                            leadingIcon = { Icon(Icons.Default.Visibility, contentDescription = null) },
                                             onClick = {
                                                 overflowExpanded = false
                                                 requestLeaveOrRun(PreviewDiscardTarget.EXIT_EDIT)
@@ -2987,11 +3526,17 @@ fun FilePreviewDialog(
                                             enabled = canEdit,
                                             onClick = {
                                                 overflowExpanded = false
-                                                isFindOpen = false
-                                                findQuery = ""
-                                                isRenderedMarkdown = false
-                                                editedContent = content
-                                                isEditing = true
+                                                enterEditMode()
+                                            }
+                                        )
+                                    }
+                                    if (canPreviewSite) {
+                                        DropdownMenuItem(
+                                            text = { Text("Preview Site") },
+                                            leadingIcon = { Icon(Icons.Default.Public, contentDescription = null) },
+                                            onClick = {
+                                                overflowExpanded = false
+                                                onPreviewSite?.invoke()
                                             }
                                         )
                                     }
@@ -3030,6 +3575,8 @@ fun FilePreviewDialog(
                                                 showOutlineSheet = true
                                             }
                                         )
+                                    }
+                                    if (!isBinary && !isRenderedMarkdown && previewError == null) {
                                         DropdownMenuItem(
                                             text = { Text("Word Wrap") },
                                             leadingIcon = { Icon(Icons.Default.WrapText, contentDescription = null) },
@@ -3048,7 +3595,7 @@ fun FilePreviewDialog(
                                             leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
                                             onClick = {
                                                 overflowExpanded = false
-                                                val sourceText = if (isEditing) editedContent else content
+                                                val sourceText = if (isEditing) editedValue.text else content
                                                 try {
                                                     val textToCopy = if (sourceText.length > MAX_CLIPBOARD_CHARS) {
                                                         sourceText.substring(0, MAX_CLIPBOARD_CHARS)
@@ -3265,27 +3812,6 @@ fun FilePreviewDialog(
                             }
                         }
 
-                        isEditing -> {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .verticalScroll(rememberScrollState())
-                                    .imePadding()
-                                    .padding(16.dp)
-                            ) {
-                                OutlinedTextField(
-                                    value = editedContent,
-                                    onValueChange = { editedContent = it },
-                                    enabled = !isSaving,
-                                    textStyle = MaterialTheme.typography.bodySmall.copy(
-                                        fontFamily = MonospaceFontFamily,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    ),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
-                        }
-
                         isMarkdownFile && isRenderedMarkdown -> {
                             MarkdownContent(
                                 content = content,
@@ -3296,172 +3822,230 @@ fun FilePreviewDialog(
                             )
                         }
 
-                        content.isBlank() -> {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(1f),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Text(
-                                        text = "(Empty file)",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    if (canEdit) {
-                                        FilledTonalButton(
-                                            onClick = {
-                                                editedContent = content
-                                                isEditing = true
-                                            }
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Edit,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Edit File")
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
                         else -> {
-                            // Compact Find-in-file bar (hidden in Edit or Rendered Markdown mode)
-                            if (isFindOpen) {
-                                Surface(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    tonalElevation = 1.dp
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        OutlinedTextField(
-                                            value = findQuery,
-                                            onValueChange = { findQuery = it },
-                                            placeholder = { Text("Find in file") },
-                                            singleLine = true,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        if (findQuery.isNotBlank()) {
-                                            Text(
-                                                text = if (matchingLineIndices.isEmpty()) {
-                                                    "0/0"
-                                                } else {
-                                                    "${activeMatchOrdinal + 1}/${matchingLineIndices.size}"
-                                                },
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontFamily = MonospaceFontFamily,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.padding(horizontal = 4.dp)
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = { jumpToMatch(activeMatchOrdinal - 1) },
-                                            enabled = matchingLineIndices.isNotEmpty(),
-                                            modifier = Modifier.size(48.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.KeyboardArrowUp,
-                                                contentDescription = "Previous match"
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = { jumpToMatch(activeMatchOrdinal + 1) },
-                                            enabled = matchingLineIndices.isNotEmpty(),
-                                            modifier = Modifier.size(48.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.KeyboardArrowDown,
-                                                contentDescription = "Next match"
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = {
-                                                isFindOpen = false
-                                                findQuery = ""
-                                            },
-                                            modifier = Modifier.size(48.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Close,
-                                                contentDescription = "Close find"
-                                            )
-                                        }
-                                    }
-                                }
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            }
-
-                            val codeModifier = if (wordWrap) {
-                                Modifier
-                                    .fillMaxSize()
-                                    .background(MaterialTheme.colorScheme.surfaceContainerLowest)
-                            } else {
-                                Modifier
-                                    .fillMaxSize()
-                                    .background(MaterialTheme.colorScheme.surfaceContainerLowest)
-                                    .horizontalScroll(horizontalScrollState)
-                            }
-
-                            SelectionContainer(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(1f)
+                            // Compact Find-in-file bar usable in both Read and Edit modes
+                            AnimatedVisibility(
+                                visible = isFindOpen,
+                                enter = fadeIn(AgyMotion.effectsFast()),
+                                exit = fadeOut(AgyMotion.effectsFast())
                             ) {
-                                LazyColumn(
-                                    state = listState,
-                                    modifier = codeModifier,
-                                    contentPadding = PaddingValues(vertical = 8.dp)
-                                ) {
-                                    itemsIndexed(lines) { index, line ->
-                                        val highlighted = remember(line, ext, highlightColors) {
-                                            highlightCodeLine(
-                                                line = line,
-                                                language = ext,
-                                                colors = highlightColors
-                                            )
-                                        }
-                                        val isActiveMatch = index == activeMatchLineIndex
+                                Column {
+                                    Surface(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        tonalElevation = 1.dp
+                                    ) {
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .background(
-                                                    if (isActiveMatch) {
-                                                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f)
-                                                    } else {
-                                                        Color.Transparent
-                                                    }
-                                                )
-                                                .padding(horizontal = 10.dp, vertical = 1.dp),
-                                            verticalAlignment = Alignment.Top
+                                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
-                                            DisableSelection {
+                                            OutlinedTextField(
+                                                value = findQuery,
+                                                onValueChange = { findQuery = it },
+                                                placeholder = { Text("Find in file") },
+                                                singleLine = true,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            val totalMatchCount = if (isEditing) {
+                                                editFindMatchesCount
+                                            } else {
+                                                matchingLineIndices.size
+                                            }
+                                            val currentMatchNumber = if (isEditing) {
+                                                activeEditMatchIndex + 1
+                                            } else {
+                                                activeMatchOrdinal + 1
+                                            }
+                                            if (findQuery.isNotBlank()) {
                                                 Text(
-                                                    text = (index + 1).toString().padStart(gutterDigits, ' '),
-                                                    style = MaterialTheme.typography.bodySmall,
+                                                    text = if (totalMatchCount == 0) {
+                                                        "0/0"
+                                                    } else {
+                                                        "$currentMatchNumber/$totalMatchCount"
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall,
                                                     fontFamily = MonospaceFontFamily,
-                                                    color = highlightColors.lineNumber,
-                                                    modifier = Modifier.padding(end = 12.dp)
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.padding(horizontal = 4.dp)
                                                 )
                                             }
-                                            Text(
-                                                text = highlighted,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                fontFamily = MonospaceFontFamily,
-                                                softWrap = wordWrap
+                                            IconButton(
+                                                onClick = {
+                                                    val currentIdx = if (isEditing) activeEditMatchIndex else activeMatchOrdinal
+                                                    jumpToMatch(currentIdx - 1)
+                                                },
+                                                enabled = totalMatchCount > 0,
+                                                modifier = Modifier.size(48.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.KeyboardArrowUp,
+                                                    contentDescription = "Previous match"
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    val currentIdx = if (isEditing) activeEditMatchIndex else activeMatchOrdinal
+                                                    jumpToMatch(currentIdx + 1)
+                                                },
+                                                enabled = totalMatchCount > 0,
+                                                modifier = Modifier.size(48.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.KeyboardArrowDown,
+                                                    contentDescription = "Next match"
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    isFindOpen = false
+                                                    findQuery = ""
+                                                },
+                                                modifier = Modifier.size(48.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Close,
+                                                    contentDescription = "Close find"
+                                                )
+                                            }
+                                        }
+                                    }
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                }
+                            }
+
+                            AnimatedContent(
+                                targetState = isEditing,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f),
+                                transitionSpec = {
+                                    if (reducedMotion) {
+                                        EnterTransition.None togetherWith ExitTransition.None
+                                    } else {
+                                        (fadeIn(AgyMotion.effectsDefaultSpec(false)) +
+                                            slideInVertically(AgyMotion.spatialDefaultSpec(false)) { height ->
+                                                if (targetState) height / 18 else -height / 18
+                                            })
+                                            .togetherWith(
+                                                fadeOut(AgyMotion.effectsFastSpec(false)) +
+                                                    slideOutVertically(AgyMotion.spatialDefaultSpec(false)) { height ->
+                                                        if (targetState) -height / 18 else height / 18
+                                                    }
                                             )
+                                            .using(SizeTransform(clip = false))
+                                    }
+                                },
+                                label = "FilePreviewViewEditTransition"
+                            ) { editingMode ->
+                                if (editingMode) {
+                                    VisualCodeEditor(
+                                        value = editedValue,
+                                        onValueChange = { nextValue ->
+                                            val textChanged = nextValue.text != editedValue.text
+                                            editedValue = nextValue
+                                            if (textChanged) {
+                                                justSaved = false
+                                            }
+                                            editorHistory.record(nextValue)
+                                            editorVersion++
+                                        },
+                                        extension = ext,
+                                        wordWrap = wordWrap,
+                                        enabled = !isSaving,
+                                        findQuery = if (isFindOpen) findQuery else "",
+                                        activeFindMatchIndex = activeEditMatchIndex,
+                                        onFindMatchesCountChanged = { count ->
+                                            editFindMatchesCount = count
+                                        },
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else if (content.isBlank()) {
+                                    Box(
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Text(
+                                                text = "(Empty file)",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            if (canEdit) {
+                                                FilledTonalButton(onClick = { enterEditMode() }) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Edit,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text("Edit File")
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    val codeModifier = if (wordWrap) {
+                                        Modifier
+                                            .fillMaxSize()
+                                            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                                    } else {
+                                        Modifier
+                                            .fillMaxSize()
+                                            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                                            .horizontalScroll(horizontalScrollState)
+                                    }
+
+                                    SelectionContainer(modifier = Modifier.fillMaxSize()) {
+                                        LazyColumn(
+                                            state = listState,
+                                            modifier = codeModifier,
+                                            contentPadding = PaddingValues(vertical = 8.dp)
+                                        ) {
+                                            itemsIndexed(lines) { index, line ->
+                                                val highlighted = remember(line, ext, highlightColors) {
+                                                    highlightCodeLine(
+                                                        line = line,
+                                                        language = ext,
+                                                        colors = highlightColors
+                                                    )
+                                                }
+                                                val isActiveMatch = index == activeMatchLineIndex
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .background(
+                                                            if (isActiveMatch) {
+                                                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f)
+                                                            } else {
+                                                                Color.Transparent
+                                                            }
+                                                        )
+                                                        .padding(horizontal = 10.dp, vertical = 1.dp),
+                                                    verticalAlignment = Alignment.Top
+                                                ) {
+                                                    DisableSelection {
+                                                        Text(
+                                                            text = (index + 1).toString().padStart(gutterDigits, ' '),
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            fontFamily = MonospaceFontFamily,
+                                                            color = highlightColors.lineNumber,
+                                                            modifier = Modifier.padding(end = 12.dp)
+                                                        )
+                                                    }
+                                                    Text(
+                                                        text = highlighted,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        fontFamily = MonospaceFontFamily,
+                                                        softWrap = wordWrap
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
