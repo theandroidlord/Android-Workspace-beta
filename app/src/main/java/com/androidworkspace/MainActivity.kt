@@ -59,6 +59,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Info
@@ -124,6 +125,8 @@ import com.androidworkspace.ui.chat.ChatViewModel
 import com.androidworkspace.ui.chat.LiveVoiceOverlay
 import com.androidworkspace.ui.chat.MinimizedVoiceFloatingPill
 import com.androidworkspace.ui.components.EngineSwitchingOverlay
+import com.androidworkspace.ui.editor.CodeEditorScreen
+import com.androidworkspace.ui.editor.CodeEditorViewModel
 import com.androidworkspace.ui.settings.AboutDialog
 import com.androidworkspace.ui.settings.MultiEngineScreen
 import com.androidworkspace.ui.settings.SettingsScreen
@@ -153,7 +156,8 @@ enum class AppTab(val title: String, val icon: ImageVector) {
     TODO("To-Do List", Icons.Default.Checklist),
     TERMINAL("Terminal", Icons.Default.Terminal),
     WORKSPACES("Workspaces", Icons.Default.FolderOpen),
-    SETTINGS("Settings", Icons.Default.Tune)
+    SETTINGS("Settings", Icons.Default.Tune),
+    EDITOR("Code Editor", Icons.Default.Code)
 }
 
 class MainActivity : ComponentActivity() {
@@ -161,6 +165,7 @@ class MainActivity : ComponentActivity() {
     private val chatViewModel: ChatViewModel by viewModels()
     private val terminalViewModel: TerminalViewModel by viewModels()
     private val workspacesViewModel: WorkspacesViewModel by viewModels()
+    private val codeEditorViewModel: CodeEditorViewModel by viewModels()
     private val settingsViewModel: SettingsViewModel by viewModels()
     private val setupViewModel: SetupViewModel by viewModels()
     private val todoViewModel: TodoViewModel by viewModels()
@@ -221,6 +226,7 @@ class MainActivity : ComponentActivity() {
                     chatViewModel = chatViewModel,
                     terminalViewModel = terminalViewModel,
                     workspacesViewModel = workspacesViewModel,
+                    codeEditorViewModel = codeEditorViewModel,
                     settingsViewModel = settingsViewModel,
                     setupViewModel = setupViewModel,
                     todoViewModel = todoViewModel
@@ -251,6 +257,7 @@ fun AppRoot(
     chatViewModel: ChatViewModel,
     terminalViewModel: TerminalViewModel,
     workspacesViewModel: WorkspacesViewModel,
+    codeEditorViewModel: CodeEditorViewModel,
     settingsViewModel: SettingsViewModel,
     setupViewModel: SetupViewModel,
     todoViewModel: TodoViewModel
@@ -397,6 +404,7 @@ fun AppRoot(
             chatViewModel = chatViewModel,
             terminalViewModel = terminalViewModel,
             workspacesViewModel = workspacesViewModel,
+            codeEditorViewModel = codeEditorViewModel,
             settingsViewModel = settingsViewModel,
             todoViewModel = todoViewModel
         )
@@ -408,6 +416,7 @@ fun MainAppScaffold(
     chatViewModel: ChatViewModel,
     terminalViewModel: TerminalViewModel,
     workspacesViewModel: WorkspacesViewModel,
+    codeEditorViewModel: CodeEditorViewModel,
     settingsViewModel: SettingsViewModel,
     todoViewModel: TodoViewModel
 ) {
@@ -624,6 +633,7 @@ fun MainAppScaffold(
                 chatViewModel = chatViewModel,
                 terminalViewModel = terminalViewModel,
                 workspacesViewModel = workspacesViewModel,
+                codeEditorViewModel = codeEditorViewModel,
                 settingsViewModel = settingsViewModel,
                 todoViewModel = todoViewModel,
                 isDrawerOpen = false,
@@ -677,6 +687,7 @@ fun MainAppScaffold(
                     val navTabs = listOf(
                         AppTab.CHAT,
                         AppTab.WORKSPACES,
+                        AppTab.EDITOR,
                         AppTab.TODO,
                         AppTab.TERMINAL,
                         AppTab.SETTINGS
@@ -723,6 +734,7 @@ fun MainAppScaffold(
                     chatViewModel = chatViewModel,
                     terminalViewModel = terminalViewModel,
                     workspacesViewModel = workspacesViewModel,
+                    codeEditorViewModel = codeEditorViewModel,
                     settingsViewModel = settingsViewModel,
                     todoViewModel = todoViewModel,
                     isDrawerOpen = false,
@@ -790,6 +802,7 @@ fun MainAppScaffold(
                 chatViewModel = chatViewModel,
                 terminalViewModel = terminalViewModel,
                 workspacesViewModel = workspacesViewModel,
+                codeEditorViewModel = codeEditorViewModel,
                 settingsViewModel = settingsViewModel,
                 todoViewModel = todoViewModel,
                 isDrawerOpen = drawerState.isOpen,
@@ -1065,6 +1078,7 @@ private fun ColumnScope.DrawerContentBody(
         val drawerTabs = listOf(
             AppTab.CHAT,
             AppTab.WORKSPACES,
+            AppTab.EDITOR,
             AppTab.TODO,
             AppTab.TERMINAL,
             AppTab.SETTINGS
@@ -1236,6 +1250,7 @@ private fun MainTabContent(
     chatViewModel: ChatViewModel,
     terminalViewModel: TerminalViewModel,
     workspacesViewModel: WorkspacesViewModel,
+    codeEditorViewModel: CodeEditorViewModel,
     settingsViewModel: SettingsViewModel,
     todoViewModel: TodoViewModel,
     isDrawerOpen: Boolean,
@@ -1343,8 +1358,23 @@ private fun MainTabContent(
                             terminalViewModel.openInDirectory(path)
                             onSelectTab(AppTab.TERMINAL)
                         },
+                        onOpenInCodeEditor = { workspacePath, fileItem ->
+                            codeEditorViewModel.openWorkspaceAndFile(workspacePath, fileItem)
+                            onSelectTab(AppTab.EDITOR)
+                        },
                         isDrawerOpen = isDrawerOpen,
                         onOpenDrawer = onOpenDrawer
+                    )
+                }
+                AppTab.EDITOR -> {
+                    CodeEditorScreen(
+                        viewModel = codeEditorViewModel,
+                        isDrawerOpen = isDrawerOpen,
+                        onOpenDrawer = onOpenDrawer,
+                        onOpenInTerminal = { path ->
+                            terminalViewModel.openInDirectory(path)
+                            onSelectTab(AppTab.TERMINAL)
+                        }
                     )
                 }
                 AppTab.SETTINGS -> {

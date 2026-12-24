@@ -56,7 +56,10 @@ data class DetectedWebProject(
     val kind: WebProjectKind,
     val command: String,
     val defaultPort: Int,
-    val entryHint: String
+    val entryHint: String,
+    val projectRootPath: String = "",
+    val relativeLabel: String = ".",
+    val entryFile: String? = null
 )
 
 data class WebDevServerState(
@@ -82,6 +85,42 @@ class WebDevServerManager private constructor(private val context: Context) {
         private const val MAX_HTTP_HEADER_LINES = 128
         private const val SOCKET_TIMEOUT_MS = 10_000
         private const val DEFAULT_STATIC_PORT = 8080
+        private const val MAX_SCANNED_PROJECTS = 25
+
+        private val SCAN_SKIP_DIRS = setOf(
+            ".git",
+            "node_modules",
+            "build",
+            ".gradle",
+            "dist",
+            ".next",
+            "out",
+            "__pycache__",
+            ".venv",
+            "venv"
+        )
+
+        private val PROJECT_ASSET_SUBDIRS = setOf(
+            "assets",
+            "static",
+            "public",
+            "media",
+            "images",
+            "img",
+            "fonts",
+            "icons",
+            "styles",
+            "css",
+            "js",
+            "src",
+            "templates",
+            "migrations",
+            "tests",
+            "test",
+            "__tests__",
+            "coverage",
+            "vendor"
+        )
 
         private val ANSI_ESCAPE_REGEX = Regex("""\u001B\[[0-9;?]*[ -/]*[@-~]|\u001B\][^\u0007\u001B]*(?:\u0007|\u001B\\)""")
         private val FASTAPI_APP_VAR_REGEX = Regex("""(?m)^\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=]+)?=\s*FastAPI\s*\(""")
@@ -166,49 +205,59 @@ class WebDevServerManager private constructor(private val context: Context) {
     private val _state = MutableStateFlow(WebDevServerState())
     val state: StateFlow<WebDevServerState> = _state.asStateFlow()
 
-    fun detectProject(workspacePath: String): DetectedWebProject {
-        val root = File(workspacePath)
-        if (!root.exists() || !root.isDirectory) {
-            return DetectedWebProject(
-                kind = WebProjectKind.STATIC,
-                command = "",
-                defaultPort = DEFAULT_STATIC_PORT,
-                entryHint = "Directory index"
-            )
-        }
+    fun detectRunnableProjectOrNull(projectDirPath: String): DetectedWebProject? {
+        val root = File(projectDirPath)
+        if (!root.exists() || !root.isDirectory) return null
+        val canonicalRoot = runCatching { root.canonicalFile }.getOrNull() ?: root.absoluteFile
+        val rootAbs = canonicalRoot.absolutePath
 
         // 1. Node.js ecosystem (package.json)
-        val packageJson = File(root, "package.json")
+        val packageJson = File(canonicalRoot, "package.json")
         if (packageJson.isFile) {
-            detectFromPackageJson(root, packageJson)?.let { return it }
+            detectFromPackageJson(canonicalRoot, packageJson)?.let { detected ->
+                return detected.copy(
+                    projectRootPath = rootAbs,
+                    relativeLabel = "."
+                )
+            }
         }
 
         // 2. Python Django (manage.py)
-        val managePy = File(root, "manage.py")
+        val managePy = File(canonicalRoot, "manage.py")
         if (managePy.isFile) {
             return DetectedWebProject(
                 kind = WebProjectKind.PYTHON_DJANGO,
                 command = "python3 manage.py runserver 127.0.0.1:\${PORT:-8000}",
                 defaultPort = 8000,
-                entryHint = "manage.py"
+                entryHint = "manage.py",
+                projectRootPath = rootAbs,
+                relativeLabel = "."
             )
         }
 
         // 3. Python FastAPI / Flask / HTTP
-        detectPythonProject(root)?.let { return it }
+        detectPythonProject(canonicalRoot)?.let { detected ->
+            return detected.copy(
+                projectRootPath = rootAbs,
+                relativeLabel = "."
+            )
+        }
 
         // 4. Static HTML (index.html or any top-level .html/.htm)
-        val indexHtml = File(root, "index.html")
+        val indexHtml = File(canonicalRoot, "index.html")
         if (indexHtml.isFile) {
             return DetectedWebProject(
                 kind = WebProjectKind.STATIC,
                 command = "",
                 defaultPort = DEFAULT_STATIC_PORT,
-                entryHint = "index.html"
+                entryHint = "index.html",
+                projectRootPath = rootAbs,
+                relativeLabel = ".",
+                entryFile = "index.html"
             )
         }
 
-        val firstHtml = root.listFiles()
+        val firstHtml = canonicalRoot.listFiles()
             ?.filter {
                 it.isFile &&
                     !it.name.startsWith(".") &&
@@ -220,24 +269,105 @@ class WebDevServerManager private constructor(private val context: Context) {
                 kind = WebProjectKind.STATIC,
                 command = "",
                 defaultPort = DEFAULT_STATIC_PORT,
-                entryHint = firstHtml.name
+                entryHint = firstHtml.name,
+                projectRootPath = rootAbs,
+                relativeLabel = ".",
+                entryFile = firstHtml.name
             )
         }
 
-        // 5. Fallback: Static directory listing
-        return DetectedWebProject(
+        return null
+    }
+
+    fun detectProject(workspacePath: String): DetectedWebProject {
+        val root = File(workspacePath)
+        val resolvedRoot = if (root.exists() && root.isDirectory) {
+            runCatching { root.canonicalFile }.getOrNull()?.absolutePath ?: root.absolutePath
+        } else {
+            workspacePath
+        }
+        return detectRunnableProjectOrNull(workspacePath) ?: DetectedWebProject(
             kind = WebProjectKind.STATIC,
-            command = "",
+            command = "Built-in static server",
             defaultPort = DEFAULT_STATIC_PORT,
-            entryHint = "Directory index"
+            entryHint = "No index.html found",
+            projectRootPath = resolvedRoot,
+            relativeLabel = ".",
+            entryFile = null
         )
+    }
+
+    fun scanRunnableProjects(rootPath: String, maxDepth: Int = 3): List<DetectedWebProject> {
+        if (maxDepth < 0) return emptyList()
+        val root = File(rootPath)
+        if (!root.exists() || !root.isDirectory) return emptyList()
+        val canonicalRoot = runCatching { root.canonicalFile }.getOrNull() ?: return emptyList()
+        val rootNioPath = canonicalRoot.toPath()
+
+        val results = mutableListOf<DetectedWebProject>()
+        val visited = HashSet<String>()
+        val queue = ArrayDeque<Pair<File, Int>>()
+
+        visited.add(canonicalRoot.absolutePath)
+        queue.addLast(canonicalRoot to 0)
+
+        while (queue.isNotEmpty() && results.size < MAX_SCANNED_PROJECTS) {
+            val (dir, depth) = queue.removeFirst()
+            val detected = detectRunnableProjectOrNull(dir.absolutePath)
+            if (detected != null) {
+                val relativeLabel = if (dir == canonicalRoot) {
+                    "."
+                } else {
+                    rootNioPath.relativize(dir.toPath())
+                        .toString()
+                        .replace(File.separatorChar, '/')
+                        .ifEmpty { "." }
+                }
+                results.add(
+                    detected.copy(
+                        projectRootPath = dir.absolutePath,
+                        relativeLabel = relativeLabel
+                    )
+                )
+                if (results.size >= MAX_SCANNED_PROJECTS) break
+            }
+
+            if (depth >= maxDepth) continue
+
+            val children = dir.listFiles()
+                ?.filter { child ->
+                    if (!child.isDirectory) return@filter false
+                    val name = child.name
+                    if (name.startsWith(".") || name in SCAN_SKIP_DIRS || name in BLOCKED_PATH_SEGMENTS) {
+                        return@filter false
+                    }
+                    if (detected != null && name.lowercase(Locale.ROOT) in PROJECT_ASSET_SUBDIRS) {
+                        return@filter false
+                    }
+                    true
+                }
+                ?.sortedBy { it.name.lowercase(Locale.ROOT) }
+                ?: continue
+
+            for (child in children) {
+                val canonicalChild = runCatching { child.canonicalFile }.getOrNull() ?: continue
+                if (!canonicalChild.isDirectory) continue
+                if (!canonicalChild.toPath().startsWith(rootNioPath)) continue
+                if (visited.add(canonicalChild.absolutePath)) {
+                    queue.addLast(canonicalChild to (depth + 1))
+                }
+            }
+        }
+
+        return results
     }
 
     fun startServer(
         workspacePath: String,
         workspaceName: String,
         customCommand: String? = null,
-        preferredPort: Int? = null
+        preferredPort: Int? = null,
+        entryRelativePath: String? = null
     ) {
         val trimmedCustom = customCommand?.trim()?.takeIf { it.isNotEmpty() }
         val workspaceDir = File(workspacePath)
@@ -257,6 +387,30 @@ class WebDevServerManager private constructor(private val context: Context) {
             effectiveKind = detected.kind
             effectiveCommand = detected.command
         }
+
+        val entryValidation = sanitizeEntryRelativePath(entryRelativePath)
+        if (entryValidation is EntryPathResult.Invalid) {
+            synchronized(serverLock) {
+                stopActiveLocked(resetState = false)
+                val gen = sessionGeneration.incrementAndGet()
+                resetLogBuffer("[server] Invalid entry path: ${entryValidation.reason}")
+                _state.value = WebDevServerState(
+                    status = WebServerStatus.ERROR,
+                    workspacePath = workspacePath,
+                    workspaceName = workspaceName,
+                    projectKind = effectiveKind,
+                    command = effectiveCommand,
+                    port = 0,
+                    url = null,
+                    errorMessage = entryValidation.reason,
+                    logs = snapshotLogs(),
+                    reloadNonce = 0L
+                )
+                Log.w(TAG, "Rejected invalid entry path '$entryRelativePath' (gen=$gen)")
+            }
+            return
+        }
+        val cleanEntryPath = (entryValidation as EntryPathResult.Valid).cleanPath
 
         if (preferredPort != null && preferredPort !in 0..65535) {
             synchronized(serverLock) {
@@ -326,7 +480,8 @@ class WebDevServerManager private constructor(private val context: Context) {
             startStaticServer(
                 gen = myGen,
                 canonicalRoot = canonicalRoot,
-                preferredPort = preferredPort
+                preferredPort = preferredPort,
+                cleanEntryPath = cleanEntryPath
             )
         } else {
             val targetPort = preferredPort?.takeIf { it > 0 } ?: detected.defaultPort
@@ -335,7 +490,8 @@ class WebDevServerManager private constructor(private val context: Context) {
                 canonicalRoot = canonicalRoot,
                 projectKind = effectiveKind,
                 command = effectiveCommand,
-                targetPort = targetPort
+                targetPort = targetPort,
+                cleanEntryPath = cleanEntryPath
             )
         }
     }
@@ -403,7 +559,8 @@ class WebDevServerManager private constructor(private val context: Context) {
     private fun startStaticServer(
         gen: Long,
         canonicalRoot: File,
-        preferredPort: Int?
+        preferredPort: Int?,
+        cleanEntryPath: String?
     ) {
         val job = ioScope.launch {
             var serverSocket: ServerSocket? = null
@@ -425,7 +582,7 @@ class WebDevServerManager private constructor(private val context: Context) {
                 }
 
                 val actualPort = serverSocket.localPort
-                val url = "http://127.0.0.1:$actualPort"
+                val url = buildServerUrl(actualPort, cleanEntryPath)
                 appendLog(gen, "[static] Serving ${canonicalRoot.absolutePath} on $url")
                 updateStateIfGeneration(gen) { current ->
                     current.copy(
@@ -483,7 +640,8 @@ class WebDevServerManager private constructor(private val context: Context) {
         canonicalRoot: File,
         projectKind: WebProjectKind,
         command: String,
-        targetPort: Int
+        targetPort: Int,
+        cleanEntryPath: String?
     ) {
         val job = ioScope.launch {
             var process: Process? = null
@@ -570,7 +728,7 @@ class WebDevServerManager private constructor(private val context: Context) {
                             appendLog(gen, cleanLine)
                             if (_state.value.status == WebServerStatus.STARTING) {
                                 parseListeningPort(cleanLine)?.let { detectedPort ->
-                                    val url = "http://127.0.0.1:$detectedPort"
+                                    val url = buildServerUrl(detectedPort, cleanEntryPath)
                                     updateStateIfGeneration(gen) { current ->
                                         if (current.status == WebServerStatus.STARTING) {
                                             current.copy(
@@ -1232,6 +1390,43 @@ class WebDevServerManager private constructor(private val context: Context) {
             }
         }
         return sb.toString()
+    }
+
+    private sealed class EntryPathResult {
+        data class Valid(val cleanPath: String?) : EntryPathResult()
+        data class Invalid(val reason: String) : EntryPathResult()
+    }
+
+    private fun sanitizeEntryRelativePath(raw: String?): EntryPathResult {
+        if (raw.isNullOrBlank()) return EntryPathResult.Valid(null)
+        val trimmed = raw.trim()
+        if (trimmed == "." || trimmed == "/") return EntryPathResult.Valid(null)
+        if (trimmed.startsWith("/")) {
+            return EntryPathResult.Invalid("Entry path must be relative to the project root.")
+        }
+        if (trimmed.contains('\u0000') || trimmed.contains('\\') || trimmed.contains("://")) {
+            return EntryPathResult.Invalid("Entry path contains invalid characters.")
+        }
+        val rawSegments = trimmed.split('/')
+        val cleanSegments = mutableListOf<String>()
+        for (segment in rawSegments) {
+            when {
+                segment.isEmpty() || segment == "." -> continue
+                segment == ".." -> return EntryPathResult.Invalid("Path traversal ('..') is not allowed in entry path.")
+                segment in BLOCKED_PATH_SEGMENTS -> return EntryPathResult.Invalid("Access to restricted path '$segment' is blocked.")
+                else -> cleanSegments.add(segment)
+            }
+        }
+        if (cleanSegments.isEmpty()) return EntryPathResult.Valid(null)
+        return EntryPathResult.Valid(cleanSegments.joinToString("/") { encodeUrlSegment(it) })
+    }
+
+    private fun buildServerUrl(port: Int, cleanEntryPath: String?): String {
+        return if (cleanEntryPath.isNullOrEmpty()) {
+            "http://127.0.0.1:$port"
+        } else {
+            "http://127.0.0.1:$port/$cleanEntryPath"
+        }
     }
 
     private fun stripAnsi(text: String): String = ANSI_ESCAPE_REGEX.replace(text, "")

@@ -125,6 +125,9 @@ class WebDevServerManagerTest {
         assertEquals(WebProjectKind.STATIC, detected.kind)
         assertFalse(detected.kind.isDynamic)
         assertEquals("index.html", detected.entryHint)
+        assertEquals("index.html", detected.entryFile)
+        assertEquals(ws.canonicalPath, detected.projectRootPath)
+        assertEquals(".", detected.relativeLabel)
     }
 
     @Test
@@ -135,6 +138,9 @@ class WebDevServerManagerTest {
         val detected = manager().detectProject(ws.absolutePath)
         assertEquals(WebProjectKind.STATIC, detected.kind)
         assertEquals("about.html", detected.entryHint)
+        assertEquals("about.html", detected.entryFile)
+        assertEquals(ws.canonicalPath, detected.projectRootPath)
+        assertEquals(".", detected.relativeLabel)
     }
 
     @Test
@@ -143,7 +149,108 @@ class WebDevServerManagerTest {
 
         val detected = manager().detectProject(ws.absolutePath)
         assertEquals(WebProjectKind.STATIC, detected.kind)
-        assertEquals("Directory index", detected.entryHint)
+        assertEquals("Built-in static server", detected.command)
+        assertEquals("No index.html found", detected.entryHint)
+        assertEquals(ws.canonicalPath, detected.projectRootPath)
+        assertEquals(".", detected.relativeLabel)
+        assertNull(detected.entryFile)
+    }
+
+    @Test
+    fun detectRunnableProjectOrNull_returnsNullOnNonWebFolder() {
+        val ws = tempFolder.newFolder("kotlin_only")
+        File(ws, "Main.kt").writeText("fun main() { println(\"hi\") }")
+        File(ws, "README.md").writeText("# Notes")
+        File(ws, "build.gradle.kts").writeText("plugins {}")
+        File(ws, "main.py").writeText("print('not a web server')")
+
+        assertNull(manager().detectRunnableProjectOrNull(ws.absolutePath))
+        assertNull(manager().detectRunnableProjectOrNull(File(ws, "does_not_exist").absolutePath))
+    }
+
+    @Test
+    fun scanRunnableProjects_returnsEmptyListOnNonWebFolders() {
+        val ws = tempFolder.newFolder("non_web_repo")
+        val srcDir = File(ws, "src/main/kotlin").apply { mkdirs() }
+        File(srcDir, "App.kt").writeText("class App")
+        val docsDir = File(ws, "docs").apply { mkdirs() }
+        File(docsDir, "notes.txt").writeText("plain text")
+
+        val scanned = manager().scanRunnableProjects(ws.absolutePath)
+        assertTrue(scanned.isEmpty())
+    }
+
+    @Test
+    fun scanRunnableProjects_findsMultipleSubProjectsAndSkipsIgnoredDirs() {
+        val ws = tempFolder.newFolder("multi_project_ws")
+
+        val frontend = File(ws, "frontend").apply { mkdirs() }
+        File(frontend, "package.json").writeText(
+            """
+            {
+              "name": "frontend",
+              "scripts": { "dev": "vite" },
+              "devDependencies": { "vite": "^5.4.0" }
+            }
+            """.trimIndent()
+        )
+        File(frontend, "node_modules/pkg").apply { mkdirs() }.let {
+            File(it, "index.html").writeText("should be skipped")
+        }
+        File(frontend, "dist").apply { mkdirs() }.let {
+            File(it, "index.html").writeText("should be skipped")
+        }
+        File(frontend, "assets/demo").apply { mkdirs() }.let {
+            File(it, "index.html").writeText("should be skipped")
+        }
+
+        val landing = File(ws, "landing").apply { mkdirs() }
+        File(landing, "index.html").writeText("<h1>Landing</h1>")
+
+        val api = File(ws, "api").apply { mkdirs() }
+        File(api, "app.py").writeText(
+            """
+            from flask import Flask
+            app = Flask(__name__)
+            """.trimIndent()
+        )
+
+        val demosPortfolio = File(ws, "demos/portfolio").apply { mkdirs() }
+        File(demosPortfolio, "portfolio.html").writeText("<h1>Portfolio</h1>")
+
+        File(ws, ".hidden_site").apply { mkdirs() }.let {
+            File(it, "index.html").writeText("should be skipped")
+        }
+        File(ws, "build").apply { mkdirs() }.let {
+            File(it, "index.html").writeText("should be skipped")
+        }
+
+        val scanned = manager().scanRunnableProjects(ws.absolutePath)
+        assertEquals(4, scanned.size)
+
+        val byLabel = scanned.associateBy { it.relativeLabel }
+        assertEquals(setOf("api", "frontend", "landing", "demos/portfolio"), byLabel.keys)
+
+        val frontendProj = byLabel.getValue("frontend")
+        assertEquals(WebProjectKind.VITE, frontendProj.kind)
+        assertEquals(frontend.canonicalPath, frontendProj.projectRootPath)
+
+        val landingProj = byLabel.getValue("landing")
+        assertEquals(WebProjectKind.STATIC, landingProj.kind)
+        assertEquals(landing.canonicalPath, landingProj.projectRootPath)
+        assertEquals("index.html", landingProj.entryFile)
+
+        val apiProj = byLabel.getValue("api")
+        assertEquals(WebProjectKind.PYTHON_FLASK, apiProj.kind)
+        assertEquals(api.canonicalPath, apiProj.projectRootPath)
+
+        val portfolioProj = byLabel.getValue("demos/portfolio")
+        assertEquals(WebProjectKind.STATIC, portfolioProj.kind)
+        assertEquals(demosPortfolio.canonicalPath, portfolioProj.projectRootPath)
+        assertEquals("portfolio.html", portfolioProj.entryFile)
+
+        val shallowScan = manager().scanRunnableProjects(ws.absolutePath, maxDepth = 1)
+        assertEquals(setOf("api", "frontend", "landing"), shallowScan.map { it.relativeLabel }.toSet())
     }
 
     @Test
@@ -362,6 +469,31 @@ class WebDevServerManagerTest {
             Socket().use { it.connect(InetSocketAddress("127.0.0.1", boundPort), 500) }
         }.isSuccess
         assertFalse("Socket should be closed after stopServer()", connectAfterStopSucceeded)
+    }
+
+    @Test
+    fun startServer_withEntryRelativePath_setsUrlAndRejectsTraversal() {
+        val ws = tempFolder.newFolder("entry_path_site")
+        File(ws, "about.html").writeText("<h1>About Page</h1>")
+
+        val mgr = manager()
+        mgr.startServer(ws.absolutePath, "Entry Site", entryRelativePath = "about.html")
+        waitUntil { mgr.state.value.status == WebServerStatus.RUNNING }
+
+        val runningState = mgr.state.value
+        assertEquals("http://127.0.0.1:${runningState.port}/about.html", runningState.url)
+
+        val conn = (URL(runningState.url!!).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 3000
+            readTimeout = 3000
+        }
+        assertEquals(200, conn.responseCode)
+        assertEquals("<h1>About Page</h1>", conn.inputStream.bufferedReader().readText())
+        conn.disconnect()
+
+        mgr.startServer(ws.absolutePath, "Unsafe Entry", entryRelativePath = "../secret.html")
+        assertEquals(WebServerStatus.ERROR, mgr.state.value.status)
+        assertNull(mgr.state.value.url)
     }
 
     // -------------------------------------------------------------------------

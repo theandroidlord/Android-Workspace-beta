@@ -16,11 +16,6 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -101,8 +96,6 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NoteAdd
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.SdCard
@@ -145,7 +138,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -155,7 +147,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -188,17 +179,13 @@ import com.androidworkspace.model.WorkspaceFolder
 import com.androidworkspace.model.WorkspaceSearchResult
 import com.androidworkspace.model.WorkspaceTreeNode
 import com.androidworkspace.service.CodeSymbol
-import com.androidworkspace.service.DetectedWebProject
 import com.androidworkspace.service.EngineType
 import com.androidworkspace.service.FileOpener
 import com.androidworkspace.service.SafUriUtils
-import com.androidworkspace.service.WebDevServerState
-import com.androidworkspace.service.WebServerStatus
 import com.androidworkspace.ui.chat.MarkdownContent
 import com.androidworkspace.ui.components.highlightCodeLine
 import com.androidworkspace.ui.components.rememberCodeHighlightColors
 import com.androidworkspace.ui.theme.AgyMotion
-import com.androidworkspace.ui.theme.LocalIsDarkTheme
 import com.androidworkspace.ui.theme.LocalReducedMotion
 import com.androidworkspace.ui.theme.MonospaceFontFamily
 import kotlinx.coroutines.Dispatchers
@@ -219,7 +206,8 @@ fun WorkspacesScreen(
     isDrawerOpen: Boolean = false,
     onOpenDrawer: (() -> Unit)? = null,
     onMentionInChat: (String) -> Unit = {},
-    onOpenInTerminal: (String) -> Unit = {}
+    onOpenInTerminal: (String) -> Unit = {},
+    onOpenInCodeEditor: ((workspacePath: String, fileItem: WorkspaceFileItem?) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val conversations by workspacesViewModel.conversations.collectAsState()
@@ -244,19 +232,10 @@ fun WorkspacesScreen(
     val filePreviewResult by workspacesViewModel.filePreviewResult.collectAsState()
     val isLoadingPreview by workspacesViewModel.isLoadingPreview.collectAsState()
     val fileSymbols by workspacesViewModel.fileSymbols.collectAsState()
-    val webDevServerState by workspacesViewModel.webDevServerState.collectAsState()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val sheetSnackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-
-    var previewSiteWorkspacePath by rememberSaveable { mutableStateOf<String?>(null) }
-    var previewSiteWorkspaceName by rememberSaveable { mutableStateOf("") }
-
-    fun openWebPreview(workspacePath: String, workspaceName: String) {
-        previewSiteWorkspacePath = workspacePath
-        previewSiteWorkspaceName = workspaceName
-    }
 
     var showNewFolderDialog by rememberSaveable { mutableStateOf(false) }
     var newFolderName by rememberSaveable { mutableStateOf("") }
@@ -477,16 +456,9 @@ fun WorkspacesScreen(
                     ActiveWorkspaceCard(
                         activeFolder = activeFolder,
                         activePath = activeWorkspacePath,
-                        webDevServerState = webDevServerState,
                         onBrowseFiles = {
                             val folder = activeFolder ?: fallbackFolder
                             workspacesViewModel.openFileBrowser(folder)
-                        },
-                        onRunSite = {
-                            val folder = activeFolder ?: fallbackFolder
-                            if (folder.path.isNotBlank()) {
-                                openWebPreview(folder.path, folder.name)
-                            }
                         },
                         onExport = {
                             val folder = activeFolder ?: fallbackFolder
@@ -509,6 +481,14 @@ fun WorkspacesScreen(
                             val targetPath = activeFolder?.path ?: activeWorkspacePath
                             if (targetPath.isNotBlank()) {
                                 onOpenInTerminal(targetPath)
+                            }
+                        },
+                        onOpenInCodeEditor = onOpenInCodeEditor?.let { callback ->
+                            {
+                                val targetPath = activeFolder?.path ?: activeWorkspacePath
+                                if (targetPath.isNotBlank()) {
+                                    callback(targetPath, null)
+                                }
                             }
                         }
                     )
@@ -540,7 +520,6 @@ fun WorkspacesScreen(
                         ),
                     workspace = ws,
                     isActive = ws.path == activeWorkspacePath,
-                    webDevServerState = webDevServerState,
                     onSelect = {
                         if (ws.path != activeWorkspacePath) {
                             workspacesViewModel.switchWorkspace(ws)
@@ -550,7 +529,6 @@ fun WorkspacesScreen(
                         }
                     },
                     onBrowse = { workspacesViewModel.openFileBrowser(ws) },
-                    onRunSite = { openWebPreview(ws.path, ws.name) },
                     onExport = {
                         workspacesViewModel.exportWorkspace(
                             folder = ws,
@@ -568,6 +546,9 @@ fun WorkspacesScreen(
                         )
                     },
                     onOpenInTerminal = { onOpenInTerminal(ws.path) },
+                    onOpenInCodeEditor = onOpenInCodeEditor?.let { callback ->
+                        { callback(ws.path, null) }
+                    },
                     onDelete = { workspaceToDeleteId = ws.id }
                 )
             }
@@ -719,8 +700,6 @@ fun WorkspacesScreen(
                     searchResults = searchResults,
                     isSearching = isSearching,
                     selectedEntryPath = selectedEntryPath,
-                    webDevServerState = webDevServerState,
-                    onRunSite = { openWebPreview(activeBrowsing.path, activeBrowsing.name) },
                     onToggleTreeView = { workspacesViewModel.setTreeViewEnabled(!treeViewEnabled) },
                     onToggleTreeDirectory = { rel -> workspacesViewModel.toggleTreeDirectory(rel) },
                     onCollapseAllTree = { workspacesViewModel.collapseAllTreeDirectories() },
@@ -824,6 +803,12 @@ fun WorkspacesScreen(
                         workspacesViewModel.closeFileBrowser()
                         onOpenInTerminal(resolvedDir)
                     },
+                    onOpenInCodeEditor = onOpenInCodeEditor?.let { callback ->
+                        {
+                            workspacesViewModel.closeFileBrowser()
+                            callback(activeBrowsing.path, null)
+                        }
+                    },
                     onGrantStoragePermission = { SafUriUtils.openAllFilesAccessSettings(context) },
                     onClose = { workspacesViewModel.closeFileBrowser() }
                 )
@@ -840,21 +825,6 @@ fun WorkspacesScreen(
     // File Content Syntax Preview & Edit Modal
     filePreview?.let { (fileItem, content) ->
         val activeWs = browsingWorkspace
-        val hasWebProject by produceState(initialValue = false, activeWs?.path) {
-            val wsPath = activeWs?.path
-            value = if (wsPath.isNullOrBlank()) {
-                false
-            } else {
-                withContext(Dispatchers.IO) {
-                    val detected = workspacesViewModel.detectWebProject(wsPath)
-                    detected.kind.isDynamic || detected.entryHint != "Directory index"
-                }
-            }
-        }
-        val isServerRunningForWorkspace = activeWs != null &&
-            webDevServerState.workspacePath == activeWs.path &&
-            (webDevServerState.status == WebServerStatus.RUNNING ||
-                webDevServerState.status == WebServerStatus.STARTING)
 
         FilePreviewDialog(
             fileItem = fileItem,
@@ -864,9 +834,12 @@ fun WorkspacesScreen(
             symbols = fileSymbols,
             workspacePath = activeWs?.path,
             wordWrap = codePreviewWordWrap,
-            hasWebProject = hasWebProject || isServerRunningForWorkspace,
-            onPreviewSite = if (activeWs != null) {
-                { openWebPreview(activeWs.path, activeWs.name) }
+            onOpenInCodeEditor = if (onOpenInCodeEditor != null && activeWs != null) {
+                {
+                    workspacesViewModel.closeFilePreview()
+                    workspacesViewModel.closeFileBrowser()
+                    onOpenInCodeEditor.invoke(activeWs.path, fileItem)
+                }
             } else null,
             onToggleWordWrap = { enabled -> workspacesViewModel.setCodePreviewWordWrap(enabled) },
             onSaveContent = { newContent, onResult ->
@@ -891,48 +864,6 @@ fun WorkspacesScreen(
                 onMentionInChat(mentionToken)
             },
             onDismiss = { workspacesViewModel.closeFilePreview() }
-        )
-    }
-
-    // Live Local Web Preview Sheet
-    previewSiteWorkspacePath?.let { targetWsPath ->
-        val matchingWorkspace = workspaces.firstOrNull { it.path == targetWsPath }
-        val targetWsName = previewSiteWorkspaceName.ifBlank {
-            matchingWorkspace?.name ?: java.io.File(targetWsPath).name.ifBlank { "Workspace" }
-        }
-        val detectedProject by produceState<DetectedWebProject?>(initialValue = null, targetWsPath) {
-            value = withContext(Dispatchers.IO) {
-                workspacesViewModel.detectWebProject(targetWsPath)
-            }
-        }
-        val isSameWorkspace = webDevServerState.workspacePath == targetWsPath
-        val effectiveServerState = if (isSameWorkspace || webDevServerState.workspacePath == null) {
-            webDevServerState.copy(
-                workspacePath = webDevServerState.workspacePath ?: targetWsPath,
-                workspaceName = webDevServerState.workspaceName ?: targetWsName
-            )
-        } else {
-            WebDevServerState(
-                status = WebServerStatus.IDLE,
-                workspacePath = targetWsPath,
-                workspaceName = targetWsName
-            )
-        }
-
-        WebPreviewSheet(
-            serverState = effectiveServerState,
-            detectedProject = detectedProject,
-            onStart = { customCommand, port ->
-                workspacesViewModel.startWebDevServer(
-                    workspacePath = targetWsPath,
-                    workspaceName = targetWsName,
-                    customCommand = customCommand,
-                    preferredPort = port
-                )
-            },
-            onStop = { workspacesViewModel.stopWebDevServer() },
-            onClearLogs = { workspacesViewModel.clearWebDevLogs() },
-            onDismiss = { previewSiteWorkspacePath = null }
         )
     }
 
@@ -1479,141 +1410,18 @@ fun StoragePermissionBanner(onGrantClick: () -> Unit) {
     }
 }
 
-@Composable
-private fun RunSitePillButton(
-    isRunning: Boolean,
-    isStarting: Boolean = false,
-    port: Int = 0,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val reducedMotion = LocalReducedMotion.current
-    val isDarkTheme = LocalIsDarkTheme.current
-    val haptic = LocalHapticFeedback.current
-    val liveGreen = if (isDarkTheme) Color(0xFF4ADE80) else Color(0xFF16A34A)
-
-    val pulseAlpha = if (isRunning && !reducedMotion) {
-        val transition = rememberInfiniteTransition(label = "RunSiteLivePulse")
-        transition.animateFloat(
-            initialValue = 0.4f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 900),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "RunSitePulseAlpha"
-        ).value
-    } else {
-        1f
-    }
-
-    val containerColor by animateColorAsState(
-        targetValue = when {
-            isRunning -> liveGreen.copy(alpha = if (isDarkTheme) 0.16f else 0.12f)
-            isStarting -> MaterialTheme.colorScheme.tertiaryContainer
-            else -> MaterialTheme.colorScheme.secondaryContainer
-        },
-        animationSpec = AgyMotion.effectsFast(),
-        label = "RunSiteContainerColor"
-    )
-    val contentColor by animateColorAsState(
-        targetValue = when {
-            isRunning -> liveGreen
-            isStarting -> MaterialTheme.colorScheme.onTertiaryContainer
-            else -> MaterialTheme.colorScheme.onSecondaryContainer
-        },
-        animationSpec = AgyMotion.effectsFast(),
-        label = "RunSiteContentColor"
-    )
-    val borderStroke = if (isRunning) {
-        BorderStroke(1.dp, liveGreen.copy(alpha = 0.42f))
-    } else {
-        null
-    }
-
-    Surface(
-        onClick = {
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            onClick()
-        },
-        modifier = modifier.defaultMinSize(minHeight = 36.dp),
-        shape = CircleShape,
-        color = containerColor,
-        contentColor = contentColor,
-        border = borderStroke
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            when {
-                isRunning -> {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(liveGreen.copy(alpha = pulseAlpha))
-                    )
-                }
-                isStarting -> {
-                    if (reducedMotion) {
-                        CircularProgressIndicator(
-                            progress = { 0.7f },
-                            modifier = Modifier.size(12.dp),
-                            strokeWidth = 1.75.dp,
-                            color = contentColor
-                        )
-                    } else {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(12.dp),
-                            strokeWidth = 1.75.dp,
-                            color = contentColor
-                        )
-                    }
-                }
-                else -> {
-                    Icon(
-                        imageVector = Icons.Default.PlayArrow,
-                        contentDescription = null,
-                        modifier = Modifier.size(15.dp)
-                    )
-                }
-            }
-            Text(
-                text = when {
-                    isRunning && port > 0 -> "Live :$port"
-                    isRunning -> "Live"
-                    isStarting -> "Starting"
-                    else -> "Run Site"
-                },
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1
-            )
-        }
-    }
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ActiveWorkspaceCard(
     activeFolder: WorkspaceFolder?,
     activePath: String,
-    webDevServerState: WebDevServerState = WebDevServerState(),
     onBrowseFiles: () -> Unit,
-    onRunSite: () -> Unit = {},
     onExport: () -> Unit = {},
     onOpenInTerminal: () -> Unit = {},
+    onOpenInCodeEditor: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
-    val isThisServerRunning = activePath.isNotBlank() &&
-        webDevServerState.workspacePath == activePath &&
-        webDevServerState.status == WebServerStatus.RUNNING
-    val isThisServerStarting = activePath.isNotBlank() &&
-        webDevServerState.workspacePath == activePath &&
-        webDevServerState.status == WebServerStatus.STARTING
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -1693,23 +1501,17 @@ fun ActiveWorkspaceCard(
                                     onBrowseFiles()
                                 }
                             )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        if (isThisServerRunning && webDevServerState.port > 0) {
-                                            "Live Preview (:${webDevServerState.port})"
-                                        } else {
-                                            "Run Site"
-                                        }
-                                    )
-                                },
-                                leadingIcon = { Icon(Icons.Default.Public, contentDescription = null) },
-                                enabled = activePath.isNotBlank(),
-                                onClick = {
-                                    menuExpanded = false
-                                    onRunSite()
-                                }
-                            )
+                            if (onOpenInCodeEditor != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Open in Code Editor") },
+                                    leadingIcon = { Icon(Icons.Default.Code, contentDescription = null) },
+                                    enabled = activePath.isNotBlank(),
+                                    onClick = {
+                                        menuExpanded = false
+                                        onOpenInCodeEditor()
+                                    }
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text("Open in Terminal") },
                                 leadingIcon = { Icon(Icons.Default.Terminal, contentDescription = null) },
@@ -1782,15 +1584,6 @@ fun ActiveWorkspaceCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (activePath.isNotBlank()) {
-                        RunSitePillButton(
-                            isRunning = isThisServerRunning,
-                            isStarting = isThisServerStarting,
-                            port = webDevServerState.port,
-                            onClick = onRunSite,
-                            modifier = Modifier.align(Alignment.CenterVertically)
-                        )
-                    }
                     OutlinedButton(
                         onClick = onExport,
                         modifier = Modifier.minimumInteractiveComponentSize(),
@@ -1838,20 +1631,15 @@ fun ActiveWorkspaceCard(
 fun WorkspaceItemCard(
     workspace: WorkspaceFolder,
     isActive: Boolean,
-    webDevServerState: WebDevServerState = WebDevServerState(),
     onSelect: () -> Unit,
     onBrowse: () -> Unit,
-    onRunSite: () -> Unit = {},
     onExport: () -> Unit = {},
     onOpenInTerminal: () -> Unit = {},
+    onOpenInCodeEditor: (() -> Unit)? = null,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
-    val isThisServerRunning = webDevServerState.workspacePath == workspace.path &&
-        webDevServerState.status == WebServerStatus.RUNNING
-    val isThisServerStarting = webDevServerState.workspacePath == workspace.path &&
-        webDevServerState.status == WebServerStatus.STARTING
     val icon = when {
         workspace.isDefault -> Icons.Default.Home
         workspace.isExternal -> Icons.Default.SdCard
@@ -1944,55 +1732,37 @@ fun WorkspaceItemCard(
                 }
             },
             trailingContent = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    if (workspace.exists) {
-                        RunSitePillButton(
-                            isRunning = isThisServerRunning,
-                            isStarting = isThisServerStarting,
-                            port = webDevServerState.port,
-                            onClick = onRunSite
+                Box {
+                    IconButton(onClick = { menuExpanded = true }) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = "Workspace actions"
                         )
                     }
-                    Box {
-                        IconButton(onClick = { menuExpanded = true }) {
-                            Icon(
-                                imageVector = Icons.Default.MoreVert,
-                                contentDescription = "Workspace actions"
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Browse files") },
+                            leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null) },
+                            enabled = workspace.exists,
+                            onClick = {
+                                menuExpanded = false
+                                onBrowse()
+                            }
+                        )
+                        if (onOpenInCodeEditor != null) {
+                            DropdownMenuItem(
+                                text = { Text("Open in Code Editor") },
+                                leadingIcon = { Icon(Icons.Default.Code, contentDescription = null) },
+                                enabled = workspace.exists,
+                                onClick = {
+                                    menuExpanded = false
+                                    onOpenInCodeEditor()
+                                }
                             )
                         }
-                        DropdownMenu(
-                            expanded = menuExpanded,
-                            onDismissRequest = { menuExpanded = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Browse files") },
-                                leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null) },
-                                enabled = workspace.exists,
-                                onClick = {
-                                    menuExpanded = false
-                                    onBrowse()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        if (isThisServerRunning && webDevServerState.port > 0) {
-                                            "Live Preview (:${webDevServerState.port})"
-                                        } else {
-                                            "Run Site"
-                                        }
-                                    )
-                                },
-                                leadingIcon = { Icon(Icons.Default.Public, contentDescription = null) },
-                                enabled = workspace.exists,
-                                onClick = {
-                                    menuExpanded = false
-                                    onRunSite()
-                                }
-                            )
                         DropdownMenuItem(
                             text = { Text("Open in Terminal") },
                             leadingIcon = { Icon(Icons.Default.Terminal, contentDescription = null) },
@@ -2034,7 +1804,6 @@ fun WorkspaceItemCard(
                         }
                     }
                 }
-                }
             }
         )
     }
@@ -2056,8 +1825,6 @@ fun WorkspaceFileBrowserSheet(
     searchResults: List<WorkspaceSearchResult> = emptyList(),
     isSearching: Boolean = false,
     selectedEntryPath: String? = null,
-    webDevServerState: WebDevServerState = WebDevServerState(),
-    onRunSite: () -> Unit = {},
     onToggleTreeView: () -> Unit = {},
     onToggleTreeDirectory: (String) -> Unit = {},
     onCollapseAllTree: () -> Unit = {},
@@ -2078,6 +1845,7 @@ fun WorkspaceFileBrowserSheet(
     onCopyPath: (WorkspaceFileItem) -> Unit = {},
     onMentionInChat: (WorkspaceFileItem) -> Unit = {},
     onOpenInTerminal: (targetDirPath: String?) -> Unit = {},
+    onOpenInCodeEditor: (() -> Unit)? = null,
     onGrantStoragePermission: () -> Unit = {},
     onClose: () -> Unit,
     modifier: Modifier = Modifier
@@ -2086,10 +1854,6 @@ fun WorkspaceFileBrowserSheet(
     var headerMenuExpanded by remember { mutableStateOf(false) }
     val reducedMotion = LocalReducedMotion.current
     val breadcrumbScrollState = rememberScrollState()
-    val isThisServerRunning = webDevServerState.workspacePath == workspace.path &&
-        webDevServerState.status == WebServerStatus.RUNNING
-    val isThisServerStarting = webDevServerState.workspacePath == workspace.path &&
-        webDevServerState.status == WebServerStatus.STARTING
 
     val trimmedQuery = fileSearchQuery.trim()
     val isAllFilesSearch = isSearchOpen && searchAllWorkspace && trimmedQuery.isNotEmpty()
@@ -2271,22 +2035,16 @@ fun WorkspaceFileBrowserSheet(
                                 onCreateDirClick(null)
                             }
                         )
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    if (isThisServerRunning && webDevServerState.port > 0) {
-                                        "Live Preview (:${webDevServerState.port})"
-                                    } else {
-                                        "Run Site"
-                                    }
-                                )
-                            },
-                            leadingIcon = { Icon(Icons.Default.Public, contentDescription = null) },
-                            onClick = {
-                                headerMenuExpanded = false
-                                onRunSite()
-                            }
-                        )
+                        if (onOpenInCodeEditor != null) {
+                            DropdownMenuItem(
+                                text = { Text("Open in Code Editor") },
+                                leadingIcon = { Icon(Icons.Default.Code, contentDescription = null) },
+                                onClick = {
+                                    headerMenuExpanded = false
+                                    onOpenInCodeEditor()
+                                }
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("Open in Terminal") },
                             leadingIcon = { Icon(Icons.Default.Terminal, contentDescription = null) },
@@ -2306,29 +2064,13 @@ fun WorkspaceFileBrowserSheet(
             }
         }
 
-        // Header Live/Run Site pill + auto-scrolling Breadcrumb bar
+        // Auto-scrolling Breadcrumb bar
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(breadcrumbScrollState),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            RunSitePillButton(
-                isRunning = isThisServerRunning,
-                isStarting = isThisServerStarting,
-                port = webDevServerState.port,
-                onClick = onRunSite
-            )
-            VerticalDivider(
-                modifier = Modifier
-                    .padding(horizontal = 8.dp)
-                    .height(20.dp),
-                color = MaterialTheme.colorScheme.outlineVariant
-            )
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .horizontalScroll(breadcrumbScrollState),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
             val isAtRoot = treeViewEnabled || currentSubpath.isEmpty()
             Box(
                 modifier = Modifier
@@ -2373,7 +2115,6 @@ fun WorkspaceFileBrowserSheet(
                         )
                     }
                 }
-            }
             }
         }
 
@@ -3031,8 +2772,7 @@ fun FilePreviewDialog(
     symbols: List<CodeSymbol> = emptyList(),
     workspacePath: String? = null,
     wordWrap: Boolean = true,
-    hasWebProject: Boolean = false,
-    onPreviewSite: (() -> Unit)? = null,
+    onOpenInCodeEditor: (() -> Unit)? = null,
     onToggleWordWrap: (Boolean) -> Unit = {},
     onSaveContent: (String, (Result<Unit>) -> Unit) -> Unit = { _, onRes ->
         onRes(Result.failure(UnsupportedOperationException("Saving is unavailable")))
@@ -3068,8 +2808,6 @@ fun FilePreviewDialog(
 
     val ext = fileItem.extension.lowercase()
     val isMarkdownFile = ext == "md" || ext == "markdown"
-    val isHtmlFile = ext == "html" || ext == "htm"
-    val canPreviewSite = onPreviewSite != null && (isHtmlFile || hasWebProject)
     val previewError = fileContentResult?.error
     val isTruncated = fileContentResult?.isTruncated == true
     val isBinary = remember(fileItem.extension, content, fileContentResult) {
@@ -3338,36 +3076,6 @@ fun FilePreviewDialog(
                                     )
                                 }
                             } else {
-                                if (canPreviewSite && isHtmlFile) {
-                                    Surface(
-                                        onClick = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onPreviewSite?.invoke()
-                                        },
-                                        shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.secondaryContainer,
-                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Public,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                            Text(
-                                                text = "Preview Site",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1
-                                            )
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                }
                                 if (isMarkdownFile && !isBinary && previewError == null) {
                                     IconButton(
                                         onClick = {
@@ -3530,13 +3238,13 @@ fun FilePreviewDialog(
                                             }
                                         )
                                     }
-                                    if (canPreviewSite) {
+                                    if (onOpenInCodeEditor != null) {
                                         DropdownMenuItem(
-                                            text = { Text("Preview Site") },
-                                            leadingIcon = { Icon(Icons.Default.Public, contentDescription = null) },
+                                            text = { Text("Open in Code Editor") },
+                                            leadingIcon = { Icon(Icons.Default.Code, contentDescription = null) },
                                             onClick = {
                                                 overflowExpanded = false
-                                                onPreviewSite?.invoke()
+                                                onOpenInCodeEditor()
                                             }
                                         )
                                     }
