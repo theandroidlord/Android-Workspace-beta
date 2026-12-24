@@ -79,6 +79,7 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.PlayArrow
@@ -155,6 +156,9 @@ import com.androidworkspace.ui.theme.AgyMotion
 import com.androidworkspace.ui.theme.LocalIsDarkTheme
 import com.androidworkspace.ui.theme.LocalReducedMotion
 import com.androidworkspace.ui.theme.MonospaceFontFamily
+import com.androidworkspace.ui.theme.onSemanticSuccessContainerColor
+import com.androidworkspace.ui.theme.semanticSuccessColor
+import com.androidworkspace.ui.theme.semanticSuccessContainerColor
 import com.androidworkspace.ui.workspaces.VisualCodeEditor
 import com.androidworkspace.ui.workspaces.WebPreviewSheet
 import java.io.File
@@ -163,81 +167,7 @@ import kotlin.math.log10
 import kotlin.math.pow
 
 private const val WIDE_EXPLORER_BREAKPOINT_DP = 840
-
-private val HTML5_STARTER_TEMPLATE = """
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Web Starter</title>
-  <style>
-    :root {
-      color-scheme: light dark;
-      --bg: #f6f8fc;
-      --card: #ffffff;
-      --text: #18202c;
-      --muted: #5a6578;
-      --accent: #3b6ef6;
-    }
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --bg: #10141c;
-        --card: #19202c;
-        --text: #eef2f8;
-        --muted: #9aa7bd;
-        --accent: #7aa2ff;
-      }
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      min-height: 100vh;
-      display: grid;
-      place-items: center;
-      padding: 24px;
-      font-family: system-ui, -apple-system, sans-serif;
-      background: var(--bg);
-      color: var(--text);
-    }
-    .card {
-      width: min(100%, 440px);
-      background: var(--card);
-      border-radius: 24px;
-      padding: 28px;
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.08);
-    }
-    h1 { margin: 0 0 8px; font-size: 1.5rem; }
-    p { margin: 0 0 20px; color: var(--muted); line-height: 1.5; }
-    button {
-      border: 0;
-      border-radius: 999px;
-      padding: 10px 18px;
-      font: inherit;
-      font-weight: 600;
-      background: var(--accent);
-      color: #fff;
-      cursor: pointer;
-    }
-  </style>
-</head>
-<body>
-  <main class="card">
-    <h1>Hello from Code Editor</h1>
-    <p>Edit <code>index.html</code> and save to live-reload this preview.</p>
-    <button id="counterBtn" type="button">Clicked 0 times</button>
-  </main>
-  <script>
-    let count = 0;
-    const btn = document.getElementById('counterBtn');
-    btn.addEventListener('click', () => {
-      count += 1;
-      btn.textContent = `Clicked ${'$'}{count} time${'$'}{count === 1 ? '' : 's'}`;
-    });
-  </script>
-</body>
-</html>
-""".trimIndent() + "\n"
+private const val COMPACT_TOP_BAR_BREAKPOINT_DP = 600
 
 /**
  * Clean Material 3 Expressive mobile Code Editor screen accessed from the navigation drawer.
@@ -248,7 +178,6 @@ fun CodeEditorScreen(
     viewModel: CodeEditorViewModel,
     isDrawerOpen: Boolean,
     onOpenDrawer: (() -> Unit)? = null,
-    onOpenInTerminal: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -283,8 +212,6 @@ fun CodeEditorScreen(
     var overflowExpanded by remember { mutableStateOf(false) }
 
     var showNewFileDialog by rememberSaveable { mutableStateOf(false) }
-    var newFileInitialName by rememberSaveable { mutableStateOf("") }
-    var newFileInitialContent by rememberSaveable { mutableStateOf("") }
     var showNewFolderDialog by rememberSaveable { mutableStateOf(false) }
 
     var pendingCloseTab by remember { mutableStateOf<EditorTab?>(null) }
@@ -303,16 +230,42 @@ fun CodeEditorScreen(
         viewModel.clearStatusMessage()
     }
 
-    LaunchedEffect(activeTabId) {
+    LaunchedEffect(activeTabId, activeTab?.isBinary, activeTab?.error) {
         if (activeTab == null || activeTab.isBinary || activeTab.error != null) {
             isFindBarOpen = false
         }
         findMatchCount = 0
     }
 
-    BackHandler(enabled = !isDrawerOpen && isFindBarOpen) {
-        isFindBarOpen = false
-        viewModel.setActiveTabFindQuery("")
+    val hasActiveOverlayOrFile = overflowExpanded ||
+        pendingCloseTab != null ||
+        pendingDeleteEntry != null ||
+        showNoWebProjectDialog ||
+        showNewFileDialog ||
+        showNewFolderDialog ||
+        showProjectPickerSheet ||
+        showWebPreviewSheet ||
+        isCompactExplorerOpen ||
+        isFindBarOpen ||
+        activeTab != null
+
+    BackHandler(enabled = !isDrawerOpen && hasActiveOverlayOrFile) {
+        when {
+            overflowExpanded -> overflowExpanded = false
+            pendingCloseTab != null -> pendingCloseTab = null
+            pendingDeleteEntry != null -> pendingDeleteEntry = null
+            showNoWebProjectDialog -> showNoWebProjectDialog = false
+            showNewFileDialog -> showNewFileDialog = false
+            showNewFolderDialog -> showNewFolderDialog = false
+            showProjectPickerSheet -> showProjectPickerSheet = false
+            showWebPreviewSheet -> showWebPreviewSheet = false
+            isCompactExplorerOpen -> isCompactExplorerOpen = false
+            isFindBarOpen -> {
+                isFindBarOpen = false
+                viewModel.setActiveTabFindQuery("")
+            }
+            activeTab != null -> viewModel.clearActiveTab()
+        }
     }
 
     fun launchWebPreview(project: DetectedWebProject) {
@@ -352,23 +305,6 @@ fun CodeEditorScreen(
         }
     }
 
-    fun handleNewHtmlStarter() {
-        val hasIndexHtml = explorerEntries.any {
-            !it.isDirectory && it.name.equals("index.html", ignoreCase = true)
-        }
-        if (!hasIndexHtml && selectedWorkspace != null) {
-            viewModel.createFile(
-                fileName = "index.html",
-                initialContent = HTML5_STARTER_TEMPLATE,
-                openAfterCreate = true
-            )
-        } else {
-            newFileInitialName = nextAvailableHtmlName(explorerEntries)
-            newFileInitialContent = HTML5_STARTER_TEMPLATE
-            showNewFileDialog = true
-        }
-    }
-
     fun requestCloseTab(tab: EditorTab) {
         if (tab.isDirty) {
             pendingCloseTab = tab
@@ -379,6 +315,7 @@ fun CodeEditorScreen(
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val isWideLayout = maxWidth >= WIDE_EXPLORER_BREAKPOINT_DP.dp
+        val isCompactTopBar = maxWidth < COMPACT_TOP_BAR_BREAKPOINT_DP.dp
         val isExplorerHighlighted = if (isWideLayout) isWideExplorerOpen else isCompactExplorerOpen
 
         val toggleExplorer: () -> Unit = {
@@ -402,7 +339,9 @@ fun CodeEditorScreen(
                     activeTab = activeTab,
                     selectedWorkspace = selectedWorkspace,
                     availableWorkspaces = availableWorkspaces,
+                    isCompactWidth = isCompactTopBar,
                     isExplorerOpen = isExplorerHighlighted,
+                    isFindBarOpen = isFindBarOpen,
                     isActiveTabEditable = isActiveTabEditable,
                     isActiveTabReadable = isActiveTabReadable,
                     serverState = webDevServerState,
@@ -427,13 +366,7 @@ fun CodeEditorScreen(
                     onOverflowExpandedChange = { overflowExpanded = it },
                     onNewFile = {
                         overflowExpanded = false
-                        newFileInitialName = ""
-                        newFileInitialContent = ""
                         showNewFileDialog = true
-                    },
-                    onNewHtmlStarter = {
-                        overflowExpanded = false
-                        handleNewHtmlStarter()
                     },
                     onNewFolder = {
                         overflowExpanded = false
@@ -450,13 +383,6 @@ fun CodeEditorScreen(
                     onToggleWordWrap = {
                         overflowExpanded = false
                         viewModel.toggleActiveTabWordWrap()
-                    },
-                    onOpenFolderInTerminal = {
-                        overflowExpanded = false
-                        val targetPath = resolveExplorerFolderPath(selectedWorkspace, explorerSubpath)
-                        if (targetPath != null) {
-                            onOpenInTerminal(targetPath)
-                        }
                     },
                     onCloseActiveTab = {
                         overflowExpanded = false
@@ -475,12 +401,12 @@ fun CodeEditorScreen(
                     AnimatedVisibility(
                         visible = isWideExplorerOpen,
                         enter = if (reducedMotion) EnterTransition.None else {
-                            expandHorizontally(AgyMotion.spatialDefaultSpec(false)) +
-                                fadeIn(AgyMotion.effectsFastSpec(false))
+                            expandHorizontally(AgyMotion.spatialDefaultSpec(reducedMotion)) +
+                                fadeIn(AgyMotion.effectsFastSpec(reducedMotion))
                         },
                         exit = if (reducedMotion) ExitTransition.None else {
-                            shrinkHorizontally(AgyMotion.spatialDefaultSpec(false)) +
-                                fadeOut(AgyMotion.effectsFastSpec(false))
+                            shrinkHorizontally(AgyMotion.spatialDefaultSpec(reducedMotion)) +
+                                fadeOut(AgyMotion.effectsFastSpec(reducedMotion))
                         }
                     ) {
                         Row(modifier = Modifier.fillMaxHeight()) {
@@ -501,11 +427,7 @@ fun CodeEditorScreen(
                                     onNavigateUp = { viewModel.navigateExplorerUp() },
                                     onNavigateSubpath = { viewModel.navigateExplorer(it) },
                                     onOpenFile = { viewModel.openFile(it) },
-                                    onRequestNewFile = {
-                                        newFileInitialName = ""
-                                        newFileInitialContent = ""
-                                        showNewFileDialog = true
-                                    },
+                                    onRequestNewFile = { showNewFileDialog = true },
                                     onRequestNewFolder = { showNewFolderDialog = true },
                                     onRefresh = { viewModel.refreshWorkspaces() },
                                     onRequestDelete = { pendingDeleteEntry = it },
@@ -525,12 +447,12 @@ fun CodeEditorScreen(
                     AnimatedVisibility(
                         visible = openTabs.isNotEmpty(),
                         enter = if (reducedMotion) EnterTransition.None else {
-                            expandVertically(AgyMotion.spatialDefaultSpec(false)) +
-                                fadeIn(AgyMotion.effectsFastSpec(false))
+                            expandVertically(AgyMotion.spatialDefaultSpec(reducedMotion)) +
+                                fadeIn(AgyMotion.effectsFastSpec(reducedMotion))
                         },
                         exit = if (reducedMotion) ExitTransition.None else {
-                            shrinkVertically(AgyMotion.spatialDefaultSpec(false)) +
-                                fadeOut(AgyMotion.effectsFastSpec(false))
+                            shrinkVertically(AgyMotion.spatialDefaultSpec(reducedMotion)) +
+                                fadeOut(AgyMotion.effectsFastSpec(reducedMotion))
                         }
                     ) {
                         EditorTabStrip(
@@ -555,12 +477,7 @@ fun CodeEditorScreen(
                                     isCompactExplorerOpen = true
                                 }
                             },
-                            onNewFile = {
-                                newFileInitialName = ""
-                                newFileInitialContent = ""
-                                showNewFileDialog = true
-                            },
-                            onNewHtmlStarter = { handleNewHtmlStarter() },
+                            onNewFile = { showNewFileDialog = true },
                             onNavigateUp = { viewModel.navigateExplorerUp() },
                             onNavigateSubpath = { viewModel.navigateExplorer(it) },
                             onOpenFile = { viewModel.openFile(it) },
@@ -631,11 +548,7 @@ fun CodeEditorScreen(
                         viewModel.openFile(entry)
                         isCompactExplorerOpen = false
                     },
-                    onRequestNewFile = {
-                        newFileInitialName = ""
-                        newFileInitialContent = ""
-                        showNewFileDialog = true
-                    },
+                    onRequestNewFile = { showNewFileDialog = true },
                     onRequestNewFolder = { showNewFolderDialog = true },
                     onRefresh = { viewModel.refreshWorkspaces() },
                     onRequestDelete = { pendingDeleteEntry = it },
@@ -676,27 +589,20 @@ fun CodeEditorScreen(
 
         if (showNewFileDialog) {
             CreateEntryDialog(
-                title = if (newFileInitialContent.isNotEmpty()) "New HTML File" else "New File",
+                title = "New File",
                 label = "File name",
                 placeholder = "e.g. index.html, app.js, styles.css",
-                initialValue = newFileInitialName,
+                initialValue = "",
                 confirmLabel = "Create",
                 onConfirm = { name ->
-                    val content = newFileInitialContent
                     showNewFileDialog = false
-                    newFileInitialName = ""
-                    newFileInitialContent = ""
                     viewModel.createFile(
                         fileName = name,
-                        initialContent = content,
+                        initialContent = "",
                         openAfterCreate = true
                     )
                 },
-                onDismiss = {
-                    showNewFileDialog = false
-                    newFileInitialName = ""
-                    newFileInitialContent = ""
-                }
+                onDismiss = { showNewFileDialog = false }
             )
         }
 
@@ -815,17 +721,7 @@ fun CodeEditorScreen(
                     )
                 },
                 confirmButton = {
-                    FilledTonalButton(
-                        onClick = {
-                            showNoWebProjectDialog = false
-                            handleNewHtmlStarter()
-                        }
-                    ) {
-                        Text("New HTML Starter")
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showNoWebProjectDialog = false }) {
+                    FilledTonalButton(onClick = { showNoWebProjectDialog = false }) {
                         Text("OK")
                     }
                 }
@@ -840,7 +736,9 @@ private fun CodeEditorTopBar(
     activeTab: EditorTab?,
     selectedWorkspace: WorkspaceFolder?,
     availableWorkspaces: List<WorkspaceFolder>,
+    isCompactWidth: Boolean,
     isExplorerOpen: Boolean,
+    isFindBarOpen: Boolean,
     isActiveTabEditable: Boolean,
     isActiveTabReadable: Boolean,
     serverState: WebDevServerState,
@@ -855,11 +753,9 @@ private fun CodeEditorTopBar(
     onRun: () -> Unit,
     onOverflowExpandedChange: (Boolean) -> Unit,
     onNewFile: () -> Unit,
-    onNewHtmlStarter: () -> Unit,
     onNewFolder: () -> Unit,
     onToggleFind: () -> Unit,
     onToggleWordWrap: () -> Unit,
-    onOpenFolderInTerminal: () -> Unit,
     onCloseActiveTab: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -870,222 +766,483 @@ private fun CodeEditorTopBar(
         activeTab?.history?.canRedo == true
     }
 
-    val explorerContainerColor by animateColorAsState(
-        targetValue = if (isExplorerOpen) colorScheme.primaryContainer else Color.Transparent,
-        animationSpec = AgyMotion.effectsFast(),
-        label = "explorerToggleBg"
-    )
-    val explorerIconTint by animateColorAsState(
-        targetValue = if (isExplorerOpen) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant,
-        animationSpec = AgyMotion.effectsFast(),
-        label = "explorerToggleFg"
-    )
-
-    TopAppBar(
-        windowInsets = TopAppBarDefaults.windowInsets.union(
-            WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
-        ),
-        navigationIcon = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (onOpenDrawer != null) {
-                    TwoLineMenuIcon(onClick = onOpenDrawer)
-                }
-                Surface(
-                    onClick = onToggleExplorer,
-                    shape = CircleShape,
-                    color = explorerContainerColor,
-                    modifier = Modifier
-                        .padding(end = 4.dp)
-                        .size(40.dp)
-                        .semantics {
-                            role = Role.Button
-                            contentDescription = if (isExplorerOpen) "Hide file explorer" else "Show file explorer"
-                        }
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Default.FolderOpen,
-                            contentDescription = null,
-                            tint = explorerIconTint,
-                            modifier = Modifier.size(20.dp)
-                        )
+    Surface(color = colorScheme.surface) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            TopAppBar(
+                windowInsets = TopAppBarDefaults.windowInsets.union(
+                    WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
+                ),
+                navigationIcon = {
+                    if (onOpenDrawer != null) {
+                        TwoLineMenuIcon(onClick = onOpenDrawer)
                     }
-                }
-            }
-        },
-        title = {
-            if (activeTab != null) {
-                val breadcrumb = remember(activeTab.id, activeTab.workspacePath, availableWorkspaces, selectedWorkspace) {
-                    buildTabBreadcrumb(activeTab, availableWorkspaces, selectedWorkspace)
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = activeTab.fileItem.name,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        AnimatedVisibility(
-                            visible = activeTab.isDirty,
-                            enter = if (reducedMotion) EnterTransition.None else {
-                                fadeIn(AgyMotion.effectsFastSpec(false)) + scaleIn(AgyMotion.spatialFastSpec(false))
-                            },
-                            exit = if (reducedMotion) ExitTransition.None else {
-                                fadeOut(AgyMotion.effectsFastSpec(false)) + scaleOut(AgyMotion.spatialFastSpec(false))
-                            }
+                },
+                title = {
+                    if (activeTab != null) {
+                        val breadcrumb = remember(
+                            activeTab.id,
+                            activeTab.workspacePath,
+                            availableWorkspaces,
+                            selectedWorkspace
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .padding(start = 6.dp)
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(colorScheme.tertiary)
+                            buildTabBreadcrumb(activeTab, availableWorkspaces, selectedWorkspace)
+                        }
+                        FileExplorerTitlePill(
+                            fileName = activeTab.fileItem.name,
+                            subtitle = when {
+                                activeTab.isSaving -> "$breadcrumb • Saving…"
+                                activeTab.isLoading -> "$breadcrumb • Loading…"
+                                else -> breadcrumb
+                            },
+                            isDirty = activeTab.isDirty,
+                            isExplorerOpen = isExplorerOpen,
+                            reducedMotion = reducedMotion,
+                            onClick = onToggleExplorer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(end = 6.dp)
+                        )
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(
+                                text = "Code Editor",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = selectedWorkspace?.name ?: "No workspace selected",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
-                    Text(
-                        text = when {
-                            activeTab.isSaving -> "$breadcrumb • Saving…"
-                            activeTab.isLoading -> "$breadcrumb • Loading…"
-                            else -> breadcrumb
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text(
-                        text = "Code Editor",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = selectedWorkspace?.name ?: "No workspace selected",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        },
-        actions = {
-            if (isActiveTabEditable && activeTab != null) {
-                IconButton(
-                    onClick = onUndo,
-                    enabled = canUndo,
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Undo,
-                        contentDescription = "Undo",
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                IconButton(
-                    onClick = onRedo,
-                    enabled = canRedo,
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Redo,
-                        contentDescription = "Redo",
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                },
+                actions = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(end = 4.dp)
+                    ) {
+                        if (!isCompactWidth && isActiveTabEditable && activeTab != null) {
+                            UndoRedoButtonGroup(
+                                canUndo = canUndo,
+                                canRedo = canRedo,
+                                onUndo = onUndo,
+                                onRedo = onRedo
+                            )
+                            FindTogglePill(
+                                isFindBarOpen = isFindBarOpen,
+                                onClick = onToggleFind
+                            )
+                            SaveStatusPill(
+                                isDirty = activeTab.isDirty,
+                                isSaving = activeTab.isSaving,
+                                justSaved = activeTab.justSaved,
+                                reducedMotion = reducedMotion,
+                                onClick = onSave
+                            )
+                        }
 
-                SaveStatusPill(
-                    isDirty = activeTab.isDirty,
-                    isSaving = activeTab.isSaving,
-                    justSaved = activeTab.justSaved,
-                    reducedMotion = reducedMotion,
-                    onClick = onSave
+                        RunPreviewPill(
+                            serverStatus = serverState.status,
+                            reducedMotion = reducedMotion,
+                            isDarkTheme = isDarkTheme,
+                            onClick = onRun
+                        )
+
+                        Box {
+                            IconButton(
+                                onClick = { onOverflowExpandedChange(true) },
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.MoreVert,
+                                    contentDescription = "Editor actions"
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = overflowExpanded,
+                                onDismissRequest = { onOverflowExpandedChange(false) }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("New File") },
+                                    leadingIcon = { Icon(Icons.Default.NoteAdd, contentDescription = null) },
+                                    enabled = selectedWorkspace != null,
+                                    onClick = onNewFile
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("New Folder") },
+                                    leadingIcon = { Icon(Icons.Default.CreateNewFolder, contentDescription = null) },
+                                    enabled = selectedWorkspace != null,
+                                    onClick = onNewFolder
+                                )
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text("Find in File") },
+                                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                                    enabled = isActiveTabReadable,
+                                    onClick = onToggleFind
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Word Wrap") },
+                                    leadingIcon = { Icon(Icons.Default.WrapText, contentDescription = null) },
+                                    trailingIcon = if (activeTab?.wordWrap == true) {
+                                        { Icon(Icons.Default.Check, contentDescription = null) }
+                                    } else null,
+                                    enabled = isActiveTabReadable,
+                                    onClick = onToggleWordWrap
+                                )
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text("Close Tab") },
+                                    leadingIcon = { Icon(Icons.Default.Close, contentDescription = null) },
+                                    enabled = activeTab != null,
+                                    onClick = onCloseActiveTab
+                                )
+                            }
+                        }
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = colorScheme.surface
                 )
-            }
-
-            RunPreviewPill(
-                serverStatus = serverState.status,
-                reducedMotion = reducedMotion,
-                isDarkTheme = isDarkTheme,
-                onClick = onRun
             )
 
-            Box {
-                IconButton(
-                    onClick = { onOverflowExpandedChange(true) },
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.MoreVert,
-                        contentDescription = "Editor actions"
-                    )
+            AnimatedVisibility(
+                visible = isCompactWidth && isActiveTabEditable && activeTab != null,
+                enter = if (reducedMotion) EnterTransition.None else {
+                    expandVertically(AgyMotion.spatialDefaultSpec(reducedMotion)) +
+                        fadeIn(AgyMotion.effectsFastSpec(reducedMotion))
+                },
+                exit = if (reducedMotion) ExitTransition.None else {
+                    shrinkVertically(AgyMotion.spatialDefaultSpec(reducedMotion)) +
+                        fadeOut(AgyMotion.effectsFastSpec(reducedMotion))
                 }
-                DropdownMenu(
-                    expanded = overflowExpanded,
-                    onDismissRequest = { onOverflowExpandedChange(false) }
-                ) {
-                    DropdownMenuItem(
-                        text = { Text("New File") },
-                        leadingIcon = { Icon(Icons.Default.NoteAdd, contentDescription = null) },
-                        enabled = selectedWorkspace != null,
-                        onClick = onNewFile
-                    )
-                    DropdownMenuItem(
-                        text = { Text("New HTML Starter") },
-                        leadingIcon = { Icon(Icons.Default.Code, contentDescription = null) },
-                        enabled = selectedWorkspace != null,
-                        onClick = onNewHtmlStarter
-                    )
-                    DropdownMenuItem(
-                        text = { Text("New Folder") },
-                        leadingIcon = { Icon(Icons.Default.CreateNewFolder, contentDescription = null) },
-                        enabled = selectedWorkspace != null,
-                        onClick = onNewFolder
-                    )
-                    HorizontalDivider()
-                    DropdownMenuItem(
-                        text = { Text("Find in File") },
-                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                        enabled = isActiveTabReadable,
-                        onClick = onToggleFind
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Word Wrap") },
-                        leadingIcon = { Icon(Icons.Default.WrapText, contentDescription = null) },
-                        trailingIcon = if (activeTab?.wordWrap == true) {
-                            { Icon(Icons.Default.Check, contentDescription = null) }
-                        } else null,
-                        enabled = isActiveTabReadable,
-                        onClick = onToggleWordWrap
-                    )
-                    HorizontalDivider()
-                    DropdownMenuItem(
-                        text = { Text("Open Folder in Terminal") },
-                        leadingIcon = { Icon(Icons.Default.Terminal, contentDescription = null) },
-                        enabled = selectedWorkspace != null,
-                        onClick = onOpenFolderInTerminal
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Close Tab") },
-                        leadingIcon = { Icon(Icons.Default.Close, contentDescription = null) },
-                        enabled = activeTab != null,
-                        onClick = onCloseActiveTab
+            ) {
+                if (activeTab != null) {
+                    Surface(
+                        color = colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            UndoRedoButtonGroup(
+                                canUndo = canUndo,
+                                canRedo = canRedo,
+                                onUndo = onUndo,
+                                onRedo = onRedo
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FindTogglePill(
+                                    isFindBarOpen = isFindBarOpen,
+                                    onClick = onToggleFind
+                                )
+                                SaveStatusPill(
+                                    isDirty = activeTab.isDirty,
+                                    isSaving = activeTab.isSaving,
+                                    justSaved = activeTab.justSaved,
+                                    reducedMotion = reducedMotion,
+                                    onClick = onSave
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (activeTab != null) {
+                HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.4f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun FileExplorerTitlePill(
+    fileName: String,
+    subtitle: String,
+    isDirty: Boolean,
+    isExplorerOpen: Boolean,
+    reducedMotion: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val containerColor by animateColorAsState(
+        targetValue = if (isExplorerOpen) {
+            colorScheme.primaryContainer
+        } else {
+            colorScheme.surfaceContainerHigh
+        },
+        animationSpec = AgyMotion.effectsFast(),
+        label = "fileTitlePillBg"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (isExplorerOpen) {
+            colorScheme.onPrimaryContainer
+        } else {
+            colorScheme.onSurface
+        },
+        animationSpec = AgyMotion.effectsFast(),
+        label = "fileTitlePillFg"
+    )
+    val iconSeatColor by animateColorAsState(
+        targetValue = if (isExplorerOpen) {
+            colorScheme.primary.copy(alpha = 0.16f)
+        } else {
+            colorScheme.surfaceContainerHighest
+        },
+        animationSpec = AgyMotion.effectsFast(),
+        label = "fileTitleMenuSeatBg"
+    )
+    val cornerRadius by animateDpAsState(
+        targetValue = if (isExplorerOpen) 20.dp else 14.dp,
+        animationSpec = AgyMotion.spatialFast(),
+        label = "fileTitlePillCorner"
+    )
+
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(cornerRadius.coerceAtLeast(8.dp)),
+        color = containerColor,
+        contentColor = contentColor,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isExplorerOpen) {
+                colorScheme.primary.copy(alpha = 0.4f)
+            } else {
+                colorScheme.outlineVariant.copy(alpha = 0.4f)
+            }
+        ),
+        modifier = modifier
+            .defaultMinSize(minHeight = 44.dp)
+            .semantics {
+                role = Role.Button
+                contentDescription = "$fileName, ${if (isExplorerOpen) "hide" else "open"} files explorer"
+            }
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 6.dp, end = 12.dp, top = 5.dp, bottom = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = iconSeatColor,
+                modifier = Modifier.size(30.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.Menu,
+                        contentDescription = null,
+                        tint = if (isExplorerOpen) colorScheme.onPrimaryContainer else colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = fileName,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    AnimatedVisibility(
+                        visible = isDirty,
+                        enter = if (reducedMotion) EnterTransition.None else {
+                            fadeIn(AgyMotion.effectsFastSpec(reducedMotion)) +
+                                scaleIn(AgyMotion.spatialFastSpec(reducedMotion))
+                        },
+                        exit = if (reducedMotion) ExitTransition.None else {
+                            fadeOut(AgyMotion.effectsFastSpec(reducedMotion)) +
+                                scaleOut(AgyMotion.spatialFastSpec(reducedMotion))
+                        }
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .padding(start = 6.dp)
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(colorScheme.tertiary)
+                        )
+                    }
+                }
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (isExplorerOpen) {
+                        colorScheme.onPrimaryContainer.copy(alpha = 0.82f)
+                    } else {
+                        colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun UndoRedoButtonGroup(
+    canUndo: Boolean,
+    canRedo: Boolean,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(
+            onClick = onUndo,
+            enabled = canUndo,
+            shape = RoundedCornerShape(
+                topStart = 18.dp,
+                bottomStart = 18.dp,
+                topEnd = 6.dp,
+                bottomEnd = 6.dp
+            ),
+            color = if (canUndo) {
+                colorScheme.surfaceContainerHigh
+            } else {
+                colorScheme.surfaceContainerHigh.copy(alpha = 0.5f)
+            },
+            contentColor = if (canUndo) {
+                colorScheme.onSurface
+            } else {
+                colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+            },
+            modifier = Modifier
+                .defaultMinSize(minWidth = 44.dp, minHeight = 36.dp)
+                .semantics {
+                    role = Role.Button
+                    contentDescription = "Undo"
+                }
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Undo,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+        Surface(
+            onClick = onRedo,
+            enabled = canRedo,
+            shape = RoundedCornerShape(
+                topStart = 6.dp,
+                bottomStart = 6.dp,
+                topEnd = 18.dp,
+                bottomEnd = 18.dp
+            ),
+            color = if (canRedo) {
+                colorScheme.surfaceContainerHigh
+            } else {
+                colorScheme.surfaceContainerHigh.copy(alpha = 0.5f)
+            },
+            contentColor = if (canRedo) {
+                colorScheme.onSurface
+            } else {
+                colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+            },
+            modifier = Modifier
+                .defaultMinSize(minWidth = 44.dp, minHeight = 36.dp)
+                .semantics {
+                    role = Role.Button
+                    contentDescription = "Redo"
+                }
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Redo,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FindTogglePill(
+    isFindBarOpen: Boolean,
+    onClick: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val containerColor by animateColorAsState(
+        targetValue = if (isFindBarOpen) {
+            colorScheme.primaryContainer
+        } else {
+            colorScheme.surfaceContainerHigh
         },
-        colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = colorScheme.surface
-        )
+        animationSpec = AgyMotion.effectsFast(),
+        label = "findPillBg"
     )
+    val contentColor by animateColorAsState(
+        targetValue = if (isFindBarOpen) {
+            colorScheme.onPrimaryContainer
+        } else {
+            colorScheme.onSurfaceVariant
+        },
+        animationSpec = AgyMotion.effectsFast(),
+        label = "findPillFg"
+    )
+    val cornerRadius by animateDpAsState(
+        targetValue = if (isFindBarOpen) 12.dp else 18.dp,
+        animationSpec = AgyMotion.spatialFast(),
+        label = "findPillCorner"
+    )
+
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(cornerRadius.coerceAtLeast(6.dp)),
+        color = containerColor,
+        contentColor = contentColor,
+        modifier = Modifier
+            .defaultMinSize(minWidth = 40.dp, minHeight = 36.dp)
+            .semantics {
+                role = Role.Button
+                contentDescription = if (isFindBarOpen) "Hide find bar" else "Find in file"
+            }
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.Search,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
 }
 
 @Composable
@@ -1100,6 +1257,7 @@ private fun SaveStatusPill(
     val containerColor by animateColorAsState(
         targetValue = when {
             justSaved -> colorScheme.tertiaryContainer
+            isSaving -> colorScheme.secondaryContainer
             isDirty -> colorScheme.primary
             else -> colorScheme.surfaceContainerHigh
         },
@@ -1109,6 +1267,7 @@ private fun SaveStatusPill(
     val contentColor by animateColorAsState(
         targetValue = when {
             justSaved -> colorScheme.onTertiaryContainer
+            isSaving -> colorScheme.onSecondaryContainer
             isDirty -> colorScheme.onPrimary
             else -> colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
         },
@@ -1123,43 +1282,82 @@ private fun SaveStatusPill(
         color = containerColor,
         contentColor = contentColor,
         modifier = Modifier
-            .padding(horizontal = 2.dp)
+            .defaultMinSize(minHeight = 36.dp)
             .semantics {
-                contentDescription = if (justSaved) "Saved" else "Save file"
+                role = Role.Button
+                contentDescription = when {
+                    isSaving -> "Saving file"
+                    justSaved -> "Saved"
+                    else -> "Save file"
+                }
             }
     ) {
         AnimatedContent(
-            targetState = justSaved,
+            targetState = when {
+                isSaving -> 1
+                justSaved -> 2
+                else -> 0
+            },
             transitionSpec = {
                 if (reducedMotion) {
                     EnterTransition.None togetherWith ExitTransition.None
                 } else {
-                    (fadeIn(AgyMotion.effectsFastSpec(false)) +
-                        scaleIn(AgyMotion.spatialFastSpec(false), initialScale = 0.9f))
+                    (fadeIn(AgyMotion.effectsFastSpec(reducedMotion)) +
+                        scaleIn(AgyMotion.spatialFastSpec(reducedMotion), initialScale = 0.92f))
                         .togetherWith(
-                            fadeOut(AgyMotion.effectsFastSpec(false)) +
-                                scaleOut(AgyMotion.spatialFastSpec(false), targetScale = 0.9f)
+                            fadeOut(AgyMotion.effectsFastSpec(reducedMotion)) +
+                                scaleOut(AgyMotion.spatialFastSpec(reducedMotion), targetScale = 0.92f)
                         )
                 }
             },
             label = "savePillMorph"
-        ) { savedState ->
+        ) { state ->
             Row(
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Icon(
-                    imageVector = if (savedState) Icons.Default.Check else Icons.Default.Save,
-                    contentDescription = null,
-                    modifier = Modifier.size(14.dp)
-                )
-                Text(
-                    text = if (savedState) "Saved" else "Save",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1
-                )
+                when (state) {
+                    1 -> {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            color = contentColor,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Saving",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                    2 -> {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "Saved",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                    else -> {
+                        Icon(
+                            imageVector = Icons.Default.Save,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "Save",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                }
             }
         }
     }
@@ -1172,8 +1370,9 @@ private fun RunPreviewPill(
     isDarkTheme: Boolean,
     onClick: () -> Unit
 ) {
-    val liveGreen = if (isDarkTheme) Color(0xFF81C995) else Color(0xFF1E8E3E)
-    val liveBg = if (isDarkTheme) Color(0xFF1E3A28) else Color(0xFFE6F4EA)
+    val liveGreen = semanticSuccessColor(isDarkTheme)
+    val liveBg = semanticSuccessContainerColor(isDarkTheme)
+    val onLiveBg = onSemanticSuccessContainerColor(isDarkTheme)
     val isRunning = serverStatus == WebServerStatus.RUNNING
 
     val containerColor by animateColorAsState(
@@ -1182,7 +1381,7 @@ private fun RunPreviewPill(
         label = "runPillBg"
     )
     val contentColor by animateColorAsState(
-        targetValue = if (isRunning) liveGreen else MaterialTheme.colorScheme.onSecondaryContainer,
+        targetValue = if (isRunning) onLiveBg else MaterialTheme.colorScheme.onSecondaryContainer,
         animationSpec = AgyMotion.effectsFast(),
         label = "runPillFg"
     )
@@ -1209,16 +1408,16 @@ private fun RunPreviewPill(
         color = containerColor,
         contentColor = contentColor,
         modifier = Modifier
-            .padding(start = 2.dp)
+            .defaultMinSize(minHeight = 36.dp)
             .semantics {
                 role = Role.Button
                 contentDescription = if (isRunning) "Live web preview running" else "Run web preview"
             }
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             if (isRunning) {
                 Box(
@@ -1233,6 +1432,12 @@ private fun RunPreviewPill(
                 imageVector = Icons.Default.PlayArrow,
                 contentDescription = null,
                 modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = if (isRunning) "Live" else "Run",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
             )
         }
     }
@@ -1282,8 +1487,11 @@ private fun EditorTabStrip(
                         animationSpec = AgyMotion.effectsFast(),
                         label = "tabFg"
                     )
-                    val shape = RoundedCornerShape(cornerRadius)
-                    val (fileIcon, fileTint) = semanticFileIconAndTint(tab.fileItem.extension)
+                    val shape = RoundedCornerShape(cornerRadius.coerceAtLeast(0.dp))
+                    val ext = tab.fileItem.extension.ifBlank {
+                        tab.fileItem.name.substringAfterLast('.', "")
+                    }
+                    val (fileIcon, fileTint) = semanticFileIconAndTint(ext)
 
                     Surface(
                         onClick = { onSelectTab(tab) },
@@ -1671,7 +1879,6 @@ private fun EmptyEditorWelcomeState(
     isExplorerLoading: Boolean,
     onBrowseExplorer: () -> Unit,
     onNewFile: () -> Unit,
-    onNewHtmlStarter: () -> Unit,
     onNavigateUp: () -> Unit,
     onNavigateSubpath: (String) -> Unit,
     onOpenFile: (WorkspaceFileItem) -> Unit,
@@ -1726,7 +1933,7 @@ private fun EmptyEditorWelcomeState(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Open a file from the workspace or start fresh with an HTML5 template.",
+                        text = "Open a file from your workspace or create a new file to begin editing.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1736,7 +1943,7 @@ private fun EmptyEditorWelcomeState(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    FilledTonalButton(
+                    Button(
                         onClick = onBrowseExplorer,
                         shape = CircleShape
                     ) {
@@ -1748,7 +1955,7 @@ private fun EmptyEditorWelcomeState(
                         Spacer(Modifier.width(6.dp))
                         Text("Browse Explorer")
                     }
-                    OutlinedButton(
+                    FilledTonalButton(
                         onClick = onNewFile,
                         enabled = selectedWorkspace != null,
                         shape = CircleShape
@@ -1760,19 +1967,6 @@ private fun EmptyEditorWelcomeState(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text("New File")
-                    }
-                    Button(
-                        onClick = onNewHtmlStarter,
-                        enabled = selectedWorkspace != null,
-                        shape = CircleShape
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Code,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text("New HTML5 Starter")
                     }
                 }
             }
@@ -1836,7 +2030,7 @@ private fun EmptyEditorWelcomeState(
 
                         explorerEntries.isEmpty() -> {
                             Text(
-                                text = "This folder is empty. Tap New File or New HTML5 Starter above.",
+                                text = "This folder is empty. Tap New File above to create one.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(16.dp)
@@ -1848,7 +2042,10 @@ private fun EmptyEditorWelcomeState(
                                 val (entryIcon, entryTint) = if (entry.isDirectory) {
                                     Icons.Default.Folder to MaterialTheme.colorScheme.primary
                                 } else {
-                                    semanticFileIconAndTint(entry.extension)
+                                    val ext = entry.extension.ifBlank {
+                                        entry.name.substringAfterLast('.', "")
+                                    }
+                                    semanticFileIconAndTint(ext)
                                 }
                                 Row(
                                     modifier = Modifier
@@ -2181,7 +2378,8 @@ private fun ExplorerEntryRow(
     val (icon, tint) = if (item.isDirectory) {
         Icons.Default.Folder to MaterialTheme.colorScheme.primary
     } else {
-        semanticFileIconAndTint(item.extension)
+        val ext = item.extension.ifBlank { item.name.substringAfterLast('.', "") }
+        semanticFileIconAndTint(ext)
     }
 
     Surface(
@@ -2499,26 +2697,6 @@ private fun isHtmlExtension(item: WorkspaceFileItem): Boolean {
     val ext = item.extension.ifBlank { item.name.substringAfterLast('.', "") }
         .lowercase(Locale.ROOT)
     return ext == "html" || ext == "htm"
-}
-
-private fun nextAvailableHtmlName(entries: List<WorkspaceFileItem>): String {
-    val existing = entries.map { it.name.lowercase(Locale.ROOT) }.toSet()
-    if ("index.html" !in existing) return "index.html"
-    if ("starter.html" !in existing) return "starter.html"
-    var idx = 2
-    while ("starter-$idx.html" in existing && idx < 100) {
-        idx++
-    }
-    return "starter-$idx.html"
-}
-
-private fun resolveExplorerFolderPath(
-    workspace: WorkspaceFolder?,
-    subpath: String
-): String? {
-    val ws = workspace ?: return null
-    val clean = subpath.trim().trimStart('/').trimEnd('/')
-    return if (clean.isEmpty()) ws.path else File(ws.path, clean).absolutePath
 }
 
 private fun buildTabBreadcrumb(

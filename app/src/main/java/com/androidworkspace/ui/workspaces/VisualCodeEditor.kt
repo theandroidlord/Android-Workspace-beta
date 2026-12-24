@@ -84,6 +84,8 @@ import com.androidworkspace.ui.theme.MonospaceFontFamily
 
 private const val MAX_HIGHLIGHT_TEXT_CHARS = 200_000
 private const val MAX_LINE_CACHE_ENTRIES = 2_048
+private const val MAX_CACHEABLE_LINE_LENGTH = 512
+private const val MAX_TOTAL_SYNTAX_SPANS = 5_000
 private const val MAX_RENDERED_FIND_SPANS = 2_000
 
 private val SYMBOL_BAR_TOKENS = listOf(
@@ -169,12 +171,32 @@ object CodeEditorTextOps {
     }
 }
 
+private fun clampTextFieldValue(value: TextFieldValue): TextFieldValue {
+    val len = value.text.length
+    val start = value.selection.start.coerceIn(0, len)
+    val end = value.selection.end.coerceIn(0, len)
+    val comp = value.composition?.let { c ->
+        val cs = c.start.coerceIn(0, len)
+        val ce = c.end.coerceIn(0, len)
+        if (cs == ce) null else TextRange(cs, ce)
+    }
+    return if (start == value.selection.start &&
+        end == value.selection.end &&
+        comp == value.composition
+    ) {
+        value
+    } else {
+        value.copy(selection = TextRange(start, end), composition = comp)
+    }
+}
+
 /**
  * Bounded undo/redo snapshot manager with 600ms rapid-typing grouping across word/punctuation boundaries.
  */
 class CodeEditorHistory(
     initialText: String,
-    private val maxSnapshots: Int = 80
+    private val maxSnapshots: Int = 80,
+    initialSelection: TextRange = TextRange(initialText.length)
 ) {
     private data class Snapshot(
         val value: TextFieldValue,
@@ -186,7 +208,7 @@ class CodeEditorHistory(
 
     private val snapshots = mutableListOf(
         Snapshot(
-            value = TextFieldValue(initialText, TextRange(initialText.length)),
+            value = clampTextFieldValue(TextFieldValue(initialText, initialSelection)),
             timestampMs = 0L,
             canMergeTyping = false
         )
@@ -204,15 +226,16 @@ class CodeEditorHistory(
      * unless [forceSnapshot] is true.
      */
     fun record(value: TextFieldValue, forceSnapshot: Boolean = false) {
+        val safeValue = clampTextFieldValue(value.copy(composition = null))
         val now = nowProvider()
         val current = snapshots[cursorIndex]
         val prevText = current.value.text
-        val newText = value.text
+        val newText = safeValue.text
 
         if (newText == prevText) {
-            val selectionChanged = value.selection != current.value.selection
+            val selectionChanged = safeValue.selection != current.value.selection
             snapshots[cursorIndex] = current.copy(
-                value = value.copy(composition = null),
+                value = safeValue,
                 canMergeTyping = if (selectionChanged) false else current.canMergeTyping
             )
             return
@@ -222,7 +245,7 @@ class CodeEditorHistory(
             snapshots.removeAt(snapshots.lastIndex)
         }
 
-        val insertedChar = detectSingleCharInsert(prevText, newText, value.selection)
+        val insertedChar = detectSingleCharInsert(prevText, newText, safeValue.selection)
         val isGroupableChar = insertedChar != null && !isBoundaryChar(insertedChar)
         val withinWindow = (now - current.timestampMs) <= TYPING_GROUP_WINDOW_MS
 
@@ -232,7 +255,7 @@ class CodeEditorHistory(
             withinWindow
         ) {
             snapshots[cursorIndex] = Snapshot(
-                value = value.copy(composition = null),
+                value = safeValue,
                 timestampMs = now,
                 canMergeTyping = true
             )
@@ -241,7 +264,7 @@ class CodeEditorHistory(
 
         snapshots.add(
             Snapshot(
-                value = value.copy(composition = null),
+                value = safeValue,
                 timestampMs = now,
                 canMergeTyping = !forceSnapshot && isGroupableChar
             )
@@ -345,15 +368,16 @@ fun VisualCodeEditor(
     val highlightColors = rememberCodeHighlightColors()
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
-    val textMeasurer = rememberTextMeasurer(cacheSize = 128)
+    val textMeasurer = rememberTextMeasurer(cacheSize = 256)
     val focusRequester = remember { FocusRequester() }
+    val safeValue = remember(value) { clampTextFieldValue(value) }
 
     val verticalScrollState = rememberScrollState()
     val horizontalScrollState = rememberScrollState()
     var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
 
-    val matchRanges = remember(value.text, findQuery) {
-        CodeEditorTextOps.findMatchRanges(value.text, findQuery)
+    val matchRanges = remember(safeValue.text, findQuery) {
+        CodeEditorTextOps.findMatchRanges(safeValue.text, findQuery)
     }
     val latestMatchCountCallback by rememberUpdatedState(onFindMatchesCountChanged)
     LaunchedEffect(matchRanges.size) {
@@ -368,10 +392,11 @@ fun VisualCodeEditor(
 
     LaunchedEffect(findQuery, clampedActiveMatchIndex, matchRanges.size) {
         val layout = textLayoutResult ?: return@LaunchedEffect
+        if (layout.lineCount <= 0) return@LaunchedEffect
         if (clampedActiveMatchIndex !in matchRanges.indices) return@LaunchedEffect
         val targetOffset = matchRanges[clampedActiveMatchIndex].first
             .coerceIn(0, layout.layoutInput.text.length)
-        val visualLine = layout.getLineForOffset(targetOffset)
+        val visualLine = layout.getLineForOffset(targetOffset).coerceIn(0, layout.lineCount - 1)
         val targetTopPx = (layout.getLineTop(visualLine) - with(density) { 24.dp.toPx() })
             .toInt()
             .coerceAtLeast(0)
@@ -419,11 +444,11 @@ fun VisualCodeEditor(
         )
     }
 
-    val logicalLineStarts = remember(value.text) {
-        computeLogicalLineStarts(value.text)
+    val logicalLineStarts = remember(safeValue.text) {
+        computeLogicalLineStarts(safeValue.text)
     }
-    val (activeLine, activeColumn) = remember(value.text, value.selection.start) {
-        CodeEditorTextOps.lineColumnForOffset(value.text, value.selection.start)
+    val (activeLine, activeColumn) = remember(safeValue.text, safeValue.selection.start) {
+        CodeEditorTextOps.lineColumnForOffset(safeValue.text, safeValue.selection.start)
     }
 
     val editorTextStyle = MaterialTheme.typography.bodySmall.copy(
@@ -465,14 +490,14 @@ fun VisualCodeEditor(
         ) {
             val viewportHeightDp = maxHeight
             val viewportWidthDp = maxWidth
-            val viewportHeightPx = with(density) { viewportHeightDp.toPx() }
+            val viewportHeightPx = with(density) { viewportHeightDp.toPx() }.coerceAtLeast(0f)
             val topPadDp = 10.dp
             val bottomPadDp = 44.dp
             val topPadPx = with(density) { topPadDp.toPx() }
             val bottomPadPx = with(density) { bottomPadDp.toPx() }
             val contentHeightDp = with(density) {
                 val measuredHeight = (textLayoutResult?.size?.height ?: 0) + topPadPx + bottomPadPx
-                maxOf(viewportHeightPx, measuredHeight).toDp()
+                maxOf(0f, viewportHeightPx, measuredHeight).toDp()
             }
             val codeMinWidthDp = (viewportWidthDp - gutterWidthDp - 1.dp).coerceAtLeast(120.dp)
 
@@ -494,7 +519,7 @@ fun VisualCodeEditor(
                             val trailingPadPx = 10.dp.toPx()
                             val accentWidthPx = 3.dp.toPx()
 
-                            if (layout == null) {
+                            if (layout == null || layout.lineCount <= 0) {
                                 val measured = textMeasurer.measure("1", style = activeGutterTextStyle)
                                 drawRect(
                                     color = activeGutterBg,
@@ -514,14 +539,15 @@ fun VisualCodeEditor(
                             }
 
                             val maxOffset = layout.layoutInput.text.length
+                            val maxVisLine = layout.lineCount - 1
                             val activeStartOff = logicalLineStarts[activeZero].coerceIn(0, maxOffset)
                             val activeEndOff = if (activeZero + 1 < logicalLineStarts.size) {
                                 (logicalLineStarts[activeZero + 1] - 1).coerceIn(activeStartOff, maxOffset)
                             } else {
                                 maxOffset
                             }
-                            val activeVisStart = layout.getLineForOffset(activeStartOff)
-                            val activeVisEnd = layout.getLineForOffset(activeEndOff)
+                            val activeVisStart = layout.getLineForOffset(activeStartOff).coerceIn(0, maxVisLine)
+                            val activeVisEnd = layout.getLineForOffset(activeEndOff).coerceIn(0, maxVisLine)
                             val bandTop = topPadPx + layout.getLineTop(activeVisStart)
                             val bandBottom = topPadPx + layout.getLineBottom(activeVisEnd)
                             val bandHeight = (bandBottom - bandTop).coerceAtLeast(1f)
@@ -541,13 +567,16 @@ fun VisualCodeEditor(
                             val scrollBottom = scrollTop + viewportHeightPx
                             val firstVisLine = layout.getLineForVerticalPosition(
                                 (scrollTop - topPadPx).coerceAtLeast(0f)
-                            )
-                            val firstCharOffset = layout.getLineStart(firstVisLine)
+                            ).coerceIn(0, maxVisLine)
+                            val firstCharOffset = layout.getLineStart(firstVisLine).coerceIn(0, maxOffset)
                             var lineIdx = findLogicalLineForOffset(logicalLineStarts, firstCharOffset)
+                            var prevStartOff = -1
 
                             while (lineIdx < logicalLineStarts.size) {
                                 val startOff = logicalLineStarts[lineIdx].coerceIn(0, maxOffset)
-                                val visLine = layout.getLineForOffset(startOff)
+                                if (startOff <= prevStartOff) break
+                                prevStartOff = startOff
+                                val visLine = layout.getLineForOffset(startOff).coerceIn(0, maxVisLine)
                                 val lineTop = topPadPx + layout.getLineTop(visLine)
                                 if (lineTop > scrollBottom) break
                                 val lineBottom = topPadPx + layout.getLineBottom(visLine)
@@ -581,7 +610,9 @@ fun VisualCodeEditor(
                     }
                     .drawBehind {
                         val layout = textLayoutResult ?: return@drawBehind
+                        if (layout.lineCount <= 0) return@drawBehind
                         val maxOffset = layout.layoutInput.text.length
+                        val maxVisLine = layout.lineCount - 1
                         val activeZero = (activeLine - 1).coerceIn(0, logicalLineStarts.lastIndex)
                         val activeStartOff = logicalLineStarts[activeZero].coerceIn(0, maxOffset)
                         val activeEndOff = if (activeZero + 1 < logicalLineStarts.size) {
@@ -589,8 +620,10 @@ fun VisualCodeEditor(
                         } else {
                             maxOffset
                         }
-                        val bandTop = topPadPx + layout.getLineTop(layout.getLineForOffset(activeStartOff))
-                        val bandBottom = topPadPx + layout.getLineBottom(layout.getLineForOffset(activeEndOff))
+                        val startVisLine = layout.getLineForOffset(activeStartOff).coerceIn(0, maxVisLine)
+                        val endVisLine = layout.getLineForOffset(activeEndOff).coerceIn(0, maxVisLine)
+                        val bandTop = topPadPx + layout.getLineTop(startVisLine)
+                        val bandBottom = topPadPx + layout.getLineBottom(endVisLine)
                         drawRect(
                             color = activeLineBg,
                             topLeft = Offset(0f, bandTop),
@@ -610,7 +643,7 @@ fun VisualCodeEditor(
                     }
 
                     BasicTextField(
-                        value = value,
+                        value = safeValue,
                         onValueChange = onValueChange,
                         enabled = enabled,
                         textStyle = editorTextStyle.copy(color = highlightColors.defaultText),
@@ -625,7 +658,7 @@ fun VisualCodeEditor(
                         onTextLayout = { textLayoutResult = it },
                         decorationBox = { innerTextField ->
                             Box {
-                                if (value.text.isEmpty()) {
+                                if (safeValue.text.isEmpty()) {
                                     Text(
                                         text = "Start typing code…",
                                         style = editorTextStyle,
@@ -700,7 +733,7 @@ fun VisualCodeEditor(
                                 } catch (_: Exception) {
                                 }
                                 focusRequester.requestFocus()
-                                onValueChange(CodeEditorTextOps.smartPairOrInsert(value, token))
+                                onValueChange(CodeEditorTextOps.smartPairOrInsert(safeValue, token))
                             }
                         )
                     }
@@ -750,7 +783,7 @@ private fun SymbolPillKey(
         label = "symbolKeyFg"
     )
 
-    val shape = RoundedCornerShape(cornerRadius)
+    val shape = RoundedCornerShape(cornerRadius.coerceAtLeast(0.dp))
     val description = when (token) {
         "Tab" -> "Insert indentation"
         "{}" -> "Insert braces"
@@ -814,23 +847,46 @@ private class CodeEditorVisualTransformation(
             } else {
                 var lineStart = 0
                 val len = raw.length
-                while (true) {
+                var totalSyntaxSpans = 0
+                while (lineStart <= len) {
                     val nlIdx = raw.indexOf('\n', startIndex = lineStart)
                     val lineEnd = if (nlIdx >= 0) nlIdx else len
                     if (lineEnd > lineStart) {
+                        if (totalSyntaxSpans >= MAX_TOTAL_SYNTAX_SPANS) {
+                            append(raw.substring(lineStart))
+                            break
+                        }
                         val line = raw.substring(lineStart, lineEnd)
-                        val styledLine = lineHighlightCache.getOrPut(line) {
+                        val styledLine = if (line.length <= MAX_CACHEABLE_LINE_LENGTH) {
+                            synchronized(lineHighlightCache) {
+                                lineHighlightCache[line]
+                            } ?: highlightCodeLine(
+                                line = line,
+                                language = extension,
+                                colors = highlightColors
+                            ).also { computed ->
+                                synchronized(lineHighlightCache) {
+                                    lineHighlightCache[line] = computed
+                                }
+                            }
+                        } else {
                             highlightCodeLine(
                                 line = line,
                                 language = extension,
                                 colors = highlightColors
                             )
                         }
-                        append(styledLine)
+                        if (styledLine.length == line.length) {
+                            append(styledLine)
+                            totalSyntaxSpans += styledLine.spanStyles.size
+                        } else {
+                            append(line)
+                        }
                     }
                     if (nlIdx >= 0) {
                         append('\n')
                         lineStart = nlIdx + 1
+                        if (lineStart == len) break
                     } else {
                         break
                     }
@@ -841,7 +897,7 @@ private class CodeEditorVisualTransformation(
                 val limit = minOf(matchRanges.size, MAX_RENDERED_FIND_SPANS)
                 for (i in 0 until limit) {
                     val range = matchRanges[i]
-                    if (range.first >= 0 && range.last < raw.length) {
+                    if (range.first >= 0 && range.first <= range.last && range.last < raw.length) {
                         addStyle(
                             style = if (i == activeMatchIndex) activeMatchStyle else matchStyle,
                             start = range.first,
@@ -851,7 +907,7 @@ private class CodeEditorVisualTransformation(
                 }
                 if (activeMatchIndex >= limit && activeMatchIndex < matchRanges.size) {
                     val activeRange = matchRanges[activeMatchIndex]
-                    if (activeRange.first >= 0 && activeRange.last < raw.length) {
+                    if (activeRange.first >= 0 && activeRange.first <= activeRange.last && activeRange.last < raw.length) {
                         addStyle(
                             style = activeMatchStyle,
                             start = activeRange.first,
@@ -862,7 +918,12 @@ private class CodeEditorVisualTransformation(
             }
         }
 
-        return TransformedText(highlighted, OffsetMapping.Identity)
+        val safeHighlighted = if (highlighted.length == raw.length) {
+            highlighted
+        } else {
+            AnnotatedString(raw)
+        }
+        return TransformedText(safeHighlighted, OffsetMapping.Identity)
     }
 
     override fun equals(other: Any?): Boolean {

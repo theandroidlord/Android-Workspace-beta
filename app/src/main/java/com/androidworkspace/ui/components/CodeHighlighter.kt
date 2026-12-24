@@ -13,6 +13,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 
 private const val MAX_HIGHLIGHT_LINE_LENGTH = 2_000
+private const val MAX_SPANS_PER_LINE = 256
 
 private val PLAIN_TEXT_LANGUAGES = setOf(
     "txt", "text", "plaintext", "plain", "log", "md", "markdown", "csv", "tsv", "diff", "patch"
@@ -47,6 +48,10 @@ private val SLASH_COMMENT_LANGUAGES = setOf(
 
 private val XML_COMMENT_LANGUAGES = setOf(
     "xml", "html", "htm"
+)
+
+private val TEMPLATE_LITERAL_LANGUAGES = setOf(
+    "js", "jsx", "javascript", "ts", "tsx", "typescript"
 )
 
 private val CODE_KEYWORDS = setOf(
@@ -86,7 +91,7 @@ private val CODE_KEYWORDS = setOf(
 )
 
 private val DECIMAL_NUMBER_SUFFIXES = setOf('L', 'l', 'F', 'f', 'D', 'd', 'U', 'u')
-private val INTEGER_NUMBER_SUFFIXES = setOf('L', 'l', 'U', 'u')
+private val INTEGER_NUMBER_SUFFIXES = setOf('L', 'l', 'U', 'u', 'n')
 
 /**
  * Semantic color palette for syntax-highlighted code lines and line-number gutters.
@@ -152,11 +157,22 @@ fun highlightCodeLine(
     val isLineSlashComment = normalizedLang.isEmpty() || normalizedLang in SLASH_COMMENT_LANGUAGES
     val isBlockSlashComment = isLineSlashComment || normalizedLang == "css" || normalizedLang == "sql"
     val isXmlComment = normalizedLang in XML_COMMENT_LANGUAGES
+    val isTemplateLiteral = normalizedLang in TEMPLATE_LITERAL_LANGUAGES
+
+    val commentStyle = SpanStyle(color = colors.comment, fontStyle = FontStyle.Italic)
+    val stringStyle = SpanStyle(color = colors.string)
+    val numberStyle = SpanStyle(color = colors.number)
+    val keywordStyle = SpanStyle(color = colors.keyword, fontWeight = FontWeight.SemiBold)
 
     return buildAnnotatedString {
         val len = line.length
         var i = 0
+        var spanCount = 0
         while (i < len) {
+            if (spanCount >= MAX_SPANS_PER_LINE) {
+                append(line.substring(i))
+                break
+            }
             val ch = line[i]
 
             // Single-line comments: //, #, --
@@ -164,7 +180,7 @@ fun highlightCodeLine(
                 (isHashComment && ch == '#') ||
                 (isDashComment && ch == '-' && i + 1 < len && line[i + 1] == '-')
             ) {
-                withStyle(SpanStyle(color = colors.comment, fontStyle = FontStyle.Italic)) {
+                withStyle(commentStyle) {
                     append(line.substring(i))
                 }
                 break
@@ -174,9 +190,10 @@ fun highlightCodeLine(
             if (isBlockSlashComment && ch == '/' && i + 1 < len && line[i + 1] == '*') {
                 val closeIndex = line.indexOf("*/", startIndex = i + 2)
                 val end = if (closeIndex >= 0) closeIndex + 2 else len
-                withStyle(SpanStyle(color = colors.comment, fontStyle = FontStyle.Italic)) {
+                withStyle(commentStyle) {
                     append(line.substring(i, end))
                 }
+                spanCount++
                 i = end
                 continue
             }
@@ -185,19 +202,21 @@ fun highlightCodeLine(
             if (isXmlComment && ch == '<' && line.startsWith("<!--", startIndex = i)) {
                 val closeIndex = line.indexOf("-->", startIndex = i + 4)
                 val end = if (closeIndex >= 0) closeIndex + 3 else len
-                withStyle(SpanStyle(color = colors.comment, fontStyle = FontStyle.Italic)) {
+                withStyle(commentStyle) {
                     append(line.substring(i, end))
                 }
+                spanCount++
                 i = end
                 continue
             }
 
-            // String literal
-            if (ch == '"' || ch == '\'') {
+            // String literal (including JS/TS template literals)
+            if (ch == '"' || ch == '\'' || (isTemplateLiteral && ch == '`')) {
                 val end = scanStringEnd(line, i, ch)
-                withStyle(SpanStyle(color = colors.string)) {
+                withStyle(stringStyle) {
                     append(line.substring(i, end))
                 }
+                spanCount++
                 i = end
                 continue
             }
@@ -205,33 +224,34 @@ fun highlightCodeLine(
             // Numeric literal
             if (ch.isDigit()) {
                 val end = scanNumberEnd(line, i)
-                withStyle(SpanStyle(color = colors.number)) {
+                withStyle(numberStyle) {
                     append(line.substring(i, end))
                 }
+                spanCount++
                 i = end
                 continue
             }
 
-            // Identifier / keyword
+            // Identifier / keyword (only emit SpanStyle for keywords; plain text uses editor default)
             if (ch.isLetter() || ch == '_') {
                 var end = i + 1
                 while (end < len && (line[end].isLetterOrDigit() || line[end] == '_')) {
                     end++
                 }
                 val word = line.substring(i, end)
-                val style = if (word in CODE_KEYWORDS) {
-                    SpanStyle(color = colors.keyword, fontWeight = FontWeight.SemiBold)
+                if (word in CODE_KEYWORDS) {
+                    withStyle(keywordStyle) {
+                        append(word)
+                    }
+                    spanCount++
                 } else {
-                    SpanStyle(color = colors.defaultText)
-                }
-                withStyle(style) {
                     append(word)
                 }
                 i = end
                 continue
             }
 
-            // Other characters (punctuation, operators, whitespace)
+            // Other characters (punctuation, operators, whitespace) use editor default color without spans
             var end = i + 1
             while (end < len) {
                 val next = line[end]
@@ -239,6 +259,7 @@ fun highlightCodeLine(
                     next == '_' ||
                     next == '"' ||
                     next == '\'' ||
+                    (isTemplateLiteral && next == '`') ||
                     (isLineSlashComment && next == '/' && end + 1 < len && line[end + 1] == '/') ||
                     (isBlockSlashComment && next == '/' && end + 1 < len && line[end + 1] == '*') ||
                     (isHashComment && next == '#') ||
@@ -249,9 +270,7 @@ fun highlightCodeLine(
                 }
                 end++
             }
-            withStyle(SpanStyle(color = colors.defaultText)) {
-                append(line.substring(i, end))
-            }
+            append(line.substring(i, end))
             i = end
         }
     }

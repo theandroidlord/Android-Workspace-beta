@@ -3,6 +3,10 @@ package com.androidworkspace.ui.workspaces
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -11,6 +15,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.TextView
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -32,6 +37,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -91,8 +98,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -100,6 +107,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -118,6 +126,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -135,11 +144,16 @@ import java.io.ByteArrayInputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
-enum class PreviewViewport(val label: String, val widthDp: Int?) {
-    MOBILE("Mobile", 390),
-    TABLET("Tablet", 768),
-    DESKTOP("Desktop", null)
+enum class PreviewViewport(
+    val label: String,
+    val widthDp: Int?,
+    val simulatedWidthPx: Int?
+) {
+    MOBILE("Mobile", 390, null),
+    TABLET("Tablet", 768, 768),
+    DESKTOP("Desktop", null, 1280)
 }
 
 private enum class ConsoleLogLevel {
@@ -157,6 +171,8 @@ private data class PreviewLogEntry(
 )
 
 private const val MAX_CONSOLE_ENTRIES = 200
+internal const val DESKTOP_PREVIEW_USER_AGENT =
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
 /**
  * Checks whether [uri] is a local HTTP request targeting loopback (`127.0.0.1` or `localhost`).
@@ -166,6 +182,72 @@ internal fun isAllowedLocalhostPreviewUri(uri: Uri?): Boolean {
     val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return false
     val host = uri.host?.lowercase(Locale.ROOT) ?: return false
     return scheme == "http" && (host == "127.0.0.1" || host == "localhost")
+}
+
+/**
+ * Clamps animated [Dp] values so underdamped M3E springs never produce negative padding or radii.
+ */
+internal fun clampNonNegativeDp(value: Dp): Dp = value.coerceAtLeast(0.dp)
+
+/**
+ * Computes the fit-to-width initial scale for simulated tablet/desktop viewports.
+ */
+internal fun computeSimulatedFitScale(containerWidthDp: Float, targetWidthPx: Int): Float {
+    if (containerWidthDp <= 0f || targetWidthPx <= 0) return 1f
+    return (containerWidthDp / targetWidthPx.toFloat()).coerceIn(0.2f, 1.0f)
+}
+
+/**
+ * Builds a safe JavaScript snippet that switches `<meta name="viewport">` between native mobile
+ * and simulated tablet/desktop widths, restoring the page's original meta tag when returning to Mobile.
+ */
+internal fun buildViewportMetaScript(
+    targetWidthPx: Int?,
+    fitToWidth: Boolean,
+    containerWidthDp: Float
+): String {
+    val shouldSimulate = targetWidthPx != null && containerWidthDp > 0f && containerWidthDp < targetWidthPx
+    if (!shouldSimulate) {
+        return """
+            (function() {
+              try {
+                var meta = document.querySelector('meta[name="viewport"]');
+                if (meta) {
+                  if (meta.getAttribute('data-agy-injected') === '1') {
+                    meta.remove();
+                  } else if (typeof window.__agyOrigViewport === 'string') {
+                    meta.setAttribute('content', window.__agyOrigViewport);
+                  }
+                }
+                window.dispatchEvent(new Event('resize'));
+              } catch (e) {}
+            })();
+        """.trimIndent()
+    }
+    val scale = if (fitToWidth) {
+        computeSimulatedFitScale(containerWidthDp, targetWidthPx!!)
+    } else {
+        1.0f
+    }
+    val scaleFormatted = String.format(Locale.ROOT, "%.3f", scale)
+    val contentValue = "width=$targetWidthPx, initial-scale=$scaleFormatted"
+    return """
+        (function() {
+          try {
+            var meta = document.querySelector('meta[name="viewport"]');
+            if (!meta) {
+              meta = document.createElement('meta');
+              meta.setAttribute('name', 'viewport');
+              meta.setAttribute('data-agy-injected', '1');
+              (document.head || document.documentElement).appendChild(meta);
+            } else if (typeof window.__agyOrigViewport !== 'string') {
+              window.__agyOrigViewport = meta.getAttribute('content') || '';
+            }
+            meta.setAttribute('content', '$contentValue');
+            window.dispatchEvent(new Event('resize'));
+          } catch (e) {}
+        })();
+    """.trimIndent()
 }
 
 private fun formatNowTime(): String =
@@ -198,6 +280,7 @@ fun WebPreviewSheet(
     val isDarkTheme = LocalIsDarkTheme.current
 
     var selectedViewport by rememberSaveable { mutableStateOf(PreviewViewport.MOBILE) }
+    var fitSimulatedViewport by rememberSaveable { mutableStateOf(true) }
     var isConsoleExpanded by rememberSaveable { mutableStateOf(false) }
     var showAdvancedOptions by rememberSaveable { mutableStateOf(false) }
     var customCommandInput by rememberSaveable(detectedProject?.command) {
@@ -214,20 +297,28 @@ fun WebPreviewSheet(
     var lastLoadedReloadNonce by remember { mutableLongStateOf(-1L) }
     var lastManualReloadNonce by remember { mutableLongStateOf(0L) }
 
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val consoleEntries = remember { mutableStateListOf<PreviewLogEntry>() }
 
     fun appendConsoleEntry(level: ConsoleLogLevel, tag: String, message: String) {
-        if (consoleEntries.size >= MAX_CONSOLE_ENTRIES) {
-            consoleEntries.removeAt(0)
-        }
-        consoleEntries.add(
-            PreviewLogEntry(
-                level = level,
-                tag = tag,
-                message = message,
-                timestamp = formatNowTime()
+        val addEntry = {
+            if (consoleEntries.size >= MAX_CONSOLE_ENTRIES) {
+                consoleEntries.removeAt(0)
+            }
+            consoleEntries.add(
+                PreviewLogEntry(
+                    level = level,
+                    tag = tag,
+                    message = message,
+                    timestamp = formatNowTime()
+                )
             )
-        )
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            addEntry()
+        } else {
+            mainHandler.post { addEntry() }
+        }
     }
 
     fun triggerStart() {
@@ -235,22 +326,6 @@ fun WebPreviewSheet(
         val port = customPortInput.trim().toIntOrNull()?.takeIf { it in 1024..65535 }
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         onStart(cmd, port)
-    }
-
-    // Ensure WebView resources are cleanly released when WebPreviewSheet or WebView stage leaves composition.
-    DisposableEffect(webViewRef) {
-        val currentWebView = webViewRef
-        onDispose {
-            currentWebView?.let { wv ->
-                runCatching {
-                    wv.stopLoading()
-                    wv.loadUrl("about:blank")
-                    wv.clearHistory()
-                    wv.removeAllViews()
-                    wv.destroy()
-                }
-            }
-        }
     }
 
     // Auto-load or reload WebView when server URL changes or file saves bump reloadNonce.
@@ -333,12 +408,7 @@ fun WebPreviewSheet(
                         serverState = serverState,
                         reducedMotion = reducedMotion,
                         isDarkTheme = isDarkTheme,
-                        canControlPage = canControlPage,
                         onDismiss = onDismiss,
-                        onReload = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            manualReloadNonce += 1L
-                        },
                         onStartOrStop = {
                             if (serverState.status == WebServerStatus.RUNNING ||
                                 serverState.status == WebServerStatus.STARTING
@@ -347,12 +417,6 @@ fun WebPreviewSheet(
                                 onStop()
                             } else {
                                 triggerStart()
-                            }
-                        },
-                        onOpenInBrowser = {
-                            serverState.url?.let { url ->
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                FileOpener.openUrl(context, url)
                             }
                         }
                     )
@@ -438,23 +502,45 @@ fun WebPreviewSheet(
                         WebServerStatus.RUNNING -> {
                             ViewportSwitcherBar(
                                 selectedViewport = selectedViewport,
+                                canControlPage = canControlPage,
                                 onSelectViewport = { viewport ->
                                     if (selectedViewport != viewport) {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         selectedViewport = viewport
+                                    }
+                                },
+                                onReload = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    manualReloadNonce += 1L
+                                },
+                                onOpenInBrowser = {
+                                    serverState.url?.let { url ->
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        FileOpener.openUrl(context, url)
                                     }
                                 }
                             )
 
                             ResponsiveWebViewStage(
                                 selectedViewport = selectedViewport,
+                                fitSimulatedViewport = fitSimulatedViewport,
+                                onToggleFitSimulatedViewport = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    fitSimulatedViewport = !fitSimulatedViewport
+                                },
                                 onWebViewCreated = { wv -> webViewRef = wv },
                                 onWebViewDisposed = { wv ->
                                     if (webViewRef === wv) {
                                         webViewRef = null
                                     }
                                 },
-                                onProgressChanged = { progress -> pageLoadProgress = progress },
+                                onProgressChanged = { progress ->
+                                    if (Looper.myLooper() == Looper.getMainLooper()) {
+                                        pageLoadProgress = progress
+                                    } else {
+                                        mainHandler.post { pageLoadProgress = progress }
+                                    }
+                                },
                                 onConsoleEntry = { level, tag, msg ->
                                     appendConsoleEntry(level, tag, msg)
                                 },
@@ -473,6 +559,7 @@ fun WebPreviewSheet(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WebPreviewTopBar(
     workspaceName: String,
@@ -480,11 +567,8 @@ private fun WebPreviewTopBar(
     serverState: WebDevServerState,
     reducedMotion: Boolean,
     isDarkTheme: Boolean,
-    canControlPage: Boolean,
     onDismiss: () -> Unit,
-    onReload: () -> Unit,
-    onStartOrStop: () -> Unit,
-    onOpenInBrowser: () -> Unit
+    onStartOrStop: () -> Unit
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -502,11 +586,14 @@ private fun WebPreviewTopBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                    .padding(start = 6.dp, end = 12.dp, top = 8.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                IconButton(onClick = onDismiss) {
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Close Preview"
@@ -524,50 +611,34 @@ private fun WebPreviewTopBar(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Surface(
                             shape = CircleShape,
-                            color = MaterialTheme.colorScheme.secondaryContainer
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            modifier = Modifier.align(Alignment.CenterVertically)
                         ) {
                             Text(
                                 text = projectLabel,
                                 style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        ServerStatusPill(
-                            status = serverState.status,
-                            port = serverState.port,
-                            reducedMotion = reducedMotion,
-                            isDarkTheme = isDarkTheme
-                        )
+                        Box(modifier = Modifier.align(Alignment.CenterVertically)) {
+                            ServerStatusPill(
+                                status = serverState.status,
+                                port = serverState.port,
+                                reducedMotion = reducedMotion,
+                                isDarkTheme = isDarkTheme
+                            )
+                        }
                     }
-                }
-
-                IconButton(
-                    onClick = onReload,
-                    enabled = canControlPage
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Refresh,
-                        contentDescription = "Reload Preview"
-                    )
-                }
-
-                IconButton(
-                    onClick = onOpenInBrowser,
-                    enabled = canControlPage
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                        contentDescription = "Open in Browser"
-                    )
                 }
 
                 val isActive = serverState.status == WebServerStatus.RUNNING ||
@@ -594,26 +665,28 @@ private fun WebPreviewTopBar(
                 FilledTonalButton(
                     onClick = onStartOrStop,
                     shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     colors = ButtonDefaults.filledTonalButtonColors(
                         containerColor = pillContainerColor,
                         contentColor = pillContentColor
                     ),
-                    modifier = Modifier.heightIn(min = 36.dp)
+                    modifier = Modifier.heightIn(min = 40.dp)
                 ) {
                     Icon(
                         imageVector = if (isActive) Icons.Default.Stop else Icons.Default.PlayArrow,
                         contentDescription = null,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(18.dp)
                     )
-                    Spacer(Modifier.width(4.dp))
+                    Spacer(Modifier.width(6.dp))
                     Text(
                         text = if (isActive) "Stop" else "Run",
-                        style = MaterialTheme.typography.labelLarge
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
                     )
                 }
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
         }
     }
 }
@@ -737,33 +810,39 @@ private fun ServerStatusPill(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ViewportSwitcherBar(
     selectedViewport: PreviewViewport,
-    onSelectViewport: (PreviewViewport) -> Unit
+    canControlPage: Boolean,
+    onSelectViewport: (PreviewViewport) -> Unit,
+    onReload: () -> Unit,
+    onOpenInBrowser: () -> Unit
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
+        FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            // M3E Connected Button Group for Mobile / Tablet / Desktop
             Surface(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 border = BorderStroke(
                     width = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                )
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                ),
+                modifier = Modifier.align(Alignment.CenterVertically)
             ) {
                 Row(
-                    modifier = Modifier.padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     PreviewViewport.entries.forEach { viewport ->
@@ -786,11 +865,12 @@ private fun ViewportSwitcherBar(
                             animationSpec = AgyMotion.effectsFast(),
                             label = "segmentFg"
                         )
-                        val cornerRadius by animateDpAsState(
-                            targetValue = if (isSelected) 24.dp else 12.dp,
+                        val rawCornerRadius by animateDpAsState(
+                            targetValue = if (isSelected) 22.dp else 10.dp,
                             animationSpec = AgyMotion.spatialFast(),
                             label = "segmentCorner"
                         )
+                        val cornerRadius = clampNonNegativeDp(rawCornerRadius)
                         val icon: ImageVector = when (viewport) {
                             PreviewViewport.MOBILE -> Icons.Default.PhoneAndroid
                             PreviewViewport.TABLET -> Icons.Default.TabletAndroid
@@ -801,14 +881,15 @@ private fun ViewportSwitcherBar(
                             shape = RoundedCornerShape(cornerRadius),
                             color = bgColor,
                             modifier = Modifier
+                                .heightIn(min = 38.dp)
                                 .clip(RoundedCornerShape(cornerRadius))
                                 .semantics { selected = isSelected }
                                 .clickable(role = Role.Tab) { onSelectViewport(viewport) }
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Icon(
                                     imageVector = icon,
@@ -820,10 +901,90 @@ private fun ViewportSwitcherBar(
                                     text = viewport.label,
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = fgColor
+                                    color = fgColor,
+                                    maxLines = 1
                                 )
                             }
                         }
+                    }
+                }
+            }
+
+            // M3E Grouped Action Pill for Reload & Open in Browser
+            Row(
+                modifier = Modifier.align(Alignment.CenterVertically),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val reloadShape = RoundedCornerShape(
+                    topStart = 20.dp,
+                    bottomStart = 20.dp,
+                    topEnd = 8.dp,
+                    bottomEnd = 8.dp
+                )
+                val browserShape = RoundedCornerShape(
+                    topStart = 8.dp,
+                    bottomStart = 8.dp,
+                    topEnd = 20.dp,
+                    bottomEnd = 20.dp
+                )
+                val actionTint = if (canControlPage) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                }
+
+                Surface(
+                    shape = reloadShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                    ),
+                    modifier = Modifier
+                        .size(width = 40.dp, height = 40.dp)
+                        .clip(reloadShape)
+                        .clickable(
+                            enabled = canControlPage,
+                            role = Role.Button,
+                            onClickLabel = "Reload Preview",
+                            onClick = onReload
+                        )
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Reload Preview",
+                            tint = actionTint,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = browserShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                    ),
+                    modifier = Modifier
+                        .size(width = 40.dp, height = 40.dp)
+                        .clip(browserShape)
+                        .clickable(
+                            enabled = canControlPage,
+                            role = Role.Button,
+                            onClickLabel = "Open in Browser",
+                            onClick = onOpenInBrowser
+                        )
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = "Open in Browser",
+                            tint = actionTint,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
             }
@@ -835,6 +996,8 @@ private fun ViewportSwitcherBar(
 @Composable
 private fun ResponsiveWebViewStage(
     selectedViewport: PreviewViewport,
+    fitSimulatedViewport: Boolean,
+    onToggleFitSimulatedViewport: () -> Unit,
     onWebViewCreated: (WebView) -> Unit,
     onWebViewDisposed: (WebView) -> Unit,
     onProgressChanged: (Int) -> Unit,
@@ -842,40 +1005,59 @@ private fun ResponsiveWebViewStage(
     onOpenExternalUrl: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var localWebView by remember { mutableStateOf<WebView?>(null) }
+    val latestViewport by rememberUpdatedState(selectedViewport)
+    val latestFitToWidth by rememberUpdatedState(fitSimulatedViewport)
+    val latestOnProgressChanged by rememberUpdatedState(onProgressChanged)
+    val latestOnConsoleEntry by rememberUpdatedState(onConsoleEntry)
+    val latestOnOpenExternalUrl by rememberUpdatedState(onOpenExternalUrl)
+    val latestOnWebViewCreated by rememberUpdatedState(onWebViewCreated)
+    val latestOnWebViewDisposed by rememberUpdatedState(onWebViewDisposed)
 
-    DisposableEffect(Unit) {
-        onDispose {
-            localWebView?.let { onWebViewDisposed(it) }
-            localWebView = null
-        }
-    }
     BoxWithConstraints(
         modifier = modifier
             .background(MaterialTheme.colorScheme.surfaceContainerLowest),
         contentAlignment = Alignment.TopCenter
     ) {
         val isDesktop = selectedViewport == PreviewViewport.DESKTOP
-        val bezelPadding by animateDpAsState(
+        val rawBezelPadding by animateDpAsState(
             targetValue = if (isDesktop) 0.dp else 12.dp,
             animationSpec = AgyMotion.spatialDefault(),
             label = "bezelPadding"
         )
-        val bezelCorner by animateDpAsState(
+        val rawBezelCorner by animateDpAsState(
             targetValue = if (isDesktop) 0.dp else 24.dp,
             animationSpec = AgyMotion.spatialDefault(),
             label = "bezelCorner"
         )
+        // Always clamp spring-animated Dp values to >= 0.dp so underdamped springs never throw.
+        val bezelPadding = clampNonNegativeDp(rawBezelPadding)
+        val bezelCorner = clampNonNegativeDp(rawBezelCorner)
 
-        val maxContentWidth = (maxWidth - bezelPadding * 2).coerceAtLeast(240.dp)
-        val desiredWidth = selectedViewport.widthDp?.dp?.coerceAtMost(maxContentWidth) ?: maxWidth
-        val animatedWidth by animateDpAsState(
+        val safeMaxWidth = maxWidth.coerceAtLeast(120.dp)
+        val maxContentWidth = (safeMaxWidth - bezelPadding * 2).coerceAtLeast(120.dp)
+        val desiredWidth = selectedViewport.widthDp?.dp?.coerceAtMost(maxContentWidth) ?: safeMaxWidth
+        val rawAnimatedWidth by animateDpAsState(
             targetValue = desiredWidth,
             animationSpec = AgyMotion.spatialDefault(),
             label = "previewWidth"
         )
+        val animatedWidth = rawAnimatedWidth.coerceAtLeast(120.dp)
 
-        val showDeviceFrame = !isDesktop && maxWidth > 260.dp
+        val showDeviceFrame = !isDesktop && safeMaxWidth > 260.dp
+        val containerContentWidthDp = if (showDeviceFrame) {
+            (animatedWidth - 12.dp).value.coerceAtLeast(120f)
+        } else {
+            animatedWidth.value.coerceAtLeast(120f)
+        }
+        val latestContainerWidthDp by rememberUpdatedState(containerContentWidthDp)
+        val isSimulatingWidth = selectedViewport.simulatedWidthPx != null &&
+            containerContentWidthDp < selectedViewport.simulatedWidthPx.toFloat()
+
+        var webViewInitError by remember { mutableStateOf<String?>(null) }
+        val disposedFlag = remember { AtomicBoolean(false) }
+        var lastAppliedDesktopUa by remember { mutableStateOf<Boolean?>(null) }
+        var lastAppliedFitMode by remember { mutableStateOf<Boolean?>(null) }
+        var lastViewportApplied by remember { mutableStateOf<PreviewViewport?>(null) }
 
         Box(
             modifier = Modifier
@@ -916,125 +1098,309 @@ private fun ResponsiveWebViewStage(
                                 .background(MaterialTheme.colorScheme.outlineVariant)
                         )
                         Spacer(Modifier.width(8.dp))
+                        val badgeText = if (isSimulatingWidth && selectedViewport.simulatedWidthPx != null) {
+                            "${selectedViewport.simulatedWidthPx}px"
+                        } else {
+                            "${selectedViewport.widthDp}dp"
+                        }
                         Text(
-                            text = "${selectedViewport.widthDp}dp",
+                            text = badgeText,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                } else if (isDesktop) {
+                    // Compact M3E Desktop viewport indicator & Fit/100% zoom control strip
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primary)
+                                    )
+                                    Text(
+                                        text = if (isSimulatingWidth) {
+                                            "Desktop · 1280px"
+                                        } else {
+                                            "Desktop · Native"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+
+                                if (isSimulatingWidth) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (fitSimulatedViewport) {
+                                            MaterialTheme.colorScheme.secondaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        },
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .clickable(role = Role.Button) { onToggleFitSimulatedViewport() }
+                                    ) {
+                                        Text(
+                                            text = if (fitSimulatedViewport) "Zoom: Fit (Tap for 100%)" else "Zoom: 100% (Tap to Fit)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (fitSimulatedViewport) {
+                                                MaterialTheme.colorScheme.onSecondaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            },
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                            )
+                        }
+                    }
                 }
 
+                val surfaceCorner = clampNonNegativeDp(if (showDeviceFrame) 18.dp else 0.dp)
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
-                    shape = RoundedCornerShape(if (showDeviceFrame) 18.dp else 0.dp),
+                    shape = RoundedCornerShape(surfaceCorner),
                     color = MaterialTheme.colorScheme.surface
                 ) {
-                    AndroidView(
-                        modifier = Modifier.fillMaxSize(),
-                        factory = { ctx ->
-                            WebView(ctx).apply {
-                                settings.javaScriptEnabled = true
-                                settings.domStorageEnabled = true
-                                settings.allowFileAccess = false
-                                settings.allowContentAccess = false
-                                @Suppress("DEPRECATION")
-                                settings.allowFileAccessFromFileURLs = false
-                                @Suppress("DEPRECATION")
-                                settings.allowUniversalAccessFromFileURLs = false
-                                settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                                settings.useWideViewPort = true
-                                settings.loadWithOverviewMode = true
-                                settings.setSupportZoom(true)
-                                settings.builtInZoomControls = true
-                                settings.displayZoomControls = false
-
-                                webViewClient = object : WebViewClient() {
-                                    override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                        super.onPageStarted(view, url, favicon)
-                                        onProgressChanged(10)
-                                    }
-
-                                    override fun onPageFinished(view: WebView?, url: String?) {
-                                        super.onPageFinished(view, url)
-                                        onProgressChanged(100)
-                                    }
-
-                                    override fun shouldOverrideUrlLoading(
-                                        view: WebView?,
-                                        request: WebResourceRequest?
-                                    ): Boolean {
-                                        val uri = request?.url ?: return true
-                                        if (isAllowedLocalhostPreviewUri(uri)) {
-                                            return false
-                                        }
-                                        val scheme = uri.scheme?.lowercase(Locale.ROOT)
-                                        if (scheme == "http" || scheme == "https" || scheme == "mailto") {
-                                            onOpenExternalUrl(uri.toString())
-                                        }
-                                        return true
-                                    }
-
-                                    override fun shouldInterceptRequest(
-                                        view: WebView?,
-                                        request: WebResourceRequest?
-                                    ): WebResourceResponse? {
-                                        val uri = request?.url
-                                        val scheme = uri?.scheme?.lowercase(Locale.ROOT)
-                                        // Allow loopback HTTP inside WebView; block file://, content://, and non-localhost HTTP
-                                        if (isAllowedLocalhostPreviewUri(uri) || scheme == "https" || scheme == "data" || scheme == "blob") {
-                                            return super.shouldInterceptRequest(view, request)
-                                        }
-                                        return WebResourceResponse(
-                                            "text/plain",
-                                            "utf-8",
-                                            ByteArrayInputStream(ByteArray(0))
-                                        )
-                                    }
-
-                                    override fun onReceivedError(
-                                        view: WebView?,
-                                        request: WebResourceRequest?,
-                                        error: WebResourceError?
-                                    ) {
-                                        super.onReceivedError(view, request, error)
-                                        if (request?.isForMainFrame == true) {
-                                            val desc = error?.description?.toString()?.ifBlank { null }
-                                                ?: "Failed to load preview"
-                                            onConsoleEntry(ConsoleLogLevel.ERROR, "NET", desc)
-                                        }
-                                    }
-                                }
-
-                                webChromeClient = object : WebChromeClient() {
-                                    override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                        onProgressChanged(newProgress)
-                                    }
-
-                                    override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
-                                        val msg = consoleMessage ?: return true
-                                        val mappedLevel = when (msg.messageLevel()) {
-                                            ConsoleMessage.MessageLevel.ERROR -> ConsoleLogLevel.ERROR
-                                            ConsoleMessage.MessageLevel.WARNING -> ConsoleLogLevel.WARNING
-                                            else -> ConsoleLogLevel.LOG
-                                        }
-                                        val tag = when (mappedLevel) {
-                                            ConsoleLogLevel.ERROR -> "JS ERR"
-                                            ConsoleLogLevel.WARNING -> "JS WARN"
-                                            else -> "JS"
-                                        }
-                                        val lineInfo = if (msg.lineNumber() > 0) " (L${msg.lineNumber()})" else ""
-                                        onConsoleEntry(mappedLevel, tag, "${msg.message()}$lineInfo")
-                                        return true
-                                    }
-                                }
-
-                                localWebView = this
-                                onWebViewCreated(this)
-                            }
+                    if (webViewInitError != null) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = webViewInitError ?: "WebView is unavailable on this device.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.error,
+                                textAlign = TextAlign.Center
+                            )
                         }
-                    )
+                    } else {
+                        AndroidView(
+                            modifier = Modifier.fillMaxSize(),
+                            factory = { ctx ->
+                                val created = runCatching {
+                                    WebView(ctx).apply {
+                                        settings.javaScriptEnabled = true
+                                        settings.domStorageEnabled = true
+                                        settings.allowFileAccess = false
+                                        settings.allowContentAccess = false
+                                        @Suppress("DEPRECATION")
+                                        settings.allowFileAccessFromFileURLs = false
+                                        @Suppress("DEPRECATION")
+                                        settings.allowUniversalAccessFromFileURLs = false
+                                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                                        settings.useWideViewPort = true
+                                        settings.loadWithOverviewMode = true
+                                        settings.setSupportZoom(true)
+                                        settings.builtInZoomControls = true
+                                        settings.displayZoomControls = false
+                                        if (latestViewport == PreviewViewport.DESKTOP) {
+                                            runCatching { settings.userAgentString = DESKTOP_PREVIEW_USER_AGENT }
+                                        }
+                                        lastAppliedDesktopUa = (latestViewport == PreviewViewport.DESKTOP)
+                                        lastAppliedFitMode = latestFitToWidth
+                                        lastViewportApplied = latestViewport
+
+                                        val applyViewportToWebView: (WebView?) -> Unit = { targetWv ->
+                                            if (!disposedFlag.get() && targetWv != null) {
+                                                val script = buildViewportMetaScript(
+                                                    targetWidthPx = latestViewport.simulatedWidthPx,
+                                                    fitToWidth = latestFitToWidth,
+                                                    containerWidthDp = latestContainerWidthDp
+                                                )
+                                                runCatching { targetWv.evaluateJavascript(script, null) }
+                                            }
+                                        }
+
+                                        webViewClient = object : WebViewClient() {
+                                            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                                super.onPageStarted(view, url, favicon)
+                                                if (!disposedFlag.get()) {
+                                                    latestOnProgressChanged(10)
+                                                }
+                                            }
+
+                                            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                                                super.onPageCommitVisible(view, url)
+                                                applyViewportToWebView(view)
+                                            }
+
+                                            override fun onPageFinished(view: WebView?, url: String?) {
+                                                super.onPageFinished(view, url)
+                                                if (!disposedFlag.get()) {
+                                                    applyViewportToWebView(view)
+                                                    latestOnProgressChanged(100)
+                                                }
+                                            }
+
+                                            override fun shouldOverrideUrlLoading(
+                                                view: WebView?,
+                                                request: WebResourceRequest?
+                                            ): Boolean {
+                                                val uri = request?.url ?: return true
+                                                if (isAllowedLocalhostPreviewUri(uri)) {
+                                                    return false
+                                                }
+                                                val scheme = uri.scheme?.lowercase(Locale.ROOT)
+                                                if (scheme == "http" || scheme == "https" || scheme == "mailto") {
+                                                    latestOnOpenExternalUrl(uri.toString())
+                                                }
+                                                return true
+                                            }
+
+                                            override fun shouldInterceptRequest(
+                                                view: WebView?,
+                                                request: WebResourceRequest?
+                                            ): WebResourceResponse? {
+                                                val uri = request?.url
+                                                val scheme = uri?.scheme?.lowercase(Locale.ROOT)
+                                                // Allow loopback HTTP inside WebView; block file://, content://, and non-localhost HTTP
+                                                if (isAllowedLocalhostPreviewUri(uri) ||
+                                                    scheme == "https" ||
+                                                    scheme == "data" ||
+                                                    scheme == "blob" ||
+                                                    scheme == "about"
+                                                ) {
+                                                    return super.shouldInterceptRequest(view, request)
+                                                }
+                                                return WebResourceResponse(
+                                                    "text/plain",
+                                                    "utf-8",
+                                                    ByteArrayInputStream(ByteArray(0))
+                                                )
+                                            }
+
+                                            override fun onReceivedError(
+                                                view: WebView?,
+                                                request: WebResourceRequest?,
+                                                error: WebResourceError?
+                                            ) {
+                                                super.onReceivedError(view, request, error)
+                                                if (!disposedFlag.get() && request?.isForMainFrame == true) {
+                                                    val desc = error?.description?.toString()?.ifBlank { null }
+                                                        ?: "Failed to load preview"
+                                                    latestOnConsoleEntry(ConsoleLogLevel.ERROR, "NET", desc)
+                                                }
+                                            }
+                                        }
+
+                                        webChromeClient = object : WebChromeClient() {
+                                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                                if (!disposedFlag.get()) {
+                                                    latestOnProgressChanged(newProgress)
+                                                }
+                                            }
+
+                                            override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                                                val msg = consoleMessage ?: return true
+                                                if (disposedFlag.get()) return true
+                                                val mappedLevel = when (msg.messageLevel()) {
+                                                    ConsoleMessage.MessageLevel.ERROR -> ConsoleLogLevel.ERROR
+                                                    ConsoleMessage.MessageLevel.WARNING -> ConsoleLogLevel.WARNING
+                                                    else -> ConsoleLogLevel.LOG
+                                                }
+                                                val tag = when (mappedLevel) {
+                                                    ConsoleLogLevel.ERROR -> "JS ERR"
+                                                    ConsoleLogLevel.WARNING -> "JS WARN"
+                                                    else -> "JS"
+                                                }
+                                                val lineInfo = if (msg.lineNumber() > 0) " (L${msg.lineNumber()})" else ""
+                                                latestOnConsoleEntry(mappedLevel, tag, "${msg.message()}$lineInfo")
+                                                return true
+                                            }
+                                        }
+
+                                        latestOnWebViewCreated(this)
+                                    }
+                                }
+                                created.getOrElse { err ->
+                                    val msg = "WebView failed to initialize: ${err.message ?: err.javaClass.simpleName}"
+                                    webViewInitError = msg
+                                    latestOnConsoleEntry(ConsoleLogLevel.ERROR, "WEBVIEW", msg)
+                                    TextView(ctx).apply {
+                                        text = msg
+                                        gravity = Gravity.CENTER
+                                    }
+                                }
+                            },
+                            update = { view ->
+                                val wv = view as? WebView ?: return@AndroidView
+                                if (disposedFlag.get()) return@AndroidView
+
+                                val wantDesktopUa = selectedViewport == PreviewViewport.DESKTOP
+                                val uaChanged = lastAppliedDesktopUa != null && lastAppliedDesktopUa != wantDesktopUa
+                                val fitChanged = lastAppliedFitMode != null && lastAppliedFitMode != fitSimulatedViewport
+                                val viewportChanged = lastViewportApplied != selectedViewport
+
+                                if (uaChanged) {
+                                    runCatching {
+                                        wv.settings.userAgentString = if (wantDesktopUa) {
+                                            DESKTOP_PREVIEW_USER_AGENT
+                                        } else {
+                                            null
+                                        }
+                                    }
+                                    lastAppliedDesktopUa = wantDesktopUa
+                                }
+                                lastAppliedFitMode = fitSimulatedViewport
+                                lastViewportApplied = selectedViewport
+
+                                if (uaChanged || (isDesktop && fitChanged)) {
+                                    if (!wv.url.isNullOrBlank()) {
+                                        runCatching { wv.reload() }
+                                    }
+                                } else if (viewportChanged || fitChanged) {
+                                    val script = buildViewportMetaScript(
+                                        targetWidthPx = selectedViewport.simulatedWidthPx,
+                                        fitToWidth = fitSimulatedViewport,
+                                        containerWidthDp = containerContentWidthDp
+                                    )
+                                    runCatching { wv.evaluateJavascript(script, null) }
+                                }
+                            },
+                            onRelease = { view ->
+                                disposedFlag.set(true)
+                                (view as? WebView)?.let { wv ->
+                                    runCatching {
+                                        wv.stopLoading()
+                                        wv.webChromeClient = null
+                                        wv.webViewClient = WebViewClient()
+                                        (wv.parent as? ViewGroup)?.removeView(wv)
+                                        wv.clearHistory()
+                                        wv.removeAllViews()
+                                        wv.destroy()
+                                    }
+                                    latestOnWebViewDisposed(wv)
+                                }
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -1241,11 +1607,14 @@ private fun StartingPreviewCard(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(24.dp),
         contentAlignment = Alignment.Center
     ) {
         Surface(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .widthIn(max = 460.dp)
+                .fillMaxWidth(),
             shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
@@ -1304,7 +1673,9 @@ private fun ErrorPreviewCard(
         contentAlignment = Alignment.Center
     ) {
         Surface(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .widthIn(max = 460.dp)
+                .fillMaxWidth(),
             shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f))

@@ -235,7 +235,8 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             val tabId = withContext(Dispatchers.IO) {
                 val f = File(fileItem.path)
-                if (Files.isSymbolicLink(f.toPath())) {
+                val isSymlink = runCatching { Files.isSymbolicLink(f.toPath()) }.getOrDefault(false)
+                if (isSymlink) {
                     f.absolutePath
                 } else {
                     runCatching { f.canonicalPath }.getOrElse { f.absolutePath }
@@ -321,7 +322,10 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
                                 error = null,
                                 savedContent = result.content,
                                 value = TextFieldValue(result.content, TextRange(0)),
-                                history = CodeEditorHistory(result.content),
+                                history = CodeEditorHistory(
+                                    initialText = result.content,
+                                    initialSelection = TextRange(0)
+                                ),
                                 historyRevision = tab.historyRevision + 1
                             )
                         }
@@ -350,6 +354,10 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
         if (_openTabs.value.any { it.id == tabId }) {
             _activeTabId.value = tabId
         }
+    }
+
+    fun clearActiveTab() {
+        _activeTabId.value = null
     }
 
     fun closeTab(tabId: String) {

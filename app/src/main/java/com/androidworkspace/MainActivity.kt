@@ -1273,9 +1273,6 @@ private fun MainTabContent(
                 onOpenEngineHub()
             }
         }
-        BackHandler(enabled = showEngineHub && !isDrawerOpen) {
-            onCloseEngineHub()
-        }
         val reducedMotion = LocalReducedMotion.current
         val tabSpatialSpec = AgyMotion.spatialDefaultSpec<IntOffset>(reducedMotion)
         val tabEffectsSpec = AgyMotion.effectsDefaultSpec<Float>(reducedMotion)
@@ -1370,11 +1367,7 @@ private fun MainTabContent(
                     CodeEditorScreen(
                         viewModel = codeEditorViewModel,
                         isDrawerOpen = isDrawerOpen,
-                        onOpenDrawer = onOpenDrawer,
-                        onOpenInTerminal = { path ->
-                            terminalViewModel.openInDirectory(path)
-                            onSelectTab(AppTab.TERMINAL)
-                        }
+                        onOpenDrawer = onOpenDrawer
                     )
                 }
                 AppTab.SETTINGS -> {
@@ -1395,6 +1388,10 @@ private fun MainTabContent(
                     )
                 }
             }
+        }
+
+        BackHandler(enabled = showEngineHub && !isDrawerOpen) {
+            onCloseEngineHub()
         }
 
         AnimatedVisibility(

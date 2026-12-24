@@ -246,4 +246,67 @@ class VisualCodeEditorTest {
         assertNull(history.undo(TextFieldValue("fresh")))
         assertNull(history.redo(TextFieldValue("fresh")))
     }
+
+    @Test
+    fun history_clampsOutOfBoundsInitialSelectionAndRecordSelection() {
+        var clock = 1_000L
+        val history = CodeEditorHistory(
+            initialText = "abc",
+            initialSelection = TextRange(999)
+        ).apply { nowProvider = { clock } }
+
+        clock += 700L
+        history.record(TextFieldValue("abcd", TextRange(-5, 999)))
+
+        val undone = history.undo(TextFieldValue("abcd", TextRange(4)))
+        assertNotNull(undone)
+        assertEquals("abc", undone!!.text)
+        assertEquals(TextRange(3), undone.selection)
+
+        val redone = history.redo(undone)
+        assertNotNull(redone)
+        assertEquals("abcd", redone!!.text)
+        assertEquals(TextRange(0, 4), redone.selection)
+    }
+
+    @Test
+    fun history_preservesZeroInitialSelectionAndHandlesCrlfAndLargeJsxPayload() {
+        val crlfText = "import React from 'react';\r\nexport function App() {\r\n  return <div>Hello</div>;\r\n}\r\n"
+        val largeJsx = crlfText.repeat(150) // > 12,000 chars with CRLF
+        var clock = 1_000L
+        val history = CodeEditorHistory(
+            initialText = largeJsx,
+            initialSelection = TextRange(0)
+        ).apply { nowProvider = { clock } }
+
+        clock += 700L
+        val edited = largeJsx + "// tail\r\n"
+        history.record(TextFieldValue(edited, TextRange(edited.length)))
+
+        val undone = history.undo(TextFieldValue(edited, TextRange(edited.length)))
+        assertNotNull(undone)
+        assertEquals(largeJsx, undone!!.text)
+        assertEquals(TextRange(0), undone.selection)
+    }
+
+    @Test
+    fun lineColumnForOffset_handlesEmptyTextAndCrlfLineEndings() {
+        assertEquals(1 to 1, CodeEditorTextOps.lineColumnForOffset("", 0))
+        assertEquals(1 to 1, CodeEditorTextOps.lineColumnForOffset("", 10))
+
+        val crlf = "ab\r\ncd\r\nef"
+        assertEquals(1 to 3, CodeEditorTextOps.lineColumnForOffset(crlf, 2))
+        assertEquals(1 to 4, CodeEditorTextOps.lineColumnForOffset(crlf, 3))
+        assertEquals(2 to 1, CodeEditorTextOps.lineColumnForOffset(crlf, 4))
+        assertEquals(3 to 3, CodeEditorTextOps.lineColumnForOffset(crlf, crlf.length))
+    }
+
+    @Test
+    fun findMatchRanges_handlesLargeJsxPayloadAccurately() {
+        val line = "const [count, setCount] = useState(0);\r\n"
+        val largeText = line.repeat(250)
+        val matches = CodeEditorTextOps.findMatchRanges(largeText, "useState")
+        assertEquals(250, matches.size)
+        assertEquals(largeText.indexOf("useState"), matches.first().first)
+    }
 }

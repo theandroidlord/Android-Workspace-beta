@@ -22,7 +22,9 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.BindException
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
@@ -31,6 +33,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 enum class WebProjectKind(val label: String, val isDynamic: Boolean) {
@@ -154,12 +157,16 @@ class WebDevServerManager private constructor(private val context: Context) {
             "css" to "text/css; charset=utf-8",
             "js" to "application/javascript; charset=utf-8",
             "mjs" to "application/javascript; charset=utf-8",
+            "cjs" to "application/javascript; charset=utf-8",
             "json" to "application/json; charset=utf-8",
+            "map" to "application/json; charset=utf-8",
+            "webmanifest" to "application/manifest+json; charset=utf-8",
             "svg" to "image/svg+xml",
             "png" to "image/png",
             "jpg" to "image/jpeg",
             "jpeg" to "image/jpeg",
             "webp" to "image/webp",
+            "avif" to "image/avif",
             "gif" to "image/gif",
             "ico" to "image/x-icon",
             "woff2" to "font/woff2",
@@ -491,6 +498,7 @@ class WebDevServerManager private constructor(private val context: Context) {
                 projectKind = effectiveKind,
                 command = effectiveCommand,
                 targetPort = targetPort,
+                isExplicitPort = preferredPort != null && preferredPort > 0,
                 cleanEntryPath = cleanEntryPath
             )
         }
@@ -603,6 +611,24 @@ class WebDevServerManager private constructor(private val context: Context) {
                         handleStaticClient(client, canonicalRoot, gen)
                     }
                 }
+            } catch (e: BindException) {
+                if (sessionGeneration.get() == gen) {
+                    val requestedPort = preferredPort?.takeIf { it in 1..65535 }
+                    val msg = if (requestedPort != null) {
+                        "Port $requestedPort is already in use. Leave port empty for Auto or pick another port."
+                    } else {
+                        "Failed to bind static server port: ${e.message ?: e.javaClass.simpleName}"
+                    }
+                    Log.e(TAG, msg, e)
+                    appendLog(gen, "[static] $msg")
+                    updateStateIfGeneration(gen) { current ->
+                        current.copy(
+                            status = WebServerStatus.ERROR,
+                            url = null,
+                            errorMessage = msg
+                        )
+                    }
+                }
             } catch (e: Exception) {
                 if (sessionGeneration.get() == gen) {
                     val msg = "Failed to start static server: ${e.message ?: e.javaClass.simpleName}"
@@ -641,6 +667,7 @@ class WebDevServerManager private constructor(private val context: Context) {
         projectKind: WebProjectKind,
         command: String,
         targetPort: Int,
+        isExplicitPort: Boolean,
         cleanEntryPath: String?
     ) {
         val job = ioScope.launch {
@@ -667,6 +694,19 @@ class WebDevServerManager private constructor(private val context: Context) {
                         "PRoot runtime binary is unavailable at ${prootBinary.absolutePath}."
                     )
                     return@launch
+                }
+
+                // Wait briefly for any just-stopped process to release targetPort; if auto-port is
+                // still occupied, fall back to a clean ephemeral loopback port to avoid EADDRINUSE.
+                val resolvedPort = resolveAvailableDynamicPort(
+                    preferred = targetPort,
+                    isExplicitPort = isExplicitPort,
+                    gen = gen
+                )
+                if (sessionGeneration.get() != gen) return@launch
+                if (resolvedPort != targetPort) {
+                    appendLog(gen, "[server] Port $targetPort is busy; using available port $resolvedPort.")
+                    updateStateIfGeneration(gen) { it.copy(port = resolvedPort) }
                 }
 
                 runCatching { alpineManager.ensureRootfsConfigured() }
@@ -697,7 +737,7 @@ class WebDevServerManager private constructor(private val context: Context) {
                 for ((k, v) in prootEnv) {
                     env[k] = v
                 }
-                env["PORT"] = targetPort.toString()
+                env["PORT"] = resolvedPort.toString()
                 env["HOST"] = "127.0.0.1"
                 env["BROWSER"] = "none"
                 env["PYTHONUNBUFFERED"] = "1"
@@ -705,7 +745,7 @@ class WebDevServerManager private constructor(private val context: Context) {
                 env["NO_COLOR"] = "1"
                 env["AGYA_START_DIR"] = canonicalRoot.absolutePath
 
-                appendLog(gen, "[${projectKind.label.lowercase(Locale.ROOT)}] $ $command (PORT=$targetPort)")
+                appendLog(gen, "[${projectKind.label.lowercase(Locale.ROOT)}] $ $command (PORT=$resolvedPort)")
                 process = pb.start()
                 if (sessionGeneration.get() != gen) {
                     destroyProcessForcibly(process)
@@ -761,11 +801,12 @@ class WebDevServerManager private constructor(private val context: Context) {
                             )
                         }
                     } else {
-                        val errorMsg = if (wasRunning) {
-                            "Dev server stopped unexpectedly (exit code $exitCode)."
-                        } else {
-                            "Dev server exited with code $exitCode before listening on a port. Check logs for details."
-                        }
+                        val errorMsg = buildDynamicExitErrorMessage(
+                            wasRunning = wasRunning,
+                            exitCode = exitCode,
+                            port = resolvedPort,
+                            logs = snapshotLogs()
+                        )
                         updateStateIfGeneration(gen) { current ->
                             current.copy(
                                 status = WebServerStatus.ERROR,
@@ -804,6 +845,67 @@ class WebDevServerManager private constructor(private val context: Context) {
         }
     }
 
+    private fun resolveAvailableDynamicPort(
+        preferred: Int,
+        isExplicitPort: Boolean,
+        gen: Long
+    ): Int {
+        if (preferred !in 1..65535) return preferred
+        // Give a just-stopped process up to 350ms to release its loopback socket.
+        val attempts = 7
+        for (i in 0 until attempts) {
+            if (sessionGeneration.get() != gen) return preferred
+            if (isLoopbackPortAvailable(preferred)) return preferred
+            if (i < attempts - 1) {
+                runCatching { Thread.sleep(50L) }
+            }
+        }
+        if (isExplicitPort) return preferred
+        return findAvailableLoopbackPort() ?: preferred
+    }
+
+    private fun isLoopbackPortAvailable(port: Int): Boolean {
+        return runCatching {
+            ServerSocket().use { sock ->
+                sock.reuseAddress = false
+                sock.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 1)
+                true
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun findAvailableLoopbackPort(): Int? {
+        return runCatching {
+            ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+        }.getOrNull()
+    }
+
+    private fun buildDynamicExitErrorMessage(
+        wasRunning: Boolean,
+        exitCode: Int,
+        port: Int,
+        logs: List<String>
+    ): String {
+        if (wasRunning) {
+            return "Dev server stopped unexpectedly (exit code $exitCode)."
+        }
+        val joined = logs.takeLast(20).joinToString("\n").lowercase(Locale.ROOT)
+        return when {
+            joined.contains("eaddrinuse") || joined.contains("address already in use") -> {
+                "Port $port is already in use. Stop the conflicting process or pick another port in Advanced options."
+            }
+            joined.contains("command not found") ||
+                joined.contains(": not found") ||
+                joined.contains("cannot find module") ||
+                joined.contains("err_module_not_found") -> {
+                "Required command or dependencies are missing (exit code $exitCode). Run npm install or check your runtime in Terminal."
+            }
+            else -> {
+                "Dev server exited with code $exitCode before listening on a port. Check logs for details."
+            }
+        }
+    }
+
     private fun failDynamicServer(gen: Long, message: String) {
         appendLog(gen, "[error] $message")
         updateStateIfGeneration(gen) { current ->
@@ -820,9 +922,14 @@ class WebDevServerManager private constructor(private val context: Context) {
         runCatching { proc.inputStream.close() }
         runCatching { proc.errorStream.close() }
         runCatching { proc.destroy() }
-        runCatching {
-            if (proc.isAlive) {
-                proc.destroyForcibly()
+        if (runCatching { proc.isAlive }.getOrDefault(false)) {
+            ioScope.launch {
+                runCatching {
+                    proc.waitFor(300L, TimeUnit.MILLISECONDS)
+                    if (proc.isAlive) {
+                        proc.destroyForcibly()
+                    }
+                }
             }
         }
     }
@@ -1301,6 +1408,10 @@ class WebDevServerManager private constructor(private val context: Context) {
 
     internal fun parseListeningPort(line: String): Int? {
         val clean = stripAnsi(line)
+        val lower = clean.lowercase(Locale.ROOT)
+        if (lower.contains("eaddrinuse") || lower.contains("address already in use")) {
+            return null
+        }
         HOST_PORT_REGEX.find(clean)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { port ->
             if (port in 80..65535) return port
         }

@@ -573,4 +573,20 @@ class WebDevServerManagerTest {
         assertEquals(4200, mgr.parseListeningPort("\u001B[32mServer listening on :4200\u001B[0m"))
         assertNull(mgr.parseListeningPort("[12:34:56] Compiling TypeScript modules..."))
     }
+
+    @Test
+    fun parseListeningPort_ignoresAddressInUseAndEaddrinuseErrors() {
+        val mgr = manager()
+        assertNull(mgr.parseListeningPort("Error: listen EADDRINUSE: address already in use 127.0.0.1:5173"))
+        assertNull(mgr.parseListeningPort("OSError: [Errno 98] Address already in use (http://127.0.0.1:8000)"))
+    }
+
+    @Test
+    fun mimeTypeForExtension_supportsModernWebAssets() {
+        val mgr = manager()
+        assertEquals("application/javascript; charset=utf-8", mgr.mimeTypeForExtension("cjs"))
+        assertEquals("application/json; charset=utf-8", mgr.mimeTypeForExtension(".map"))
+        assertEquals("application/manifest+json; charset=utf-8", mgr.mimeTypeForExtension("webmanifest"))
+        assertEquals("image/avif", mgr.mimeTypeForExtension("avif"))
+    }
 }
