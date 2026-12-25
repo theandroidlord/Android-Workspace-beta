@@ -25,7 +25,7 @@ class EditorPerfLogger private constructor(private val chatLogger: ChatLogger?) 
     )
 
     companion object {
-        private const val JANK_FRAME_MS = 16.7
+        private const val JANK_FRAME_MS = 20.0
         private const val HEAVY_FRAME_MS = 50.0
         private const val FRAME_SPIKE_MIN_INTERVAL_NS = 500_000_000L
         private const val FRAME_WINDOW_FLUSH_NS = 2_000_000_000L

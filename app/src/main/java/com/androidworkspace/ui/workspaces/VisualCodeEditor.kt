@@ -5,6 +5,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.rememberScrollableState
+import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -12,6 +15,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,6 +25,10 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -35,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,12 +59,14 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -63,8 +74,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
@@ -76,6 +90,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.androidworkspace.ui.components.CodeHighlightColors
@@ -276,7 +291,151 @@ object CodeEditorTextOps {
         val cursor = value.selection.start.coerceIn(0, updatedText.length)
         return TextFieldValue(text = updatedText, selection = TextRange(cursor)) to count
     }
+
+    /**
+     * Returns true when [text] exceeds character, line-length, or line-count budgets
+     * where Compose monolithic BasicTextField layout causes main-thread GC/shaping stalls.
+     */
+    fun shouldUseVirtualizedRenderer(
+        text: String,
+        charThreshold: Int = 8_000,
+        maxLineThreshold: Int = 300,
+        maxLinesThreshold: Int = 250
+    ): Boolean {
+        if (text.length > charThreshold) return true
+        var lineCount = 1
+        var currentLineLen = 0
+        for (i in text.indices) {
+            val ch = text[i]
+            if (ch == '\n') {
+                lineCount++
+                if (lineCount > maxLinesThreshold) return true
+                currentLineLen = 0
+            } else if (ch != '\r') {
+                currentLineLen++
+                if (currentLineLen > maxLineThreshold) return true
+            }
+        }
+        return false
+    }
+
+    /**
+     * Splits [text] into bounded display chunks of at most [maxSegmentChars] characters
+     * per logical line so each LazyColumn row lays out in sub-millisecond time.
+     */
+    fun buildDisplaySegments(text: String, maxSegmentChars: Int): List<CodeDisplaySegment> {
+        val safeMax = maxSegmentChars.coerceAtLeast(32)
+        if (text.isEmpty()) {
+            return listOf(
+                CodeDisplaySegment(
+                    segmentIndex = 0,
+                    oneBasedLine = 1,
+                    isContinuation = false,
+                    startOffset = 0,
+                    endOffset = 0
+                )
+            )
+        }
+
+        val estimated = (text.length / safeMax) + 16
+        val segments = ArrayList<CodeDisplaySegment>(estimated)
+        var segIdx = 0
+        var oneBasedLine = 1
+        var lineStart = 0
+        val len = text.length
+
+        while (lineStart <= len) {
+            val nlIdx = text.indexOf('\n', startIndex = lineStart)
+            val rawEnd = if (nlIdx >= 0) nlIdx else len
+            val effectiveEnd = if (rawEnd > lineStart && text[rawEnd - 1] == '\r') {
+                rawEnd - 1
+            } else {
+                rawEnd
+            }
+
+            if (effectiveEnd == lineStart) {
+                segments.add(
+                    CodeDisplaySegment(
+                        segmentIndex = segIdx++,
+                        oneBasedLine = oneBasedLine,
+                        isContinuation = false,
+                        startOffset = lineStart,
+                        endOffset = lineStart
+                    )
+                )
+            } else {
+                var pos = lineStart
+                while (pos < effectiveEnd) {
+                    val segEnd = (pos + safeMax).coerceAtMost(effectiveEnd)
+                    segments.add(
+                        CodeDisplaySegment(
+                            segmentIndex = segIdx++,
+                            oneBasedLine = oneBasedLine,
+                            isContinuation = pos > lineStart,
+                            startOffset = pos,
+                            endOffset = segEnd
+                        )
+                    )
+                    pos = segEnd
+                }
+            }
+
+            if (nlIdx < 0) break
+            lineStart = nlIdx + 1
+            oneBasedLine++
+            if (lineStart == len) {
+                segments.add(
+                    CodeDisplaySegment(
+                        segmentIndex = segIdx,
+                        oneBasedLine = oneBasedLine,
+                        isContinuation = false,
+                        startOffset = len,
+                        endOffset = len
+                    )
+                )
+                break
+            }
+        }
+        return segments
+    }
+
+    /**
+     * Binary-searches [segments] to find the display segment containing character [offset].
+     */
+    fun findSegmentIndexForOffset(segments: List<CodeDisplaySegment>, offset: Int): Int {
+        if (segments.isEmpty()) return 0
+        if (offset <= segments.first().startOffset) return 0
+        if (offset >= segments.last().endOffset) return segments.lastIndex
+
+        var low = 0
+        var high = segments.lastIndex
+        while (low <= high) {
+            val mid = (low + high) ushr 1
+            val seg = segments[mid]
+            when {
+                offset < seg.startOffset -> high = mid - 1
+                offset > seg.endOffset -> low = mid + 1
+                offset == seg.endOffset &&
+                    mid + 1 < segments.size &&
+                    segments[mid + 1].isContinuation &&
+                    segments[mid + 1].startOffset == offset -> return mid + 1
+                else -> return mid
+            }
+        }
+        return low.coerceIn(0, segments.lastIndex)
+    }
 }
+
+/**
+ * Bounded visual slice of a logical code line for viewport-virtualized rendering.
+ */
+data class CodeDisplaySegment(
+    val segmentIndex: Int,
+    val oneBasedLine: Int,
+    val isContinuation: Boolean,
+    val startOffset: Int,
+    val endOffset: Int
+)
 
 private fun clampTextFieldValue(value: TextFieldValue): TextFieldValue {
     val len = value.text.length
@@ -527,7 +686,8 @@ fun VisualCodeEditor(
     verticalScrollState: ScrollState = rememberScrollState(),
     horizontalScrollState: ScrollState = rememberScrollState(),
     perfLogger: EditorPerfLogger? = null,
-    debugFileLabel: String = ""
+    debugFileLabel: String = "",
+    lazyListState: LazyListState = rememberLazyListState()
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val reducedMotion = LocalReducedMotion.current
@@ -537,6 +697,11 @@ fun VisualCodeEditor(
     val textMeasurer = rememberTextMeasurer(cacheSize = 1024)
     val focusRequester = remember { FocusRequester() }
     val safeValue = remember(value) { clampTextFieldValue(value) }
+    val useVirtualizedRenderer = remember(safeValue.text) {
+        CodeEditorTextOps.shouldUseVirtualizedRenderer(safeValue.text)
+    }
+    var inlineEditingSegmentIndex by remember(debugFileLabel) { mutableIntStateOf(-1) }
+    var pendingFollowCursor by remember(debugFileLabel) { mutableStateOf(false) }
 
     // Stored in a MutableState read only in Draw phase and LaunchedEffect — never during composition.
     val textLayoutResultState = remember { mutableStateOf<TextLayoutResult?>(null) }
@@ -553,7 +718,7 @@ fun VisualCodeEditor(
         found
     }
     val latestMatchCountCallback by rememberUpdatedState(onFindMatchesCountChanged)
-    LaunchedEffect(matchRanges.size) {
+    LaunchedEffect(matchRanges.size, findQuery) {
         latestMatchCountCallback(matchRanges.size)
     }
 
@@ -683,6 +848,24 @@ fun VisualCodeEditor(
     val latestSafeValue by rememberUpdatedState(safeValue)
     val latestOnValueChange by rememberUpdatedState(onValueChange)
 
+    val virtualMaxSegmentChars = if (wordWrap) 200 else 360
+    val displaySegments = remember(useVirtualizedRenderer, safeValue.text, virtualMaxSegmentChars) {
+        if (useVirtualizedRenderer) {
+            CodeEditorTextOps.buildDisplaySegments(safeValue.text, virtualMaxSegmentChars)
+        } else {
+            emptyList()
+        }
+    }
+    LaunchedEffect(useVirtualizedRenderer, pendingFollowCursor) {
+        if (useVirtualizedRenderer && pendingFollowCursor && displaySegments.isNotEmpty()) {
+            inlineEditingSegmentIndex = CodeEditorTextOps.findSegmentIndexForOffset(
+                displaySegments,
+                safeValue.selection.start
+            )
+            pendingFollowCursor = false
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -704,6 +887,51 @@ fun VisualCodeEditor(
             val codeStartPadPx = with(density) { codeStartPadDp.toPx() }
             val codeMinWidthDp = (viewportWidthDp - gutterWidthDp - 1.dp).coerceAtLeast(120.dp)
 
+            if (useVirtualizedRenderer) {
+                VirtualizedCodeCanvas(
+                    safeValue = safeValue,
+                    latestOnValueChange = latestOnValueChange,
+                    displaySegments = displaySegments,
+                    logicalLineStarts = logicalLineStarts,
+                    activeLine = activeLine,
+                    wordWrap = wordWrap,
+                    enabled = enabled,
+                    findQuery = findQuery,
+                    matchRanges = matchRanges,
+                    clampedActiveMatchIndex = clampedActiveMatchIndex,
+                    languageConfig = languageConfig,
+                    highlightColors = highlightColors,
+                    activeLineHighlightCache = activeLineHighlightCache,
+                    visualTransformation = visualTransformation,
+                    lazyListState = lazyListState,
+                    focusRequester = focusRequester,
+                    textMeasurer = textMeasurer,
+                    gutterWidthDp = gutterWidthDp,
+                    codeStartPadDp = codeStartPadDp,
+                    viewportCodeMinWidthDp = codeMinWidthDp,
+                    editorTextStyle = editorTextStyle,
+                    codeFieldTextStyle = codeFieldTextStyle,
+                    gutterTextStyle = gutterTextStyle,
+                    activeGutterTextStyle = activeGutterTextStyle,
+                    gutterLineLayouts = gutterLineLayouts,
+                    activeGutterLineLayouts = activeGutterLineLayouts,
+                    gutterSurfaceColor = colorScheme.surfaceContainerLow,
+                    dividerColor = colorScheme.outlineVariant.copy(alpha = 0.45f),
+                    activeGutterBg = activeGutterBg,
+                    activeLineBg = activeLineBg,
+                    activeAccentBar = activeAccentBar,
+                    matchHighlightBg = matchHighlightBg,
+                    activeMatchHighlightBg = activeMatchHighlightBg,
+                    cursorColor = colorScheme.primary,
+                    reducedMotion = reducedMotion,
+                    perfLogger = perfLogger,
+                    debugFileLabel = debugFileLabel,
+                    inlineEditingSegmentIndex = inlineEditingSegmentIndex,
+                    onInlineEditingSegmentChange = { inlineEditingSegmentIndex = it },
+                    onRequestFollowCursor = { pendingFollowCursor = true },
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
             val syncHeightModifier = Modifier.layout { measurable, constraints ->
                 val targetHeight = maxOf(
                     constraints.minHeight,
@@ -738,13 +966,15 @@ fun VisualCodeEditor(
                             val accentWidthPx = 3.dp.toPx()
 
                             if (layout == null || layout.lineCount <= 0) {
-                                val measured = activeGutterLineLayouts[1] ?: run {
-                                    if (activeGutterLineLayouts.size >= MAX_ACTIVE_GUTTER_CACHE_ENTRIES) {
-                                        activeGutterLineLayouts.clear()
-                                    }
-                                    textMeasurer.measure("1", style = activeGutterTextStyle)
-                                        .also { activeGutterLineLayouts[1] = it }
-                                }
+                                val measured = getOrMeasureGutterLine(
+                                    lineNumber = 1,
+                                    isActive = true,
+                                    textMeasurer = textMeasurer,
+                                    activeGutterTextStyle = activeGutterTextStyle,
+                                    gutterTextStyle = gutterTextStyle,
+                                    activeGutterLineLayouts = activeGutterLineLayouts,
+                                    gutterLineLayouts = gutterLineLayouts
+                                )
                                 drawRect(
                                     color = activeGutterBg,
                                     topLeft = Offset(0f, topPadPx),
@@ -807,27 +1037,15 @@ fun VisualCodeEditor(
 
                                 val lineNumber = lineIdx + 1
                                 val isActive = lineIdx == activeZero
-                                val measured = if (isActive) {
-                                    activeGutterLineLayouts[lineNumber] ?: run {
-                                        if (activeGutterLineLayouts.size >= MAX_ACTIVE_GUTTER_CACHE_ENTRIES) {
-                                            activeGutterLineLayouts.clear()
-                                        }
-                                        textMeasurer.measure(
-                                            text = lineNumber.toString(),
-                                            style = activeGutterTextStyle
-                                        ).also { activeGutterLineLayouts[lineNumber] = it }
-                                    }
-                                } else {
-                                    gutterLineLayouts[lineNumber] ?: run {
-                                        if (gutterLineLayouts.size >= MAX_GUTTER_LAYOUT_CACHE_ENTRIES) {
-                                            gutterLineLayouts.clear()
-                                        }
-                                        textMeasurer.measure(
-                                            text = lineNumber.toString(),
-                                            style = gutterTextStyle
-                                        ).also { gutterLineLayouts[lineNumber] = it }
-                                    }
-                                }
+                                val measured = getOrMeasureGutterLine(
+                                    lineNumber = lineNumber,
+                                    isActive = isActive,
+                                    textMeasurer = textMeasurer,
+                                    activeGutterTextStyle = activeGutterTextStyle,
+                                    gutterTextStyle = gutterTextStyle,
+                                    activeGutterLineLayouts = activeGutterLineLayouts,
+                                    gutterLineLayouts = gutterLineLayouts
+                                )
 
                                 val y = lineTop + ((lineBottom - lineTop - measured.size.height) / 2f)
                                 val x = size.width - trailingPadPx - measured.size.width
@@ -1029,6 +1247,7 @@ fun VisualCodeEditor(
                     )
                 }
             }
+            }
         }
 
         if (showStatusBar) {
@@ -1072,16 +1291,19 @@ fun VisualCodeEditor(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     SYMBOL_BAR_TOKENS.forEach { token ->
-                        val onTap = remember(token, focusRequester, haptics) {
+                        val onTap = remember(token, focusRequester, haptics, useVirtualizedRenderer) {
                             {
                                 try {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 } catch (_: Exception) {
                                 }
-                                focusRequester.requestFocus()
-                                latestOnValueChange(
-                                    CodeEditorTextOps.smartPairOrInsert(latestSafeValue, token)
-                                )
+                                val inserted = CodeEditorTextOps.smartPairOrInsert(latestSafeValue, token)
+                                latestOnValueChange(inserted)
+                                if (useVirtualizedRenderer) {
+                                    pendingFollowCursor = true
+                                } else {
+                                    focusRequester.requestFocus()
+                                }
                             }
                         }
                         SymbolPillKey(
@@ -1502,4 +1724,461 @@ private fun findFirstMatchAtOrAfter(ranges: List<IntRange>, minOffset: Int): Int
         }
     }
     return result
+}
+
+private fun shiftSegmentRange(
+    range: TextRange,
+    segmentStart: Int,
+    docLength: Int
+): TextRange = TextRange(
+    start = (segmentStart + range.start).coerceIn(0, docLength),
+    end = (segmentStart + range.end).coerceIn(0, docLength)
+)
+
+private fun getOrMeasureGutterLine(
+    lineNumber: Int,
+    isActive: Boolean,
+    textMeasurer: TextMeasurer,
+    activeGutterTextStyle: TextStyle,
+    gutterTextStyle: TextStyle,
+    activeGutterLineLayouts: HashMap<Int, TextLayoutResult>,
+    gutterLineLayouts: HashMap<Int, TextLayoutResult>
+): TextLayoutResult {
+    return if (isActive) {
+        activeGutterLineLayouts[lineNumber] ?: run {
+            if (activeGutterLineLayouts.size >= MAX_ACTIVE_GUTTER_CACHE_ENTRIES) {
+                activeGutterLineLayouts.clear()
+            }
+            textMeasurer.measure(
+                text = lineNumber.toString(),
+                style = activeGutterTextStyle
+            ).also { activeGutterLineLayouts[lineNumber] = it }
+        }
+    } else {
+        gutterLineLayouts[lineNumber] ?: run {
+            if (gutterLineLayouts.size >= MAX_GUTTER_LAYOUT_CACHE_ENTRIES) {
+                gutterLineLayouts.clear()
+            }
+            textMeasurer.measure(
+                text = lineNumber.toString(),
+                style = gutterTextStyle
+            ).also { gutterLineLayouts[lineNumber] = it }
+        }
+    }
+}
+
+private fun highlightSegmentForVirtualRow(
+    source: String,
+    segment: CodeDisplaySegment,
+    languageConfig: HighlightLanguageConfig,
+    highlightColors: CodeHighlightColors,
+    lineHighlightCache: MutableMap<String, AnnotatedString>,
+    matchRanges: List<IntRange>,
+    clampedActiveMatchIndex: Int,
+    matchHighlightBg: Color,
+    activeMatchHighlightBg: Color
+): AnnotatedString {
+    if (segment.startOffset >= segment.endOffset) {
+        return AnnotatedString("")
+    }
+    val segLen = segment.endOffset - segment.startOffset
+    val rawKey = source.substring(segment.startOffset, segment.endOffset)
+    val base = if (!languageConfig.shouldHighlight) {
+        AnnotatedString(rawKey)
+    } else {
+        lineHighlightCache[rawKey] ?: highlightCodeLine(
+            line = RawCharSlice(source, segment.startOffset, segment.endOffset),
+            config = languageConfig,
+            colors = highlightColors
+        ).let { styled ->
+            if (styled.length == segLen) styled else AnnotatedString(rawKey)
+        }.also { cached ->
+            lineHighlightCache[rawKey] = cached
+        }
+    }
+
+    if (matchRanges.isEmpty()) return base
+    val firstIdx = findFirstMatchAtOrAfter(matchRanges, segment.startOffset)
+    if (firstIdx >= matchRanges.size || matchRanges[firstIdx].first >= segment.endOffset) {
+        return base
+    }
+
+    return buildAnnotatedString {
+        append(base)
+        var idx = firstIdx
+        while (idx < matchRanges.size) {
+            val range = matchRanges[idx]
+            if (range.first >= segment.endOffset) break
+            val localStart = (range.first - segment.startOffset).coerceIn(0, segLen)
+            val localEnd = (range.last + 1 - segment.startOffset).coerceIn(localStart, segLen)
+            if (localEnd > localStart) {
+                addStyle(
+                    style = SpanStyle(
+                        background = if (idx == clampedActiveMatchIndex) {
+                            activeMatchHighlightBg
+                        } else {
+                            matchHighlightBg
+                        }
+                    ),
+                    start = localStart,
+                    end = localEnd
+                )
+            }
+            idx++
+        }
+    }
+}
+
+@Composable
+private fun VirtualizedCodeCanvas(
+    safeValue: TextFieldValue,
+    latestOnValueChange: (TextFieldValue) -> Unit,
+    displaySegments: List<CodeDisplaySegment>,
+    logicalLineStarts: IntArray,
+    activeLine: Int,
+    wordWrap: Boolean,
+    enabled: Boolean,
+    findQuery: String,
+    matchRanges: List<IntRange>,
+    clampedActiveMatchIndex: Int,
+    languageConfig: HighlightLanguageConfig,
+    highlightColors: CodeHighlightColors,
+    activeLineHighlightCache: MutableMap<String, AnnotatedString>,
+    visualTransformation: CodeEditorVisualTransformation,
+    lazyListState: LazyListState,
+    focusRequester: FocusRequester,
+    textMeasurer: TextMeasurer,
+    gutterWidthDp: Dp,
+    codeStartPadDp: Dp,
+    viewportCodeMinWidthDp: Dp,
+    editorTextStyle: TextStyle,
+    codeFieldTextStyle: TextStyle,
+    gutterTextStyle: TextStyle,
+    activeGutterTextStyle: TextStyle,
+    gutterLineLayouts: HashMap<Int, TextLayoutResult>,
+    activeGutterLineLayouts: HashMap<Int, TextLayoutResult>,
+    gutterSurfaceColor: Color,
+    dividerColor: Color,
+    activeGutterBg: Color,
+    activeLineBg: Color,
+    activeAccentBar: Color,
+    matchHighlightBg: Color,
+    activeMatchHighlightBg: Color,
+    cursorColor: Color,
+    reducedMotion: Boolean,
+    perfLogger: EditorPerfLogger?,
+    debugFileLabel: String,
+    inlineEditingSegmentIndex: Int,
+    onInlineEditingSegmentChange: (Int) -> Unit,
+    onRequestFollowCursor: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val density = LocalDensity.current
+    val currentSafeValue by rememberUpdatedState(safeValue)
+    val gutterWidthPx = with(density) { gutterWidthDp.toPx() }
+    val trailingPadPx = with(density) { 10.dp.toPx() }
+    val accentWidthPx = with(density) { 3.dp.toPx() }
+    val dividerWidthPx = with(density) { 1.dp.toPx() }.coerceAtLeast(1f)
+    val rowTopPadPx = with(density) { 1.dp.toPx() }
+
+    val charAdvancePx = remember(editorTextStyle, textMeasurer) {
+        textMeasurer.measure("M", style = editorTextStyle).size.width.toFloat().coerceAtLeast(1f)
+    }
+    val maxSegChars = remember(displaySegments) {
+        displaySegments.maxOfOrNull { it.endOffset - it.startOffset } ?: 0
+    }
+    val viewportCodePx = with(density) { (viewportCodeMinWidthDp - codeStartPadDp).coerceAtLeast(60.dp).toPx() }
+    val endPadPx = with(density) { 24.dp.toPx() }
+    val unwrappedContentWidthPx = (maxSegChars * charAdvancePx + endPadPx).coerceAtLeast(viewportCodePx)
+    val maxHorizScrollPx = if (wordWrap) 0f else (unwrappedContentWidthPx - viewportCodePx).coerceAtLeast(0f)
+    var horizScrollPx by remember(debugFileLabel, wordWrap) { mutableFloatStateOf(0f) }
+    val clampedHorizPx = horizScrollPx.coerceIn(0f, maxHorizScrollPx)
+    val horizScrollableState = rememberScrollableState { delta ->
+        val prev = horizScrollPx.coerceIn(0f, maxHorizScrollPx)
+        val next = (prev - delta).coerceIn(0f, maxHorizScrollPx)
+        horizScrollPx = next
+        prev - next
+    }
+
+    LaunchedEffect(findQuery, clampedActiveMatchIndex, matchRanges.size) {
+        if (clampedActiveMatchIndex !in matchRanges.indices || displaySegments.isEmpty()) {
+            return@LaunchedEffect
+        }
+        val targetSeg = CodeEditorTextOps.findSegmentIndexForOffset(
+            displaySegments,
+            matchRanges[clampedActiveMatchIndex].first
+        )
+        if (reducedMotion) {
+            lazyListState.scrollToItem(targetSeg)
+        } else {
+            lazyListState.animateScrollToItem(targetSeg)
+        }
+    }
+
+    var previousTrackedCursor by remember(debugFileLabel) { mutableIntStateOf(safeValue.selection.start) }
+    LaunchedEffect(safeValue.selection.start, displaySegments.size) {
+        val newCursor = safeValue.selection.start
+        val jumped = abs(newCursor - previousTrackedCursor) > 1
+        previousTrackedCursor = newCursor
+        if (jumped && displaySegments.isNotEmpty()) {
+            val targetSeg = CodeEditorTextOps.findSegmentIndexForOffset(displaySegments, newCursor)
+            val isVisible = lazyListState.layoutInfo.visibleItemsInfo.any { it.index == targetSeg }
+            if (!isVisible) {
+                if (reducedMotion) {
+                    lazyListState.scrollToItem(targetSeg)
+                } else {
+                    lazyListState.animateScrollToItem(targetSeg)
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(inlineEditingSegmentIndex, enabled) {
+        if (enabled && inlineEditingSegmentIndex >= 0) {
+            try {
+                focusRequester.requestFocus()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    var firstLayoutReported by remember(debugFileLabel) { mutableStateOf(false) }
+
+    val listModifier = modifier
+        .onPlaced {
+            if (perfLogger != null && !firstLayoutReported) {
+                firstLayoutReported = true
+                perfLogger.markFirstLayoutAfterSwitch(
+                    fileName = debugFileLabel,
+                    chars = currentSafeValue.text.length,
+                    lines = logicalLineStarts.size
+                )
+                perfLogger.recordRenderCycle(
+                    fileLabel = debugFileLabel,
+                    recomposeDelta = 0,
+                    layoutCountDelta = 1,
+                    gutterDrawMs = -1.0,
+                    lineStartsMs = 0.0,
+                    findScanMs = 0.0,
+                    chars = currentSafeValue.text.length,
+                    lines = logicalLineStarts.size,
+                    wordWrap = wordWrap
+                )
+            }
+        }
+        .let { baseMod ->
+            if (!wordWrap && maxHorizScrollPx > 0f) {
+                baseMod.scrollable(
+                    state = horizScrollableState,
+                    orientation = Orientation.Horizontal
+                )
+            } else {
+                baseMod
+            }
+        }
+
+    LazyColumn(
+        state = lazyListState,
+        contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp),
+        modifier = listModifier
+    ) {
+        items(
+            items = displaySegments,
+            key = { it.segmentIndex }
+        ) { seg ->
+            val isActiveLine = seg.oneBasedLine == activeLine
+            val isEditingRow = enabled && inlineEditingSegmentIndex == seg.segmentIndex
+            val segLength = seg.endOffset - seg.startOffset
+
+            val styledSegment = remember(
+                safeValue.text,
+                seg,
+                languageConfig,
+                highlightColors,
+                matchRanges,
+                clampedActiveMatchIndex
+            ) {
+                highlightSegmentForVirtualRow(
+                    source = safeValue.text,
+                    segment = seg,
+                    languageConfig = languageConfig,
+                    highlightColors = highlightColors,
+                    lineHighlightCache = activeLineHighlightCache,
+                    matchRanges = matchRanges,
+                    clampedActiveMatchIndex = clampedActiveMatchIndex,
+                    matchHighlightBg = matchHighlightBg,
+                    activeMatchHighlightBg = activeMatchHighlightBg
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .drawBehind {
+                        if (isActiveLine) {
+                            drawRect(color = activeLineBg)
+                        }
+                        drawRect(
+                            color = if (isActiveLine) activeGutterBg else gutterSurfaceColor,
+                            topLeft = Offset.Zero,
+                            size = Size(gutterWidthPx, size.height)
+                        )
+                        if (isActiveLine) {
+                            drawRect(
+                                color = activeAccentBar,
+                                topLeft = Offset.Zero,
+                                size = Size(accentWidthPx, size.height)
+                            )
+                        }
+                        drawRect(
+                            color = dividerColor,
+                            topLeft = Offset(gutterWidthPx, 0f),
+                            size = Size(dividerWidthPx, size.height)
+                        )
+                        if (!seg.isContinuation) {
+                            val measured = getOrMeasureGutterLine(
+                                lineNumber = seg.oneBasedLine,
+                                isActive = isActiveLine,
+                                textMeasurer = textMeasurer,
+                                activeGutterTextStyle = activeGutterTextStyle,
+                                gutterTextStyle = gutterTextStyle,
+                                activeGutterLineLayouts = activeGutterLineLayouts,
+                                gutterLineLayouts = gutterLineLayouts
+                            )
+                            val x = gutterWidthPx - trailingPadPx - measured.size.width
+                            drawText(
+                                textLayoutResult = measured,
+                                topLeft = Offset(x, rowTopPadPx)
+                            )
+                        }
+                    }
+                    .padding(start = gutterWidthDp + 1.dp)
+            ) {
+                val cellModifier = Modifier
+                    .fillMaxWidth()
+                    .clipToBounds()
+                    .padding(start = codeStartPadDp, end = 12.dp, top = 1.dp, bottom = 1.dp)
+                    .let { baseCell ->
+                        if (wordWrap) {
+                            baseCell
+                        } else {
+                            val targetPx = unwrappedContentWidthPx.roundToInt()
+                            val scrollOffset = clampedHorizPx.roundToInt()
+                            baseCell.layout { measurable, constraints ->
+                                val w = maxOf(constraints.maxWidth, targetPx)
+                                val placeable = measurable.measure(
+                                    constraints.copy(minWidth = w, maxWidth = w)
+                                )
+                                val clampedX = scrollOffset.coerceIn(0, (w - constraints.maxWidth).coerceAtLeast(0))
+                                layout(constraints.maxWidth, placeable.height) {
+                                    placeable.placeRelative(-clampedX, 0)
+                                }
+                            }
+                        }
+                    }
+
+                Box(modifier = cellModifier) {
+                    if (isEditingRow) {
+                        val docText = safeValue.text
+                        val clampedStart = seg.startOffset.coerceIn(0, docText.length)
+                        val clampedEnd = seg.endOffset.coerceIn(clampedStart, docText.length)
+                        val segText = docText.substring(clampedStart, clampedEnd)
+                        val localSelStart = (safeValue.selection.start - clampedStart).coerceIn(0, segText.length)
+                        val localSelEnd = (safeValue.selection.end - clampedStart).coerceIn(0, segText.length)
+                        val localComp = safeValue.composition?.let { comp ->
+                            if (comp.start >= clampedStart && comp.end <= clampedEnd) {
+                                val cs = comp.start - clampedStart
+                                val ce = comp.end - clampedStart
+                                if (cs < ce) TextRange(cs, ce) else null
+                            } else null
+                        }
+                        val segFieldValue = TextFieldValue(
+                            text = segText,
+                            selection = TextRange(localSelStart, localSelEnd),
+                            composition = localComp
+                        )
+
+                        BasicTextField(
+                            value = segFieldValue,
+                            onValueChange = { updated ->
+                                val full = currentSafeValue
+                                val curText = full.text
+                                val sStart = seg.startOffset.coerceIn(0, curText.length)
+                                val sEnd = seg.endOffset.coerceIn(sStart, curText.length)
+                                val currentSegText = curText.substring(sStart, sEnd)
+                                if (updated.text == currentSegText) {
+                                    val newSel = shiftSegmentRange(updated.selection, sStart, curText.length)
+                                    val newComp = updated.composition?.let { c ->
+                                        shiftSegmentRange(c, sStart, curText.length).takeIf { !it.collapsed }
+                                    }
+                                    latestOnValueChange(full.copy(selection = newSel, composition = newComp))
+                                } else {
+                                    val newFullText = buildString(curText.length - currentSegText.length + updated.text.length) {
+                                        append(curText, 0, sStart)
+                                        append(updated.text)
+                                        append(curText, sEnd, curText.length)
+                                    }
+                                    val newSel = shiftSegmentRange(updated.selection, sStart, newFullText.length)
+                                    val newComp = updated.composition?.let { c ->
+                                        shiftSegmentRange(c, sStart, newFullText.length).takeIf { !it.collapsed }
+                                    }
+                                    latestOnValueChange(
+                                        TextFieldValue(
+                                            text = newFullText,
+                                            selection = newSel,
+                                            composition = newComp
+                                        )
+                                    )
+                                    if (updated.text.indexOf('\n') >= 0 || updated.text.length != currentSegText.length) {
+                                        onRequestFollowCursor()
+                                    }
+                                }
+                            },
+                            enabled = enabled,
+                            textStyle = codeFieldTextStyle,
+                            cursorBrush = SolidColor(cursorColor),
+                            visualTransformation = visualTransformation,
+                            keyboardOptions = KeyboardOptions(
+                                capitalization = KeyboardCapitalization.None,
+                                autoCorrectEnabled = false,
+                                keyboardType = KeyboardType.Text,
+                                imeAction = ImeAction.Default
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(focusRequester)
+                        )
+                    } else {
+                        val tapModifier = if (enabled) {
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) {
+                                    val cur = currentSafeValue
+                                    val targetOffset = seg.startOffset.coerceIn(0, cur.text.length)
+                                    latestOnValueChange(
+                                        cur.copy(
+                                            selection = TextRange(targetOffset),
+                                            composition = null
+                                        )
+                                    )
+                                    onInlineEditingSegmentChange(seg.segmentIndex)
+                                }
+                        } else {
+                            Modifier.fillMaxWidth()
+                        }
+                        Text(
+                            text = if (segLength == 0) AnnotatedString(" ") else styledSegment,
+                            style = editorTextStyle,
+                            softWrap = wordWrap,
+                            maxLines = if (wordWrap) Int.MAX_VALUE else 1,
+                            modifier = tapModifier
+                        )
+                    }
+                }
+            }
+        }
+    }
 }

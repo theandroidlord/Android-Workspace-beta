@@ -384,4 +384,74 @@ class VisualCodeEditorTest {
         assertEquals("hello world", history.undo(TextFieldValue("hello "))?.text)
         assertFalse(history.canUndo)
     }
+
+    @Test
+    fun shouldUseVirtualizedRenderer_detectsCharLineLengthAndLineCountBudgets() {
+        val smallClean = "fun main() {\n    println(\"hi\")\n}\n"
+        assertFalse(CodeEditorTextOps.shouldUseVirtualizedRenderer(smallClean))
+
+        // Long minified single line (above 300 chars even under 8KB total)
+        val minifiedSmall = "var a=" + "x".repeat(350) + ";"
+        assertTrue(CodeEditorTextOps.shouldUseVirtualizedRenderer(minifiedSmall))
+
+        // Many short lines (above 250 lines)
+        val manyLines = buildString {
+            repeat(251) { idx -> append("val x$idx = $idx\n") }
+        }
+        assertTrue(CodeEditorTextOps.shouldUseVirtualizedRenderer(manyLines))
+
+        // Above 8000 total chars across moderate lines (like react.js)
+        val mediumBundle = buildString {
+            repeat(40) { append("function f() { return ${"a".repeat(205)}; }\n") }
+        }
+        assertTrue(mediumBundle.length > 8_000)
+        assertTrue(CodeEditorTextOps.shouldUseVirtualizedRenderer(mediumBundle))
+    }
+
+    @Test
+    fun buildDisplaySegments_handlesEmptyCrlfAndLongMinifiedLines() {
+        val emptySegments = CodeEditorTextOps.buildDisplaySegments("", maxSegmentChars = 200)
+        assertEquals(1, emptySegments.size)
+        assertEquals(CodeDisplaySegment(0, 1, false, 0, 0), emptySegments[0])
+
+        val crlfText = "alpha\r\nbeta\r\n"
+        val crlfSegments = CodeEditorTextOps.buildDisplaySegments(crlfText, maxSegmentChars = 64)
+        assertEquals(3, crlfSegments.size)
+        assertEquals("alpha", crlfText.substring(crlfSegments[0].startOffset, crlfSegments[0].endOffset))
+        assertFalse(crlfSegments[0].isContinuation)
+        assertEquals("beta", crlfText.substring(crlfSegments[1].startOffset, crlfSegments[1].endOffset))
+        assertEquals(12..12, crlfSegments[2].startOffset..crlfSegments[2].endOffset)
+        assertEquals(3, crlfSegments[2].oneBasedLine)
+
+        val longLine = "0123456789".repeat(10) // 100 chars
+        val wrapped = CodeEditorTextOps.buildDisplaySegments(longLine, maxSegmentChars = 32)
+        assertEquals(4, wrapped.size)
+        assertFalse(wrapped[0].isContinuation)
+        assertEquals(0, wrapped[0].startOffset)
+        assertEquals(32, wrapped[0].endOffset)
+        assertTrue(wrapped[1].isContinuation)
+        assertEquals(32, wrapped[1].startOffset)
+        assertEquals(64, wrapped[1].endOffset)
+        assertEquals(1, wrapped[3].oneBasedLine)
+        assertEquals(96, wrapped[3].startOffset)
+        assertEquals(100, wrapped[3].endOffset)
+    }
+
+    @Test
+    fun findSegmentIndexForOffset_binarySearchesLinesAndContinuationSegments() {
+        val text = "${"a".repeat(80)}\nshort\n${"b".repeat(45)}"
+        val segments = CodeEditorTextOps.buildDisplaySegments(text, maxSegmentChars = 32)
+        // Line 1 (0..80) -> 3 segments: 0..32 (idx 0), 32..64 (idx 1), 64..80 (idx 2)
+        // Line 2 (81..86) -> idx 3
+        // Line 3 (87..132) -> idx 4 (87..119), idx 5 (119..132)
+        assertEquals(6, segments.size)
+        assertEquals(0, CodeEditorTextOps.findSegmentIndexForOffset(segments, 0))
+        assertEquals(1, CodeEditorTextOps.findSegmentIndexForOffset(segments, 32))
+        assertEquals(2, CodeEditorTextOps.findSegmentIndexForOffset(segments, 79))
+        assertEquals(3, CodeEditorTextOps.findSegmentIndexForOffset(segments, 81))
+        assertEquals(3, CodeEditorTextOps.findSegmentIndexForOffset(segments, 86))
+        assertEquals(4, CodeEditorTextOps.findSegmentIndexForOffset(segments, 87))
+        assertEquals(5, CodeEditorTextOps.findSegmentIndexForOffset(segments, 119))
+        assertEquals(5, CodeEditorTextOps.findSegmentIndexForOffset(segments, 999))
+    }
 }

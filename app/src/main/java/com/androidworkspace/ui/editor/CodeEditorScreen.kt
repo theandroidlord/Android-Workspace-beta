@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -104,16 +105,21 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -145,6 +151,13 @@ import kotlinx.coroutines.launch
 
 private const val WIDE_EXPLORER_BREAKPOINT_DP = 840
 private const val WELCOME_ENTRIES_LIMIT = 30
+private const val MAX_WARM_EDITOR_TABS = 4
+
+private data class TabScrollStates(
+    val vertical: ScrollState = ScrollState(0),
+    val horizontal: ScrollState = ScrollState(0),
+    val lazyList: LazyListState = LazyListState()
+)
 
 // Pre-allocated shapes so animated composables never allocate RoundedCornerShape per frame.
 private val TAB_SELECTED_SHAPE = RoundedCornerShape(16.dp)
@@ -202,11 +215,25 @@ fun CodeEditorScreen(
         activeTab.error == null
     val isActiveTabEditable = isActiveTabReadable && !activeTab!!.isTruncated
 
-    // Per-tab scroll state cache (cleaned up automatically when tabs close).
-    val tabScrollStates = remember { mutableMapOf<String, Pair<ScrollState, ScrollState>>() }
+    // Per-tab scroll state cache and LRU warm composition pool (cleaned up when tabs close).
+    val tabScrollStates = remember { mutableMapOf<String, TabScrollStates>() }
+    val warmTabIds = remember { mutableStateListOf<String>() }
     val openTabIds = remember(openTabs) { openTabs.mapTo(HashSet(openTabs.size)) { it.id } }
-    LaunchedEffect(openTabIds) {
+    val openTabsById = remember(openTabs) { openTabs.associateBy { it.id } }
+    LaunchedEffect(openTabIds, activeTabId) {
         tabScrollStates.keys.retainAll(openTabIds)
+        warmTabIds.removeAll { it !in openTabIds }
+        val currentId = activeTabId
+        if (currentId != null && currentId in openTabIds) {
+            warmTabIds.remove(currentId)
+            warmTabIds.add(currentId)
+            while (warmTabIds.size > MAX_WARM_EDITOR_TABS) {
+                warmTabIds.removeAt(0)
+            }
+        }
+        if (activeTab?.findQuery.isNullOrEmpty()) {
+            findMatchCount = 0
+        }
     }
 
     // Screen-level syntax highlight line cache keyed by language, automatically reset on palette change.
@@ -604,63 +631,91 @@ fun CodeEditorScreen(
                                 .weight(1f)
                         )
                     } else {
-                        val (verticalScroll, horizontalScroll) = remember(activeTab.id) {
-                            tabScrollStates.getOrPut(activeTab.id) {
-                                ScrollState(0) to ScrollState(0)
+                        val pooledTabs = buildList {
+                            for (id in warmTabIds) {
+                                val tab = openTabsById[id]
+                                if (tab != null && tab.id != activeTab.id) {
+                                    add(tab)
+                                }
                             }
-                        }
-                        ActiveTabCanvas(
-                            tab = activeTab,
-                            activeEditorValueFlow = viewModel.activeEditorValue,
-                            perfLogger = viewModel.perfLogger,
-                            fontSizeSp = editorFontSizeSp,
-                            isFindBarOpen = isFindBarOpen,
-                            isReplaceExpanded = isReplaceExpanded,
-                            replaceQuery = replaceQuery,
-                            findMatchCount = findMatchCount,
-                            reducedMotion = reducedMotion,
-                            verticalScrollState = verticalScroll,
-                            horizontalScrollState = horizontalScroll,
-                            lineHighlightCacheByLang = lineHighlightCacheByLang,
-                            onFindQueryChange = { viewModel.setActiveTabFindQuery(it) },
-                            onReplaceQueryChange = { replaceQuery = it },
-                            onToggleReplaceExpanded = { isReplaceExpanded = !isReplaceExpanded },
-                            onReplaceNext = {
-                                viewModel.replaceNextMatchInActiveTab(activeTab.findQuery, replaceQuery)
-                            },
-                            onReplaceAll = {
-                                viewModel.replaceAllMatchesInActiveTab(activeTab.findQuery, replaceQuery)
-                            },
-                            onStepFindMatch = { delta ->
-                                viewModel.stepActiveTabFindMatch(delta, findMatchCount)
-                            },
-                            onCloseFindBar = {
-                                isFindBarOpen = false
-                                isReplaceExpanded = false
-                                viewModel.setActiveTabFindQuery("")
-                            },
-                            onValueChange = { viewModel.updateActiveTabValue(it) },
-                            onFindMatchesCountChanged = { findMatchCount = it },
-                            onGoToLineClick = { showGoToLineDialog = true },
-                            onOpenExternally = {
-                                FileOpener.openFile(
-                                    context,
-                                    File(activeTab.id),
-                                    workspacePath = activeTab.workspacePath
-                                )
-                            },
-                            onShareFile = {
-                                FileOpener.shareFile(
-                                    context,
-                                    File(activeTab.id),
-                                    workspacePath = activeTab.workspacePath
-                                )
-                            },
-                            onCloseTab = { requestCloseTab(activeTab) },
+                            add(activeTab)
+                        }.takeLast(MAX_WARM_EDITOR_TABS)
+
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f)
-                        )
+                        ) {
+                            pooledTabs.forEach { pooledTab ->
+                                key(pooledTab.id) {
+                                    val isActive = pooledTab.id == activeTab.id
+                                    val scrollStates = remember(pooledTab.id) {
+                                        tabScrollStates.getOrPut(pooledTab.id) { TabScrollStates() }
+                                    }
+                                    ActiveTabCanvas(
+                                        tab = pooledTab,
+                                        isActive = isActive,
+                                        activeEditorValueFlow = viewModel.activeEditorValue,
+                                        perfLogger = if (isActive) viewModel.perfLogger else null,
+                                        fontSizeSp = editorFontSizeSp,
+                                        isFindBarOpen = isActive && isFindBarOpen,
+                                        isReplaceExpanded = isReplaceExpanded,
+                                        replaceQuery = replaceQuery,
+                                        findMatchCount = findMatchCount,
+                                        reducedMotion = reducedMotion,
+                                        verticalScrollState = scrollStates.vertical,
+                                        horizontalScrollState = scrollStates.horizontal,
+                                        lazyListState = scrollStates.lazyList,
+                                        lineHighlightCacheByLang = lineHighlightCacheByLang,
+                                        onFindQueryChange = { viewModel.setActiveTabFindQuery(it) },
+                                        onReplaceQueryChange = { replaceQuery = it },
+                                        onToggleReplaceExpanded = { isReplaceExpanded = !isReplaceExpanded },
+                                        onReplaceNext = {
+                                            viewModel.replaceNextMatchInActiveTab(activeTab.findQuery, replaceQuery)
+                                        },
+                                        onReplaceAll = {
+                                            viewModel.replaceAllMatchesInActiveTab(activeTab.findQuery, replaceQuery)
+                                        },
+                                        onStepFindMatch = { delta ->
+                                            viewModel.stepActiveTabFindMatch(delta, findMatchCount)
+                                        },
+                                        onCloseFindBar = {
+                                            isFindBarOpen = false
+                                            isReplaceExpanded = false
+                                            viewModel.setActiveTabFindQuery("")
+                                        },
+                                        onValueChange = { viewModel.updateActiveTabValue(it) },
+                                        onFindMatchesCountChanged = { count ->
+                                            if (isActive) {
+                                                findMatchCount = count
+                                            }
+                                        },
+                                        onGoToLineClick = { showGoToLineDialog = true },
+                                        onOpenExternally = {
+                                            FileOpener.openFile(
+                                                context,
+                                                File(pooledTab.id),
+                                                workspacePath = pooledTab.workspacePath
+                                            )
+                                        },
+                                        onShareFile = {
+                                            FileOpener.shareFile(
+                                                context,
+                                                File(pooledTab.id),
+                                                workspacePath = pooledTab.workspacePath
+                                            )
+                                        },
+                                        onCloseTab = { requestCloseTab(pooledTab) },
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                                            .zIndex(if (isActive) 1f else 0f)
+                                            .graphicsLayer { alpha = if (isActive) 1f else 0f }
+                                            .focusProperties { canFocus = isActive }
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1151,8 +1206,9 @@ private fun EditorTabStrip(
 @Composable
 private fun ActiveTabCanvas(
     tab: EditorTab,
+    isActive: Boolean,
     activeEditorValueFlow: StateFlow<TextFieldValue>,
-    perfLogger: EditorPerfLogger,
+    perfLogger: EditorPerfLogger?,
     fontSizeSp: Float,
     isFindBarOpen: Boolean,
     isReplaceExpanded: Boolean,
@@ -1161,6 +1217,7 @@ private fun ActiveTabCanvas(
     reducedMotion: Boolean,
     verticalScrollState: ScrollState,
     horizontalScrollState: ScrollState,
+    lazyListState: LazyListState,
     lineHighlightCacheByLang: MutableMap<String, MutableMap<String, AnnotatedString>>,
     onFindQueryChange: (String) -> Unit,
     onReplaceQueryChange: (String) -> Unit,
@@ -1356,28 +1413,28 @@ private fun ActiveTabCanvas(
                     lineHighlightCacheByLang.getOrPut(normalizedLang) { createCodeHighlightLineCache() }
                 }
 
-                key(tab.id) {
-                    ActiveEditorSurface(
-                        activeEditorValueFlow = activeEditorValueFlow,
-                        perfLogger = perfLogger,
-                        debugFileLabel = tab.fileItem.name,
-                        onValueChange = onValueChange,
-                        extension = extension,
-                        wordWrap = tab.wordWrap,
-                        enabled = !tab.isTruncated && !tab.isSaving,
-                        findQuery = if (isFindBarOpen) tab.findQuery else "",
-                        activeFindMatchIndex = tab.activeFindMatchIndex,
-                        onFindMatchesCountChanged = onFindMatchesCountChanged,
-                        fontSizeSp = fontSizeSp,
-                        onGoToLineClick = onGoToLineClick,
-                        sharedLineCache = sharedLineCache,
-                        verticalScrollState = verticalScrollState,
-                        horizontalScrollState = horizontalScrollState,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                    )
-                }
+                ActiveEditorSurface(
+                    isActive = isActive,
+                    activeEditorValueFlow = activeEditorValueFlow,
+                    perfLogger = perfLogger,
+                    debugFileLabel = tab.fileItem.name,
+                    onValueChange = onValueChange,
+                    extension = extension,
+                    wordWrap = tab.wordWrap,
+                    enabled = isActive && !tab.isTruncated && !tab.isSaving,
+                    findQuery = if (isFindBarOpen) tab.findQuery else "",
+                    activeFindMatchIndex = tab.activeFindMatchIndex,
+                    onFindMatchesCountChanged = onFindMatchesCountChanged,
+                    fontSizeSp = fontSizeSp,
+                    onGoToLineClick = onGoToLineClick,
+                    sharedLineCache = sharedLineCache,
+                    verticalScrollState = verticalScrollState,
+                    horizontalScrollState = horizontalScrollState,
+                    lazyListState = lazyListState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                )
             }
         }
     }
@@ -1389,8 +1446,9 @@ private fun ActiveTabCanvas(
  */
 @Composable
 private fun ActiveEditorSurface(
+    isActive: Boolean,
     activeEditorValueFlow: StateFlow<TextFieldValue>,
-    perfLogger: EditorPerfLogger,
+    perfLogger: EditorPerfLogger?,
     debugFileLabel: String,
     onValueChange: (TextFieldValue) -> Unit,
     extension: String,
@@ -1404,9 +1462,36 @@ private fun ActiveEditorSurface(
     sharedLineCache: MutableMap<String, AnnotatedString>,
     verticalScrollState: ScrollState,
     horizontalScrollState: ScrollState,
+    lazyListState: LazyListState,
     modifier: Modifier = Modifier
 ) {
-    val editorValue by activeEditorValueFlow.collectAsState()
+    var frozenValue by remember { mutableStateOf(activeEditorValueFlow.value) }
+    val editorValue = if (isActive) {
+        val collected by activeEditorValueFlow.collectAsState()
+        if (frozenValue !== collected) {
+            frozenValue = collected
+        }
+        collected
+    } else {
+        frozenValue
+    }
+
+    LaunchedEffect(isActive, debugFileLabel) {
+        if (isActive && perfLogger != null) {
+            withFrameNanos { }
+            var lineCount = 1
+            val txt = editorValue.text
+            for (i in txt.indices) {
+                if (txt[i] == '\n') lineCount++
+            }
+            perfLogger.markFirstLayoutAfterSwitch(
+                fileName = debugFileLabel,
+                chars = txt.length,
+                lines = lineCount
+            )
+        }
+    }
+
     VisualCodeEditor(
         value = editorValue,
         onValueChange = onValueChange,
@@ -1423,6 +1508,7 @@ private fun ActiveEditorSurface(
         horizontalScrollState = horizontalScrollState,
         perfLogger = perfLogger,
         debugFileLabel = debugFileLabel,
+        lazyListState = lazyListState,
         modifier = modifier
     )
 }
