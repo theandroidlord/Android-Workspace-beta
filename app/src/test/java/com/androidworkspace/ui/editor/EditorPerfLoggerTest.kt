@@ -1,5 +1,6 @@
 package com.androidworkspace.ui.editor
 
+import android.content.Context
 import android.content.ContextWrapper
 import com.androidworkspace.service.ChatLogger
 import com.androidworkspace.service.LogLevel
