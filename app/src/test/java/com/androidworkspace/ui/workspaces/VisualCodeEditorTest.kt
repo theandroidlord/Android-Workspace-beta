@@ -309,4 +309,79 @@ class VisualCodeEditorTest {
         assertEquals(250, matches.size)
         assertEquals(largeText.indexOf("useState"), matches.first().first)
     }
+
+    @Test
+    fun offsetForLine_returnsLineStartAndClampsBounds() {
+        val text = "alpha\nbeta\ngamma"
+        assertEquals(0, CodeEditorTextOps.offsetForLine("", 1))
+        assertEquals(0, CodeEditorTextOps.offsetForLine("", 5))
+        assertEquals(0, CodeEditorTextOps.offsetForLine(text, -2))
+        assertEquals(0, CodeEditorTextOps.offsetForLine(text, 1))
+        assertEquals(6, CodeEditorTextOps.offsetForLine(text, 2))
+        assertEquals(11, CodeEditorTextOps.offsetForLine(text, 3))
+        assertEquals(11, CodeEditorTextOps.offsetForLine(text, 99))
+    }
+
+    @Test
+    fun replaceRange_replacesTargetRangeAndAdvancesCaret() {
+        val initial = TextFieldValue("hello world!", TextRange(0))
+        val updated = CodeEditorTextOps.replaceRange(initial, 6..10, "Android")
+        assertEquals("hello Android!", updated.text)
+        assertEquals(TextRange(13), updated.selection)
+
+        val empty = CodeEditorTextOps.replaceRange(TextFieldValue("ab", TextRange(0)), 5..2, "x")
+        assertEquals("abx", empty.text)
+        assertEquals(TextRange(3), empty.selection)
+    }
+
+    @Test
+    fun replaceAllOccurrences_replacesCaseInsensitiveNonOverlappingMatches() {
+        val initial = TextFieldValue("Foo foo aaaa", TextRange(2))
+        val (updated, count) = CodeEditorTextOps.replaceAllOccurrences(initial, "foo", "bar")
+        assertEquals(2, count)
+        assertEquals("bar bar aaaa", updated.text)
+        assertEquals(TextRange(2), updated.selection)
+
+        val (overlapUpdated, overlapCount) = CodeEditorTextOps.replaceAllOccurrences(
+            TextFieldValue("aaaa", TextRange(4)),
+            "aa",
+            "b"
+        )
+        assertEquals(2, overlapCount)
+        assertEquals("bb", overlapUpdated.text)
+
+        val (noChange, zeroCount) = CodeEditorTextOps.replaceAllOccurrences(initial, "", "x")
+        assertEquals(0, zeroCount)
+        assertEquals(initial, noChange)
+    }
+
+    @Test
+    fun history_groupsRapidSingleCharDeletionsAndSeparatesInsertAndDelete() {
+        var clock = 1_000L
+        val history = CodeEditorHistory("hello world").apply { nowProvider = { clock } }
+
+        // Rapid backspace over "world" (within 600ms, non-boundary chars)
+        history.record(TextFieldValue("hello worl", TextRange(10)))
+        clock += 100L
+        history.record(TextFieldValue("hello wor", TextRange(9)))
+        clock += 100L
+        history.record(TextFieldValue("hello wo", TextRange(8)))
+        clock += 100L
+        history.record(TextFieldValue("hello w", TextRange(7)))
+        clock += 100L
+        history.record(TextFieldValue("hello ", TextRange(6)))
+
+        // Deleting the space is a boundary char -> new snapshot
+        clock += 100L
+        history.record(TextFieldValue("hello", TextRange(5)))
+
+        // Immediately typing '!' after deletion must not merge into the deletion snapshot
+        clock += 100L
+        history.record(TextFieldValue("hello!", TextRange(6)))
+
+        assertEquals("hello", history.undo(TextFieldValue("hello!"))?.text)
+        assertEquals("hello ", history.undo(TextFieldValue("hello"))?.text)
+        assertEquals("hello world", history.undo(TextFieldValue("hello "))?.text)
+        assertFalse(history.canUndo)
+    }
 }

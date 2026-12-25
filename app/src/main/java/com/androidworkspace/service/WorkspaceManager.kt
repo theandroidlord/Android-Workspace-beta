@@ -104,6 +104,10 @@ class WorkspaceManager(private val context: Context) {
     private val homeDir = File(context.filesDir, "home")
     private val workspacesDir = File(homeDir, "workspaces")
     private val externalWorkspacesFile = File(context.filesDir, EXTERNAL_WORKSPACES_FILE)
+    private val externalWorkspacesLock = Any()
+    private var cachedExternalWorkspaces: List<WorkspaceFolder>? = null
+    private var cachedExternalWorkspacesLastModified: Long = -1L
+    private var cachedExternalWorkspacesLength: Long = -1L
 
     init {
         if (!homeDir.exists()) homeDir.mkdirs()
@@ -230,11 +234,13 @@ class WorkspaceManager(private val context: Context) {
                 lastAccessed = System.currentTimeMillis()
             )
 
-        val current = loadExternalWorkspaces().toMutableList()
-        // Deduplicate by path
-        current.removeAll { it.path == folder.path }
-        current.add(0, folder)
-        saveExternalWorkspaces(current)
+        synchronized(externalWorkspacesLock) {
+            val current = loadExternalWorkspaces().toMutableList()
+            // Deduplicate by path
+            current.removeAll { it.path == folder.path }
+            current.add(0, folder)
+            saveExternalWorkspaces(current)
+        }
 
         Log.i(TAG, "Added external workspace: ${folder.name} -> ${folder.path}")
         folder
@@ -247,12 +253,14 @@ class WorkspaceManager(private val context: Context) {
         if (folder.isDefault) return@withContext false
 
         if (folder.isExternal) {
-            val current = loadExternalWorkspaces().toMutableList()
-            val removed = current.removeAll { it.id == folder.id || it.path == folder.path }
-            if (removed) {
-                saveExternalWorkspaces(current)
+            synchronized(externalWorkspacesLock) {
+                val current = loadExternalWorkspaces().toMutableList()
+                val removed = current.removeAll { it.id == folder.id || it.path == folder.path }
+                if (removed) {
+                    saveExternalWorkspaces(current)
+                }
+                return@withContext removed
             }
-            return@withContext removed
         } else {
             val target = File(folder.path)
             if (!target.exists() || Files.isSymbolicLink(target.toPath())) {
@@ -592,8 +600,9 @@ class WorkspaceManager(private val context: Context) {
             if (Files.isSymbolicLink(rawRoot.toPath()) || !rawRoot.exists() || !rawRoot.isDirectory) {
                 throw IllegalArgumentException("Workspace directory does not exist")
             }
+            val roots = resolveAllowedRoots()
             val workspaceRoot = rawRoot.canonicalFile
-            if (!isWithinAllowedWorkspace(workspaceRoot, wsPath)) {
+            if (!isWithinAllowedWorkspace(workspaceRoot, wsPath, roots)) {
                 throw SecurityException("Workspace is outside allowed boundaries")
             }
 
@@ -609,7 +618,7 @@ class WorkspaceManager(private val context: Context) {
             if (!canonicalTarget.toPath().startsWith(workspaceRoot.toPath()) || canonicalTarget == workspaceRoot) {
                 throw SecurityException("Path traversal attempt detected: $relativePath")
             }
-            if (!isWithinAllowedWorkspace(canonicalTarget, wsPath)) {
+            if (!isWithinAllowedWorkspace(canonicalTarget, wsPath, roots)) {
                 throw SecurityException("Target path is outside allowed workspaces: $relativePath")
             }
             if (!canonicalTarget.exists() || !canonicalTarget.isFile) {
@@ -790,8 +799,9 @@ class WorkspaceManager(private val context: Context) {
         if (Files.isSymbolicLink(rawFolder.toPath())) {
             throw SecurityException("Target directory cannot be a symbolic link: $folderPath")
         }
+        val roots = resolveAllowedRoots()
         val parent = rawFolder.canonicalFile
-        if (!isWithinAllowedWorkspace(parent, workspacePath)) {
+        if (!isWithinAllowedWorkspace(parent, workspacePath, roots)) {
             throw SecurityException("Target directory is outside allowed workspaces: $folderPath")
         }
         var cursor = parent
@@ -805,7 +815,7 @@ class WorkspaceManager(private val context: Context) {
         if (!target.toPath().startsWith(parent.toPath()) || target == parent) {
             throw SecurityException("Path traversal attempt detected: $entryName")
         }
-        if (!isWithinAllowedWorkspace(target, workspacePath)) {
+        if (!isWithinAllowedWorkspace(target, workspacePath, roots)) {
             throw SecurityException("Target path is outside allowed workspaces: $entryName")
         }
         if (!parent.exists() && !parent.mkdirs()) {
@@ -904,8 +914,9 @@ class WorkspaceManager(private val context: Context) {
             if (Files.isSymbolicLink(rawRoot.toPath())) {
                 throw SecurityException("Workspace root cannot be a symbolic link")
             }
+            val roots = resolveAllowedRoots()
             val workspaceRoot = rawRoot.canonicalFile
-            if (!isWithinAllowedWorkspace(workspaceRoot, workspace.path)) {
+            if (!isWithinAllowedWorkspace(workspaceRoot, workspace.path, roots)) {
                 throw SecurityException("Workspace is outside allowed boundaries")
             }
             var cursor = workspaceRoot
@@ -922,7 +933,7 @@ class WorkspaceManager(private val context: Context) {
             if (!targetCanonical.toPath().startsWith(workspaceRoot.toPath()) || targetCanonical == workspaceRoot) {
                 throw SecurityException("Path traversal attempt detected: $relativePath")
             }
-            if (!isWithinAllowedWorkspace(targetCanonical, workspace.path)) {
+            if (!isWithinAllowedWorkspace(targetCanonical, workspace.path, roots)) {
                 throw SecurityException("Target is outside allowed workspace boundaries: $relativePath")
             }
             if (targetCanonical.name == cleanNew) {
@@ -937,7 +948,7 @@ class WorkspaceManager(private val context: Context) {
             }
             val destCanonical = dest.canonicalFile
             if (!destCanonical.toPath().startsWith(workspaceRoot.toPath()) ||
-                !isWithinAllowedWorkspace(destCanonical, workspace.path)
+                !isWithinAllowedWorkspace(destCanonical, workspace.path, roots)
             ) {
                 throw SecurityException("Destination escapes workspace: $newName")
             }
@@ -989,8 +1000,9 @@ class WorkspaceManager(private val context: Context) {
             if (Files.isSymbolicLink(rawRoot.toPath())) {
                 throw SecurityException("Workspace root cannot be a symbolic link")
             }
+            val roots = resolveAllowedRoots()
             val workspaceRoot = rawRoot.canonicalFile
-            if (!isWithinAllowedWorkspace(workspaceRoot, workspace.path)) {
+            if (!isWithinAllowedWorkspace(workspaceRoot, workspace.path, roots)) {
                 throw SecurityException("Workspace is outside allowed boundaries")
             }
             var cursor = workspaceRoot
@@ -1007,7 +1019,7 @@ class WorkspaceManager(private val context: Context) {
             if (!targetCanonical.toPath().startsWith(workspaceRoot.toPath()) || targetCanonical == workspaceRoot) {
                 throw SecurityException("Path traversal attempt detected: $relativePath")
             }
-            if (!isWithinAllowedWorkspace(targetCanonical, workspace.path)) {
+            if (!isWithinAllowedWorkspace(targetCanonical, workspace.path, roots)) {
                 throw SecurityException("Target is outside allowed workspace boundaries: $relativePath")
             }
 
@@ -1238,31 +1250,62 @@ class WorkspaceManager(private val context: Context) {
         zipFile
     }
 
-    private fun loadExternalWorkspaces(): List<WorkspaceFolder> {
-        if (!externalWorkspacesFile.exists()) return emptyList()
-        val list = mutableListOf<WorkspaceFolder>()
-        try {
-            val text = externalWorkspacesFile.readText()
-            val array = JSONArray(text)
-            for (i in 0 until array.length()) {
-                val obj = array.getJSONObject(i)
-                list.add(
-                    WorkspaceFolder(
-                        id = obj.optString("id", "ext_$i"),
-                        name = obj.optString("name", "Project"),
-                        path = obj.optString("path", ""),
-                        isDefault = false,
-                        isExternal = true,
-                        uriString = obj.optString("uriString").ifBlank { null },
-                        fileCount = 0,
-                        lastAccessed = obj.optLong("lastAccessed", System.currentTimeMillis())
-                    )
-                )
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error loading saved external workspaces: ${e.message}")
+    private fun invalidateExternalWorkspacesCache() {
+        synchronized(externalWorkspacesLock) {
+            cachedExternalWorkspaces = null
+            cachedExternalWorkspacesLastModified = -1L
+            cachedExternalWorkspacesLength = -1L
         }
-        return list
+    }
+
+    private fun loadExternalWorkspaces(): List<WorkspaceFolder> {
+        synchronized(externalWorkspacesLock) {
+            if (!externalWorkspacesFile.exists()) {
+                val empty = emptyList<WorkspaceFolder>()
+                cachedExternalWorkspaces = empty
+                cachedExternalWorkspacesLastModified = -1L
+                cachedExternalWorkspacesLength = -1L
+                return empty
+            }
+            val lastModified = externalWorkspacesFile.lastModified()
+            val length = externalWorkspacesFile.length()
+            val cached = cachedExternalWorkspaces
+            if (cached != null &&
+                cachedExternalWorkspacesLastModified == lastModified &&
+                cachedExternalWorkspacesLength == length
+            ) {
+                return cached
+            }
+
+            val list = mutableListOf<WorkspaceFolder>()
+            try {
+                val text = externalWorkspacesFile.readText()
+                val array = JSONArray(text)
+                for (i in 0 until array.length()) {
+                    val obj = array.getJSONObject(i)
+                    list.add(
+                        WorkspaceFolder(
+                            id = obj.optString("id", "ext_$i"),
+                            name = obj.optString("name", "Project"),
+                            path = obj.optString("path", ""),
+                            isDefault = false,
+                            isExternal = true,
+                            uriString = obj.optString("uriString").ifBlank { null },
+                            fileCount = 0,
+                            lastAccessed = obj.optLong("lastAccessed", System.currentTimeMillis())
+                        )
+                    )
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Error loading saved external workspaces: ${e.message}")
+                return emptyList()
+            }
+            val snapshot = list.toList()
+            cachedExternalWorkspaces = snapshot
+            cachedExternalWorkspacesLastModified = lastModified
+            cachedExternalWorkspacesLength = length
+            return snapshot
+        }
     }
 
     /**
@@ -1364,41 +1407,46 @@ class WorkspaceManager(private val context: Context) {
     }
 
     private fun saveExternalWorkspaces(workspaces: List<WorkspaceFolder>) {
-        try {
-            val array = JSONArray()
-            for (w in workspaces) {
-                if (!w.isExternal) continue
-                val obj = JSONObject().apply {
-                    put("id", w.id)
-                    put("name", w.name)
-                    put("path", w.path)
-                    put("uriString", w.uriString ?: "")
-                    put("lastAccessed", w.lastAccessed)
-                }
-                array.put(obj)
-            }
-            val tmp = File(externalWorkspacesFile.parentFile, ".${externalWorkspacesFile.name}.tmp")
+        synchronized(externalWorkspacesLock) {
+            invalidateExternalWorkspacesCache()
             try {
-                tmp.writeText(array.toString(2))
-                try {
-                    Files.move(
-                        tmp.toPath(),
-                        externalWorkspacesFile.toPath(),
-                        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                        java.nio.file.StandardCopyOption.ATOMIC_MOVE
-                    )
-                } catch (_: Exception) {
-                    Files.move(
-                        tmp.toPath(),
-                        externalWorkspacesFile.toPath(),
-                        java.nio.file.StandardCopyOption.REPLACE_EXISTING
-                    )
+                val array = JSONArray()
+                for (w in workspaces) {
+                    if (!w.isExternal) continue
+                    val obj = JSONObject().apply {
+                        put("id", w.id)
+                        put("name", w.name)
+                        put("path", w.path)
+                        put("uriString", w.uriString ?: "")
+                        put("lastAccessed", w.lastAccessed)
+                    }
+                    array.put(obj)
                 }
+                val tmp = File(externalWorkspacesFile.parentFile, ".${externalWorkspacesFile.name}.tmp")
+                try {
+                    tmp.writeText(array.toString(2))
+                    try {
+                        Files.move(
+                            tmp.toPath(),
+                            externalWorkspacesFile.toPath(),
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                            java.nio.file.StandardCopyOption.ATOMIC_MOVE
+                        )
+                    } catch (_: Exception) {
+                        Files.move(
+                            tmp.toPath(),
+                            externalWorkspacesFile.toPath(),
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                        )
+                    }
+                } finally {
+                    if (tmp.exists()) runCatching { tmp.delete() }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Error saving external workspaces: ${e.message}")
             } finally {
-                if (tmp.exists()) runCatching { tmp.delete() }
+                invalidateExternalWorkspacesCache()
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error saving external workspaces: ${e.message}")
         }
     }
 

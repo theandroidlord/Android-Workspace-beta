@@ -41,4 +41,19 @@ class EditorTabTest {
         assertFalse(sampleTab(currentText = "const x = 2;", isTruncated = true).isDirty)
         assertFalse(sampleTab(currentText = "const x = 2;", error = "Read error").isDirty)
     }
+
+    @Test
+    fun canUndoAndCanRedo_reflectHistoryState() {
+        val tab = sampleTab()
+        assertFalse(tab.canUndo)
+        assertFalse(tab.canRedo)
+
+        tab.history.record(TextFieldValue("const x = 2;", TextRange(12)), forceSnapshot = true)
+        assertTrue(tab.canUndo)
+        assertFalse(tab.canRedo)
+
+        tab.history.undo(TextFieldValue("const x = 2;", TextRange(12)))
+        assertFalse(tab.canUndo)
+        assertTrue(tab.canRedo)
+    }
 }

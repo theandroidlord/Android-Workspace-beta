@@ -90,11 +90,15 @@ private val CODE_KEYWORDS = setOf(
     "true", "false", "null", "nil", "None", "True", "False", "this", "super", "self"
 )
 
-private val DECIMAL_NUMBER_SUFFIXES = setOf('L', 'l', 'F', 'f', 'D', 'd', 'U', 'u')
-private val INTEGER_NUMBER_SUFFIXES = setOf('L', 'l', 'U', 'u', 'n')
+private fun isDecimalNumberSuffix(ch: Char): Boolean =
+    ch == 'L' || ch == 'l' || ch == 'F' || ch == 'f' || ch == 'D' || ch == 'd' || ch == 'U' || ch == 'u'
+
+private fun isIntegerNumberSuffix(ch: Char): Boolean =
+    ch == 'L' || ch == 'l' || ch == 'U' || ch == 'u' || ch == 'n'
 
 /**
  * Semantic color palette for syntax-highlighted code lines and line-number gutters.
+ * Pre-builds reusable [SpanStyle] instances once to avoid per-line style allocations.
  */
 @Immutable
 data class CodeHighlightColors(
@@ -104,7 +108,87 @@ data class CodeHighlightColors(
     val comment: Color,
     val defaultText: Color,
     val lineNumber: Color
+) {
+    internal val commentSpanStyle: SpanStyle = SpanStyle(color = comment, fontStyle = FontStyle.Italic)
+    internal val stringSpanStyle: SpanStyle = SpanStyle(color = string)
+    internal val numberSpanStyle: SpanStyle = SpanStyle(color = number)
+    internal val keywordSpanStyle: SpanStyle = SpanStyle(color = keyword, fontWeight = FontWeight.SemiBold)
+}
+
+/**
+ * Pre-resolved lexical configuration for a normalized language/file extension.
+ */
+@Immutable
+data class HighlightLanguageConfig(
+    val normalizedLanguage: String,
+    val shouldHighlight: Boolean,
+    val isHashComment: Boolean,
+    val isDashComment: Boolean,
+    val isLineSlashComment: Boolean,
+    val isBlockSlashComment: Boolean,
+    val isXmlComment: Boolean,
+    val isTemplateLiteral: Boolean
 )
+
+private val MIN_KEYWORD_LENGTH: Int = CODE_KEYWORDS.minOf { it.length }
+private val MAX_KEYWORD_LENGTH: Int = CODE_KEYWORDS.maxOf { it.length }
+
+private val KEYWORD_BUCKETS: Array<Array<Array<String>?>?> = run {
+    val grouped = Array<Array<MutableList<String>?>?>(MAX_KEYWORD_LENGTH + 1) { null }
+    for (kw in CODE_KEYWORDS) {
+        val len = kw.length
+        val code = kw[0].code
+        if (code < 128) {
+            val byChar = grouped[len] ?: arrayOfNulls<MutableList<String>>(128).also { grouped[len] = it }
+            val list = byChar[code] ?: mutableListOf<String>().also { byChar[code] = it }
+            list.add(kw)
+        }
+    }
+    Array(MAX_KEYWORD_LENGTH + 1) { len ->
+        val byChar = grouped[len] ?: return@Array null
+        Array(128) { code ->
+            byChar[code]?.toTypedArray()
+        }
+    }
+}
+
+/**
+ * Resolves [HighlightLanguageConfig] once for [language] so per-line highlighting skips
+ * repeated string normalization and language-set lookups.
+ */
+fun resolveHighlightLanguageConfig(language: String): HighlightLanguageConfig {
+    val normalizedLang = language.trim().trimStart('.').lowercase()
+    val shouldHighlight = normalizedLang.isEmpty() ||
+        (normalizedLang !in PLAIN_TEXT_LANGUAGES && normalizedLang in CODE_LANGUAGES)
+    if (!shouldHighlight) {
+        return HighlightLanguageConfig(
+            normalizedLanguage = normalizedLang,
+            shouldHighlight = false,
+            isHashComment = false,
+            isDashComment = false,
+            isLineSlashComment = false,
+            isBlockSlashComment = false,
+            isXmlComment = false,
+            isTemplateLiteral = false
+        )
+    }
+    val isHashComment = normalizedLang in HASH_COMMENT_LANGUAGES
+    val isDashComment = normalizedLang in DASH_COMMENT_LANGUAGES
+    val isLineSlashComment = normalizedLang.isEmpty() || normalizedLang in SLASH_COMMENT_LANGUAGES
+    val isBlockSlashComment = isLineSlashComment || normalizedLang == "css" || normalizedLang == "sql"
+    val isXmlComment = normalizedLang in XML_COMMENT_LANGUAGES
+    val isTemplateLiteral = normalizedLang in TEMPLATE_LITERAL_LANGUAGES
+    return HighlightLanguageConfig(
+        normalizedLanguage = normalizedLang,
+        shouldHighlight = true,
+        isHashComment = isHashComment,
+        isDashComment = isDashComment,
+        isLineSlashComment = isLineSlashComment,
+        isBlockSlashComment = isBlockSlashComment,
+        isXmlComment = isXmlComment,
+        isTemplateLiteral = isTemplateLiteral
+    )
+}
 
 /**
  * Remembers Material 3 theme-aware [CodeHighlightColors] with WCAG AA contrast on surface containers.
@@ -144,25 +228,37 @@ fun highlightCodeLine(
     if (line.isEmpty() || line.length > MAX_HIGHLIGHT_LINE_LENGTH) {
         return AnnotatedString(line)
     }
-
-    val normalizedLang = language.trim().trimStart('.').lowercase()
-    val shouldHighlight = normalizedLang.isEmpty() ||
-        (normalizedLang !in PLAIN_TEXT_LANGUAGES && normalizedLang in CODE_LANGUAGES)
-    if (!shouldHighlight) {
+    val config = resolveHighlightLanguageConfig(language)
+    if (!config.shouldHighlight) {
         return AnnotatedString(line)
     }
+    return highlightCodeLine(line as CharSequence, config, colors)
+}
 
-    val isHashComment = normalizedLang in HASH_COMMENT_LANGUAGES
-    val isDashComment = normalizedLang in DASH_COMMENT_LANGUAGES
-    val isLineSlashComment = normalizedLang.isEmpty() || normalizedLang in SLASH_COMMENT_LANGUAGES
-    val isBlockSlashComment = isLineSlashComment || normalizedLang == "css" || normalizedLang == "sql"
-    val isXmlComment = normalizedLang in XML_COMMENT_LANGUAGES
-    val isTemplateLiteral = normalizedLang in TEMPLATE_LITERAL_LANGUAGES
+/**
+ * Zero-allocation single-pass lexical highlighter for a [CharSequence] line using a pre-resolved
+ * [HighlightLanguageConfig] and pre-built [SpanStyle] instances from [colors].
+ */
+fun highlightCodeLine(
+    line: CharSequence,
+    config: HighlightLanguageConfig,
+    colors: CodeHighlightColors
+): AnnotatedString {
+    if (line.isEmpty() || line.length > MAX_HIGHLIGHT_LINE_LENGTH || !config.shouldHighlight) {
+        return AnnotatedString(if (line.isEmpty()) "" else line.toString())
+    }
 
-    val commentStyle = SpanStyle(color = colors.comment, fontStyle = FontStyle.Italic)
-    val stringStyle = SpanStyle(color = colors.string)
-    val numberStyle = SpanStyle(color = colors.number)
-    val keywordStyle = SpanStyle(color = colors.keyword, fontWeight = FontWeight.SemiBold)
+    val isHashComment = config.isHashComment
+    val isDashComment = config.isDashComment
+    val isLineSlashComment = config.isLineSlashComment
+    val isBlockSlashComment = config.isBlockSlashComment
+    val isXmlComment = config.isXmlComment
+    val isTemplateLiteral = config.isTemplateLiteral
+
+    val commentStyle = colors.commentSpanStyle
+    val stringStyle = colors.stringSpanStyle
+    val numberStyle = colors.numberSpanStyle
+    val keywordStyle = colors.keywordSpanStyle
 
     return buildAnnotatedString {
         val len = line.length
@@ -170,7 +266,7 @@ fun highlightCodeLine(
         var spanCount = 0
         while (i < len) {
             if (spanCount >= MAX_SPANS_PER_LINE) {
-                append(line.substring(i))
+                append(line, i, len)
                 break
             }
             val ch = line[i]
@@ -181,17 +277,17 @@ fun highlightCodeLine(
                 (isDashComment && ch == '-' && i + 1 < len && line[i + 1] == '-')
             ) {
                 withStyle(commentStyle) {
-                    append(line.substring(i))
+                    append(line, i, len)
                 }
                 break
             }
 
             // Inline block comment: /* ... */
             if (isBlockSlashComment && ch == '/' && i + 1 < len && line[i + 1] == '*') {
-                val closeIndex = line.indexOf("*/", startIndex = i + 2)
+                val closeIndex = indexOfCloseBlockComment(line, i + 2)
                 val end = if (closeIndex >= 0) closeIndex + 2 else len
                 withStyle(commentStyle) {
-                    append(line.substring(i, end))
+                    append(line, i, end)
                 }
                 spanCount++
                 i = end
@@ -199,11 +295,11 @@ fun highlightCodeLine(
             }
 
             // XML/HTML comment: <!-- ... -->
-            if (isXmlComment && ch == '<' && line.startsWith("<!--", startIndex = i)) {
-                val closeIndex = line.indexOf("-->", startIndex = i + 4)
+            if (isXmlComment && ch == '<' && startsWithXmlCommentOpen(line, i)) {
+                val closeIndex = indexOfCloseXmlComment(line, i + 4)
                 val end = if (closeIndex >= 0) closeIndex + 3 else len
                 withStyle(commentStyle) {
-                    append(line.substring(i, end))
+                    append(line, i, end)
                 }
                 spanCount++
                 i = end
@@ -214,7 +310,7 @@ fun highlightCodeLine(
             if (ch == '"' || ch == '\'' || (isTemplateLiteral && ch == '`')) {
                 val end = scanStringEnd(line, i, ch)
                 withStyle(stringStyle) {
-                    append(line.substring(i, end))
+                    append(line, i, end)
                 }
                 spanCount++
                 i = end
@@ -225,7 +321,7 @@ fun highlightCodeLine(
             if (ch.isDigit()) {
                 val end = scanNumberEnd(line, i)
                 withStyle(numberStyle) {
-                    append(line.substring(i, end))
+                    append(line, i, end)
                 }
                 spanCount++
                 i = end
@@ -238,14 +334,13 @@ fun highlightCodeLine(
                 while (end < len && (line[end].isLetterOrDigit() || line[end] == '_')) {
                     end++
                 }
-                val word = line.substring(i, end)
-                if (word in CODE_KEYWORDS) {
+                if (isCodeKeyword(line, i, end)) {
                     withStyle(keywordStyle) {
-                        append(word)
+                        append(line, i, end)
                     }
                     spanCount++
                 } else {
-                    append(word)
+                    append(line, i, end)
                 }
                 i = end
                 continue
@@ -264,19 +359,65 @@ fun highlightCodeLine(
                     (isBlockSlashComment && next == '/' && end + 1 < len && line[end + 1] == '*') ||
                     (isHashComment && next == '#') ||
                     (isDashComment && next == '-' && end + 1 < len && line[end + 1] == '-') ||
-                    (isXmlComment && next == '<' && line.startsWith("<!--", startIndex = end))
+                    (isXmlComment && next == '<' && startsWithXmlCommentOpen(line, end))
                 ) {
                     break
                 }
                 end++
             }
-            append(line.substring(i, end))
+            append(line, i, end)
             i = end
         }
     }
 }
 
-private fun scanStringEnd(line: String, start: Int, quote: Char): Int {
+private fun isCodeKeyword(line: CharSequence, start: Int, end: Int): Boolean {
+    val tokenLen = end - start
+    if (tokenLen < MIN_KEYWORD_LENGTH || tokenLen > MAX_KEYWORD_LENGTH) return false
+    val firstCode = line[start].code
+    if (firstCode >= 128) return false
+    val candidates = KEYWORD_BUCKETS[tokenLen]?.get(firstCode) ?: return false
+    for (candidate in candidates) {
+        var matches = true
+        for (k in 1 until tokenLen) {
+            if (line[start + k] != candidate[k]) {
+                matches = false
+                break
+            }
+        }
+        if (matches) return true
+    }
+    return false
+}
+
+private fun indexOfCloseBlockComment(line: CharSequence, startIndex: Int): Int {
+    val limit = line.length - 1
+    var idx = startIndex
+    while (idx < limit) {
+        if (line[idx] == '*' && line[idx + 1] == '/') return idx
+        idx++
+    }
+    return -1
+}
+
+private fun startsWithXmlCommentOpen(line: CharSequence, startIndex: Int): Boolean =
+    startIndex + 3 < line.length &&
+        line[startIndex] == '<' &&
+        line[startIndex + 1] == '!' &&
+        line[startIndex + 2] == '-' &&
+        line[startIndex + 3] == '-'
+
+private fun indexOfCloseXmlComment(line: CharSequence, startIndex: Int): Int {
+    val limit = line.length - 2
+    var idx = startIndex
+    while (idx < limit) {
+        if (line[idx] == '-' && line[idx + 1] == '-' && line[idx + 2] == '>') return idx
+        idx++
+    }
+    return -1
+}
+
+private fun scanStringEnd(line: CharSequence, start: Int, quote: Char): Int {
     val len = line.length
     var end = start + 1
     while (end < len) {
@@ -292,7 +433,7 @@ private fun scanStringEnd(line: String, start: Int, quote: Char): Int {
     return len
 }
 
-private fun scanNumberEnd(line: String, start: Int): Int {
+private fun scanNumberEnd(line: CharSequence, start: Int): Int {
     val len = line.length
     var end = start + 1
     if (line[start] == '0' && end < len && (line[end] == 'x' || line[end] == 'X')) {
@@ -300,7 +441,7 @@ private fun scanNumberEnd(line: String, start: Int): Int {
         while (end < len && (line[end].isHexDigit() || line[end] == '_')) {
             end++
         }
-        while (end < len && line[end] in INTEGER_NUMBER_SUFFIXES) {
+        while (end < len && isIntegerNumberSuffix(line[end])) {
             end++
         }
         return end
@@ -310,7 +451,7 @@ private fun scanNumberEnd(line: String, start: Int): Int {
         while (end < len && (line[end] == '0' || line[end] == '1' || line[end] == '_')) {
             end++
         }
-        while (end < len && line[end] in INTEGER_NUMBER_SUFFIXES) {
+        while (end < len && isIntegerNumberSuffix(line[end])) {
             end++
         }
         return end
@@ -337,7 +478,7 @@ private fun scanNumberEnd(line: String, start: Int): Int {
             }
         }
     }
-    while (end < len && line[end] in DECIMAL_NUMBER_SUFFIXES) {
+    while (end < len && isDecimalNumberSuffix(line[end])) {
         end++
     }
     return end

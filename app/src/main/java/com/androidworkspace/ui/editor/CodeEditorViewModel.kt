@@ -2,10 +2,12 @@ package com.androidworkspace.ui.editor
 
 import android.app.Application
 import android.util.Log
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.androidworkspace.model.FileContentResult
 import com.androidworkspace.model.WorkspaceFileItem
 import com.androidworkspace.model.WorkspaceFolder
 import com.androidworkspace.service.AppSettings
@@ -13,8 +15,10 @@ import com.androidworkspace.service.DetectedWebProject
 import com.androidworkspace.service.WebDevServerManager
 import com.androidworkspace.service.WebDevServerState
 import com.androidworkspace.service.WebProjectKind
+import com.androidworkspace.service.WebServerStatus
 import com.androidworkspace.service.WorkspaceManager
 import com.androidworkspace.ui.workspaces.CodeEditorHistory
+import com.androidworkspace.ui.workspaces.CodeEditorTextOps
 import java.io.File
 import java.nio.file.Files
 import java.util.Locale
@@ -24,11 +28,23 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+@Immutable
+data class WebPreviewSummary(
+    val status: WebServerStatus = WebServerStatus.IDLE,
+    val workspacePath: String? = null,
+    val url: String? = null,
+    val port: Int = 8080
+)
 
 data class EditorTab(
     val id: String, // canonical file path
@@ -46,10 +62,18 @@ data class EditorTab(
     val error: String? = null,
     val wordWrap: Boolean = true,
     val findQuery: String = "",
-    val activeFindMatchIndex: Int = 0
+    val activeFindMatchIndex: Int = 0,
+    val canUndoSnapshot: Boolean = false,
+    val canRedoSnapshot: Boolean = false
 ) {
     val isDirty: Boolean
         get() = !isBinary && !isTruncated && error == null && value.text != savedContent
+
+    val canUndo: Boolean
+        get() = history.canUndo
+
+    val canRedo: Boolean
+        get() = history.canRedo
 }
 
 class CodeEditorViewModel(application: Application) : AndroidViewModel(application) {
@@ -58,6 +82,9 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
         private const val TAG = "CodeEditorViewModel"
         private const val JUST_SAVED_RESET_MS = 2000L
         private const val DEFAULT_STATIC_PORT = 8080
+        private const val DEFAULT_EDITOR_FONT_SIZE_SP = 13f
+        private const val MIN_EDITOR_FONT_SIZE_SP = 10f
+        private const val MAX_EDITOR_FONT_SIZE_SP = 22f
     }
 
     private val workspaceManager = WorkspaceManager(application)
@@ -85,10 +112,42 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
     private val _activeTabId = MutableStateFlow<String?>(null)
     val activeTabId: StateFlow<String?> = _activeTabId.asStateFlow()
 
+    private val tabBuffers = HashMap<String, TextFieldValue>()
+    private val _activeEditorValue = MutableStateFlow(TextFieldValue())
+    val activeEditorValue: StateFlow<TextFieldValue> = _activeEditorValue.asStateFlow()
+
+    val showHiddenFiles: StateFlow<Boolean> = appSettings.workspaceShowHiddenFiles
+
+    private val _editorFontSizeSp = MutableStateFlow(DEFAULT_EDITOR_FONT_SIZE_SP)
+    val editorFontSizeSp: StateFlow<Float> = _editorFontSizeSp.asStateFlow()
+
     private val _detectedProjects = MutableStateFlow<List<DetectedWebProject>>(emptyList())
     val detectedProjects: StateFlow<List<DetectedWebProject>> = _detectedProjects.asStateFlow()
 
     val webDevServerState: StateFlow<WebDevServerState> = webDevServerManager.state
+
+    val webPreviewSummary: StateFlow<WebPreviewSummary> = webDevServerManager.state
+        .map { state ->
+            WebPreviewSummary(
+                status = state.status,
+                workspacePath = state.workspacePath,
+                url = state.url,
+                port = state.port
+            )
+        }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = webDevServerManager.state.value.let { state ->
+                WebPreviewSummary(
+                    status = state.status,
+                    workspacePath = state.workspacePath,
+                    url = state.url,
+                    port = state.port
+                )
+            }
+        )
 
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
@@ -116,7 +175,7 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
 
                 val changedWorkspace = currentWs == null ||
                     matched == null ||
-                    !sameCanonicalPath(currentWs.path, matched.path)
+                    !sameNormalizedPath(currentWs.path, matched.path)
 
                 _selectedWorkspace.value = matched
                 if (matched == null) {
@@ -141,7 +200,7 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
 
     fun selectWorkspace(workspace: WorkspaceFolder) {
         val current = _selectedWorkspace.value
-        val changed = current == null || !sameCanonicalPath(current.path, workspace.path)
+        val changed = current == null || !sameNormalizedPath(current.path, workspace.path)
         _selectedWorkspace.value = workspace
         if (changed) {
             _explorerSubpath.value = ""
@@ -158,19 +217,22 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
                 _availableWorkspaces.value = list
 
                 val matched = findMatchingWorkspace(list, workspacePath) ?: withContext(Dispatchers.IO) {
-                    val dir = File(workspacePath)
-                    if (dir.exists() && dir.isDirectory) {
-                        val canon = runCatching { dir.canonicalFile }.getOrElse { dir }
-                        WorkspaceFolder(
-                            id = "ws_${canon.absolutePath.hashCode()}",
-                            name = canon.name.ifBlank { "Workspace" },
-                            path = canon.absolutePath,
-                            isDefault = false,
-                            isExternal = false,
-                            exists = true
-                        )
-                    } else {
-                        null
+                    val canonPath = canonicalizePath(workspacePath)
+                    list.firstOrNull { sameCanonicalPath(it.path, canonPath) } ?: run {
+                        val dir = File(workspacePath)
+                        if (dir.exists() && dir.isDirectory) {
+                            val canon = runCatching { dir.canonicalFile }.getOrElse { dir }
+                            WorkspaceFolder(
+                                id = "ws_${canon.absolutePath.hashCode()}",
+                                name = canon.name.ifBlank { "Workspace" },
+                                path = canon.absolutePath,
+                                isDefault = false,
+                                isExternal = false,
+                                exists = true
+                            )
+                        } else {
+                            null
+                        }
                     }
                 }
 
@@ -224,6 +286,17 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
         navigateExplorer(parent)
     }
 
+    fun toggleShowHiddenFiles() {
+        appSettings.setWorkspaceShowHiddenFiles(!appSettings.workspaceShowHiddenFiles.value)
+        loadExplorerEntries()
+    }
+
+    fun adjustFontSize(deltaSp: Float) {
+        _editorFontSizeSp.update { current ->
+            (current + deltaSp).coerceIn(MIN_EDITOR_FONT_SIZE_SP, MAX_EDITOR_FONT_SIZE_SP)
+        }
+    }
+
     fun openFile(fileItem: WorkspaceFileItem) {
         if (fileItem.isDirectory) return
         val wsPath = resolveWorkspacePathForFile(fileItem.path)
@@ -245,7 +318,11 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
 
             val existing = _openTabs.value.firstOrNull { it.id == tabId }
             if (existing != null) {
-                _activeTabId.value = existing.id
+                if (_activeTabId.value != existing.id) {
+                    flushTabBuffer(_activeTabId.value)
+                    _activeTabId.value = existing.id
+                    _activeEditorValue.value = tabBuffers[existing.id] ?: existing.value
+                }
                 return@launch
             }
 
@@ -265,104 +342,140 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
                 wordWrap = appSettings.codePreviewWordWrap.value
             )
 
+            flushTabBuffer(_activeTabId.value)
+            tabBuffers[tabId] = initialTab.value
             _openTabs.update { tabs ->
                 if (tabs.any { it.id == tabId }) tabs else tabs + initialTab
             }
             _activeTabId.value = tabId
+            _activeEditorValue.value = initialTab.value
 
-            tabLoadJobs.remove(tabId)?.cancel()
-            val loadJob = viewModelScope.launch {
-                try {
-                    val isBinary = workspaceManager.isBinaryFile(tabId, workspacePath = resolvedWsPath)
-                    if (isBinary) {
-                        ensureActive()
-                        updateTabById(tabId) { tab ->
-                            tab.copy(
-                                isLoading = false,
-                                isBinary = true,
-                                isTruncated = false,
-                                error = null
-                            )
-                        }
-                        return@launch
-                    }
+            launchTabLoad(tabId = tabId, workspacePath = resolvedWsPath)
+        }
+    }
 
-                    val result = workspaceManager.readFileContentStructured(
-                        filePath = tabId,
-                        workspacePath = resolvedWsPath
+    fun reloadTab(tabId: String) {
+        val tab = _openTabs.value.firstOrNull { it.id == tabId } ?: return
+        justSavedJobs.remove(tabId)?.cancel()
+        updateTabById(tabId) { current ->
+            current.copy(
+                isLoading = true,
+                isSaving = false,
+                justSaved = false,
+                error = null
+            )
+        }
+        launchTabLoad(tabId = tabId, workspacePath = tab.workspacePath)
+    }
+
+    private fun launchTabLoad(tabId: String, workspacePath: String) {
+        tabLoadJobs.remove(tabId)?.cancel()
+        val loadJob = viewModelScope.launch {
+            try {
+                val result = workspaceManager.readFileContentStructured(
+                    filePath = tabId,
+                    workspacePath = workspacePath
+                )
+                ensureActive()
+                applyReadResultToTab(tabId, result)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Error loading file $tabId: ${e.message}", e)
+                updateTabById(tabId) { tab ->
+                    tab.copy(
+                        isLoading = false,
+                        error = e.message ?: "Failed to read file"
                     )
-                    ensureActive()
-
-                    updateTabById(tabId) { tab ->
-                        when {
-                            result.error != null -> tab.copy(
-                                isLoading = false,
-                                isBinary = false,
-                                isTruncated = false,
-                                error = result.error
-                            )
-                            result.isBinary -> tab.copy(
-                                isLoading = false,
-                                isBinary = true,
-                                isTruncated = false,
-                                error = null
-                            )
-                            result.isTruncated -> tab.copy(
-                                isLoading = false,
-                                isBinary = false,
-                                isTruncated = true,
-                                error = null,
-                                savedContent = result.content,
-                                value = TextFieldValue(result.content, TextRange(0))
-                            )
-                            else -> tab.copy(
-                                isLoading = false,
-                                isBinary = false,
-                                isTruncated = false,
-                                error = null,
-                                savedContent = result.content,
-                                value = TextFieldValue(result.content, TextRange(0)),
-                                history = CodeEditorHistory(
-                                    initialText = result.content,
-                                    initialSelection = TextRange(0)
-                                ),
-                                historyRevision = tab.historyRevision + 1
-                            )
-                        }
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Log.e(TAG, "Error loading file $tabId: ${e.message}", e)
-                    updateTabById(tabId) { tab ->
-                        tab.copy(
-                            isLoading = false,
-                            error = e.message ?: "Failed to read file"
-                        )
-                    }
-                } finally {
-                    if (tabLoadJobs[tabId] === coroutineContext[Job]) {
-                        tabLoadJobs.remove(tabId)
-                    }
+                }
+            } finally {
+                if (tabLoadJobs[tabId] === coroutineContext[Job]) {
+                    tabLoadJobs.remove(tabId)
                 }
             }
-            tabLoadJobs[tabId] = loadJob
+        }
+        tabLoadJobs[tabId] = loadJob
+    }
+
+    private fun applyReadResultToTab(tabId: String, result: FileContentResult) {
+        val loadedValue = when {
+            result.error != null || result.isBinary -> TextFieldValue()
+            else -> TextFieldValue(result.content, TextRange(0))
+        }
+        tabBuffers[tabId] = loadedValue
+        if (_activeTabId.value == tabId) {
+            _activeEditorValue.value = loadedValue
+        }
+
+        updateTabById(tabId) { tab ->
+            when {
+                result.error != null -> tab.copy(
+                    isLoading = false,
+                    isBinary = false,
+                    isTruncated = false,
+                    error = result.error
+                )
+                result.isBinary -> tab.copy(
+                    isLoading = false,
+                    isBinary = true,
+                    isTruncated = false,
+                    error = null,
+                    savedContent = "",
+                    value = loadedValue,
+                    history = CodeEditorHistory(""),
+                    canUndoSnapshot = false,
+                    canRedoSnapshot = false
+                )
+                result.isTruncated -> tab.copy(
+                    isLoading = false,
+                    isBinary = false,
+                    isTruncated = true,
+                    error = null,
+                    savedContent = result.content,
+                    value = loadedValue,
+                    history = CodeEditorHistory(result.content, initialSelection = TextRange(0)),
+                    canUndoSnapshot = false,
+                    canRedoSnapshot = false
+                )
+                else -> tab.copy(
+                    isLoading = false,
+                    isBinary = false,
+                    isTruncated = false,
+                    error = null,
+                    savedContent = result.content,
+                    value = loadedValue,
+                    history = CodeEditorHistory(
+                        initialText = result.content,
+                        initialSelection = TextRange(0)
+                    ),
+                    historyRevision = tab.historyRevision + 1,
+                    canUndoSnapshot = false,
+                    canRedoSnapshot = false
+                )
+            }
         }
     }
 
     fun selectTab(tabId: String) {
-        if (_openTabs.value.any { it.id == tabId }) {
+        val targetTab = _openTabs.value.firstOrNull { it.id == tabId } ?: return
+        val prevId = _activeTabId.value
+        if (prevId != tabId) {
+            flushTabBuffer(prevId)
             _activeTabId.value = tabId
         }
+        _activeEditorValue.value = tabBuffers[tabId] ?: targetTab.value
     }
 
     fun clearActiveTab() {
+        flushTabBuffer(_activeTabId.value)
         _activeTabId.value = null
+        _activeEditorValue.value = TextFieldValue()
     }
 
     fun closeTab(tabId: String) {
         tabLoadJobs.remove(tabId)?.cancel()
         justSavedJobs.remove(tabId)?.cancel()
+        tabBuffers.remove(tabId)
 
         val currentTabs = _openTabs.value
         val index = currentTabs.indexOfFirst { it.id == tabId }
@@ -371,11 +484,77 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
         val remaining = currentTabs.filterNot { it.id == tabId }
         _openTabs.value = remaining
         if (_activeTabId.value == tabId) {
-            _activeTabId.value = if (remaining.isEmpty()) {
+            val nextTab = if (remaining.isEmpty()) {
                 null
             } else {
-                remaining[index.coerceAtMost(remaining.lastIndex)].id
+                remaining[index.coerceAtMost(remaining.lastIndex)]
             }
+            _activeTabId.value = nextTab?.id
+            _activeEditorValue.value = nextTab?.let { tabBuffers[it.id] ?: it.value } ?: TextFieldValue()
+        }
+    }
+
+    fun closeOtherTabs(keepTabId: String) {
+        val currentTabs = _openTabs.value
+        val kept = currentTabs.firstOrNull { it.id == keepTabId } ?: return
+        for (tab in currentTabs) {
+            if (tab.id != keepTabId) {
+                tabLoadJobs.remove(tab.id)?.cancel()
+                justSavedJobs.remove(tab.id)?.cancel()
+                tabBuffers.remove(tab.id)
+            }
+        }
+        _openTabs.value = listOf(kept)
+        if (_activeTabId.value != keepTabId) {
+            _activeTabId.value = keepTabId
+            _activeEditorValue.value = tabBuffers[keepTabId] ?: kept.value
+        }
+    }
+
+    fun closeAllTabs() {
+        val currentTabs = _openTabs.value
+        for (tab in currentTabs) {
+            tabLoadJobs.remove(tab.id)?.cancel()
+            justSavedJobs.remove(tab.id)?.cancel()
+            tabBuffers.remove(tab.id)
+        }
+        _openTabs.value = emptyList()
+        _activeTabId.value = null
+        _activeEditorValue.value = TextFieldValue()
+    }
+
+    fun closeSavedTabs() {
+        val currentTabs = _openTabs.value
+        if (currentTabs.isEmpty()) return
+        val activeId = _activeTabId.value
+        val remaining = mutableListOf<EditorTab>()
+        var closedActiveIndex = -1
+
+        currentTabs.forEachIndexed { index, tab ->
+            val latestText = (tabBuffers[tab.id] ?: tab.value).text
+            val isTabDirty = !tab.isBinary && !tab.isTruncated && tab.error == null && latestText != tab.savedContent
+            if (isTabDirty || tab.isSaving) {
+                remaining.add(tab)
+            } else {
+                if (tab.id == activeId) {
+                    closedActiveIndex = index
+                }
+                tabLoadJobs.remove(tab.id)?.cancel()
+                justSavedJobs.remove(tab.id)?.cancel()
+                tabBuffers.remove(tab.id)
+            }
+        }
+
+        if (remaining.size == currentTabs.size) return
+        _openTabs.value = remaining
+        if (activeId != null && remaining.none { it.id == activeId }) {
+            val nextTab = if (remaining.isEmpty()) {
+                null
+            } else {
+                remaining[closedActiveIndex.coerceIn(0, remaining.lastIndex)]
+            }
+            _activeTabId.value = nextTab?.id
+            _activeEditorValue.value = nextTab?.let { tabBuffers[it.id] ?: it.value } ?: TextFieldValue()
         }
     }
 
@@ -383,31 +562,51 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
         val tab = activeTab() ?: return
         if (tab.isLoading || tab.isBinary || tab.isTruncated || tab.error != null) return
 
-        val textChanged = newValue.text != tab.value.text
+        val prevBuffer = tabBuffers[tab.id] ?: tab.value
+        val textChanged = newValue.text != prevBuffer.text
+        tabBuffers[tab.id] = newValue
+        _activeEditorValue.value = newValue
         tab.history.record(newValue)
         if (textChanged) {
             justSavedJobs.remove(tab.id)?.cancel()
         }
 
-        updateTabById(tab.id) { current ->
-            current.copy(
-                value = newValue,
-                justSaved = if (textChanged) false else current.justSaved,
-                historyRevision = if (textChanged) current.historyRevision + 1 else current.historyRevision
-            )
+        val newDirty = newValue.text != tab.savedContent
+        val newCanUndo = tab.history.canUndo
+        val newCanRedo = tab.history.canRedo
+
+        if (tab.isDirty != newDirty ||
+            newCanUndo != tab.canUndoSnapshot ||
+            newCanRedo != tab.canRedoSnapshot ||
+            (textChanged && tab.justSaved)
+        ) {
+            updateTabById(tab.id) { current ->
+                current.copy(
+                    value = newValue,
+                    justSaved = if (textChanged) false else current.justSaved,
+                    historyRevision = if (textChanged) current.historyRevision + 1 else current.historyRevision,
+                    canUndoSnapshot = newCanUndo,
+                    canRedoSnapshot = newCanRedo
+                )
+            }
         }
     }
 
     fun undoActiveTab() {
         val tab = activeTab() ?: return
         if (tab.isLoading || tab.isBinary || tab.isTruncated || tab.error != null) return
-        val restored = tab.history.undo(tab.value) ?: return
+        val currentValue = tabBuffers[tab.id] ?: tab.value
+        val restored = tab.history.undo(currentValue) ?: return
         justSavedJobs.remove(tab.id)?.cancel()
+        tabBuffers[tab.id] = restored
+        _activeEditorValue.value = restored
         updateTabById(tab.id) { current ->
             current.copy(
                 value = restored,
                 justSaved = false,
-                historyRevision = current.historyRevision + 1
+                historyRevision = current.historyRevision + 1,
+                canUndoSnapshot = current.history.canUndo,
+                canRedoSnapshot = current.history.canRedo
             )
         }
     }
@@ -415,13 +614,92 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
     fun redoActiveTab() {
         val tab = activeTab() ?: return
         if (tab.isLoading || tab.isBinary || tab.isTruncated || tab.error != null) return
-        val restored = tab.history.redo(tab.value) ?: return
+        val currentValue = tabBuffers[tab.id] ?: tab.value
+        val restored = tab.history.redo(currentValue) ?: return
         justSavedJobs.remove(tab.id)?.cancel()
+        tabBuffers[tab.id] = restored
+        _activeEditorValue.value = restored
         updateTabById(tab.id) { current ->
             current.copy(
                 value = restored,
                 justSaved = false,
-                historyRevision = current.historyRevision + 1
+                historyRevision = current.historyRevision + 1,
+                canUndoSnapshot = current.history.canUndo,
+                canRedoSnapshot = current.history.canRedo
+            )
+        }
+    }
+
+    fun goToLineInActiveTab(oneBasedLine: Int) {
+        val tab = activeTab() ?: return
+        if (tab.isLoading || tab.isBinary || tab.error != null) return
+        val currentValue = tabBuffers[tab.id] ?: tab.value
+        val offset = CodeEditorTextOps.offsetForLine(currentValue.text, oneBasedLine)
+        val updated = currentValue.copy(selection = TextRange(offset), composition = null)
+        tabBuffers[tab.id] = updated
+        _activeEditorValue.value = updated
+        tab.history.record(updated)
+    }
+
+    fun replaceNextMatchInActiveTab(query: String, replacement: String) {
+        val tab = activeTab() ?: return
+        if (tab.isLoading || tab.isBinary || tab.isTruncated || tab.error != null) return
+        if (query.isEmpty()) return
+
+        val currentValue = tabBuffers[tab.id] ?: tab.value
+        val matches = CodeEditorTextOps.findMatchRanges(currentValue.text, query)
+        if (matches.isEmpty()) return
+
+        val targetIdx = if (tab.findQuery.equals(query, ignoreCase = true) && tab.activeFindMatchIndex in matches.indices) {
+            tab.activeFindMatchIndex
+        } else {
+            val cursor = minOf(currentValue.selection.start, currentValue.selection.end)
+            val afterCursor = matches.indexOfFirst { it.first >= cursor }
+            if (afterCursor >= 0) afterCursor else 0
+        }
+        val range = matches[targetIdx]
+        val updated = CodeEditorTextOps.replaceRange(currentValue, range, replacement)
+        tab.history.record(updated, forceSnapshot = true)
+        justSavedJobs.remove(tab.id)?.cancel()
+        tabBuffers[tab.id] = updated
+        _activeEditorValue.value = updated
+
+        val remainingCount = CodeEditorTextOps.findMatchRanges(updated.text, query).size
+        val nextMatchIndex = if (remainingCount <= 0) 0 else targetIdx.coerceAtMost(remainingCount - 1)
+
+        updateTabById(tab.id) { current ->
+            current.copy(
+                value = updated,
+                justSaved = false,
+                historyRevision = current.historyRevision + 1,
+                canUndoSnapshot = current.history.canUndo,
+                canRedoSnapshot = current.history.canRedo,
+                activeFindMatchIndex = nextMatchIndex
+            )
+        }
+    }
+
+    fun replaceAllMatchesInActiveTab(query: String, replacement: String) {
+        val tab = activeTab() ?: return
+        if (tab.isLoading || tab.isBinary || tab.isTruncated || tab.error != null) return
+        if (query.isEmpty()) return
+
+        val currentValue = tabBuffers[tab.id] ?: tab.value
+        val (updated, count) = CodeEditorTextOps.replaceAllOccurrences(currentValue, query, replacement)
+        if (count <= 0 || updated.text == currentValue.text) return
+        tab.history.record(updated, forceSnapshot = true)
+        justSavedJobs.remove(tab.id)?.cancel()
+        tabBuffers[tab.id] = updated
+        _activeEditorValue.value = updated
+
+        updateTabById(tab.id) { current ->
+            current.copy(
+                value = updated,
+                justSaved = false,
+                historyRevision = current.historyRevision + 1,
+                canUndoSnapshot = current.history.canUndo,
+                canRedoSnapshot = current.history.canRedo,
+                activeFindMatchIndex = 0
             )
         }
     }
@@ -430,6 +708,15 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
         val tab = activeTab()
         if (tab == null) {
             onResult(Result.failure(IllegalStateException("No active tab")))
+            return
+        }
+        saveTabById(tab.id, onResult)
+    }
+
+    fun saveTabById(tabId: String, onResult: (Result<Unit>) -> Unit = {}) {
+        val tab = _openTabs.value.firstOrNull { it.id == tabId }
+        if (tab == null) {
+            onResult(Result.failure(IllegalStateException("Tab not found")))
             return
         }
         if (tab.isLoading || tab.isSaving) {
@@ -441,13 +728,19 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
 
-        val tabId = tab.id
+        val latestValue = tabBuffers[tabId] ?: tab.value
         val workspacePath = tab.workspacePath
-        val contentToSave = tab.value.text
+        val contentToSave = latestValue.text
 
         justSavedJobs.remove(tabId)?.cancel()
         updateTabById(tabId) { current ->
-            current.copy(isSaving = true, justSaved = false)
+            current.copy(
+                value = latestValue,
+                isSaving = true,
+                justSaved = false,
+                canUndoSnapshot = current.history.canUndo,
+                canRedoSnapshot = current.history.canRedo
+            )
         }
 
         viewModelScope.launch {
@@ -461,46 +754,40 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
             )
             saveRes.fold(
                 onSuccess = { updatedItem ->
-                    val rootsToNotify = withContext(Dispatchers.IO) {
-                        buildList {
-                            add(workspacePath)
-                            val runningWs = webDevServerManager.state.value.workspacePath
-                            if (!runningWs.isNullOrBlank() && isPathInside(tabId, runningWs)) {
-                                add(runningWs)
-                            }
-                            for (project in _detectedProjects.value) {
-                                if (project.projectRootPath.isNotBlank() && isPathInside(tabId, project.projectRootPath)) {
-                                    add(project.projectRootPath)
-                                }
-                            }
-                        }.distinctBy { canonicalizePath(it) }
-                    }
-                    rootsToNotify.forEach { root ->
-                        webDevServerManager.notifyFileSaved(root)
-                    }
+                    notifyWebServerRootsForFile(tabId, workspacePath)
 
                     updateTabById(tabId) { current ->
+                        val bufferAfterSave = tabBuffers[tabId] ?: current.value
                         current.copy(
                             fileItem = updatedItem,
                             savedContent = contentToSave,
+                            value = bufferAfterSave,
                             isSaving = false,
-                            justSaved = true
+                            justSaved = bufferAfterSave.text == contentToSave,
+                            canUndoSnapshot = current.history.canUndo,
+                            canRedoSnapshot = current.history.canRedo
                         )
                     }
 
-                    justSavedJobs.remove(tabId)?.cancel()
-                    justSavedJobs[tabId] = viewModelScope.launch {
-                        delay(JUST_SAVED_RESET_MS)
-                        updateTabById(tabId) { current ->
-                            current.copy(justSaved = false)
-                        }
-                        if (justSavedJobs[tabId] === coroutineContext[Job]) {
-                            justSavedJobs.remove(tabId)
+                    scheduleJustSavedReset(tabId)
+
+                    val updatedInPlace = updateExplorerEntryInPlace(tabId, updatedItem)
+                    if (!updatedInPlace) {
+                        val ws = _selectedWorkspace.value
+                        if (ws != null) {
+                            val currentDirNorm = normalizePathString(currentExplorerDirPath(ws))
+                            val parentNorm = normalizePathString(File(updatedItem.path).parent.orEmpty())
+                            if (currentDirNorm == parentNorm &&
+                                (appSettings.workspaceShowHiddenFiles.value || !updatedItem.name.startsWith("."))
+                            ) {
+                                loadExplorerEntries()
+                            }
                         }
                     }
 
-                    loadExplorerEntries()
-                    refreshDetectedProjects()
+                    if (_detectedProjects.value.isEmpty() || isWebProjectRelevantFile(updatedItem.name)) {
+                        refreshDetectedProjects()
+                    }
                     onResult(Result.success(Unit))
                 },
                 onFailure = { err ->
@@ -511,6 +798,105 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
                     onResult(Result.failure(err))
                 }
             )
+        }
+    }
+
+    fun saveAllDirtyTabs() {
+        val dirtyTabs = _openTabs.value.filter { tab ->
+            val currentText = (tabBuffers[tab.id] ?: tab.value).text
+            !tab.isLoading && !tab.isSaving && !tab.isBinary && !tab.isTruncated && tab.error == null &&
+                currentText != tab.savedContent
+        }
+        if (dirtyTabs.isEmpty()) return
+
+        viewModelScope.launch {
+            var savedCount = 0
+            var failedCount = 0
+            var shouldRefreshProjects = _detectedProjects.value.isEmpty()
+            var needsExplorerReload = false
+            val explorerDirNorm = _selectedWorkspace.value?.let { normalizePathString(currentExplorerDirPath(it)) }
+            val showHidden = appSettings.workspaceShowHiddenFiles.value
+
+            for (tabSnapshot in dirtyTabs) {
+                val currentTab = _openTabs.value.firstOrNull { it.id == tabSnapshot.id } ?: continue
+                if (currentTab.isLoading || currentTab.isSaving ||
+                    currentTab.isBinary || currentTab.isTruncated || currentTab.error != null
+                ) {
+                    continue
+                }
+                val latestValue = tabBuffers[currentTab.id] ?: currentTab.value
+                val contentToSave = latestValue.text
+                if (contentToSave == currentTab.savedContent) continue
+
+                val tabId = currentTab.id
+                val workspacePath = currentTab.workspacePath
+                justSavedJobs.remove(tabId)?.cancel()
+                updateTabById(tabId) { current ->
+                    current.copy(
+                        value = latestValue,
+                        isSaving = true,
+                        justSaved = false,
+                        canUndoSnapshot = current.history.canUndo,
+                        canRedoSnapshot = current.history.canRedo
+                    )
+                }
+
+                val relPath = withContext(Dispatchers.IO) {
+                    computeRelativePath(workspacePath, tabId)
+                }
+                val saveRes = workspaceManager.saveFileContent(
+                    workspacePath = workspacePath,
+                    relativePath = relPath,
+                    content = contentToSave
+                )
+                saveRes.fold(
+                    onSuccess = { updatedItem ->
+                        savedCount++
+                        notifyWebServerRootsForFile(tabId, workspacePath)
+                        updateTabById(tabId) { current ->
+                            val bufferAfterSave = tabBuffers[tabId] ?: current.value
+                            current.copy(
+                                fileItem = updatedItem,
+                                savedContent = contentToSave,
+                                value = bufferAfterSave,
+                                isSaving = false,
+                                justSaved = bufferAfterSave.text == contentToSave,
+                                canUndoSnapshot = current.history.canUndo,
+                                canRedoSnapshot = current.history.canRedo
+                            )
+                        }
+                        scheduleJustSavedReset(tabId)
+                        if (!updateExplorerEntryInPlace(tabId, updatedItem)) {
+                            if (explorerDirNorm != null &&
+                                normalizePathString(File(updatedItem.path).parent.orEmpty()) == explorerDirNorm &&
+                                (showHidden || !updatedItem.name.startsWith("."))
+                            ) {
+                                needsExplorerReload = true
+                            }
+                        }
+                        if (isWebProjectRelevantFile(updatedItem.name)) {
+                            shouldRefreshProjects = true
+                        }
+                    },
+                    onFailure = { err ->
+                        failedCount++
+                        updateTabById(tabId) { current ->
+                            current.copy(isSaving = false, justSaved = false)
+                        }
+                        _statusMessage.value = err.message ?: "Failed to save ${currentTab.fileItem.name}"
+                    }
+                )
+            }
+
+            if (needsExplorerReload) {
+                loadExplorerEntries()
+            }
+            if (shouldRefreshProjects && savedCount > 0) {
+                refreshDetectedProjects()
+            }
+            if (savedCount > 0 && failedCount == 0) {
+                _statusMessage.value = if (savedCount == 1) "Saved 1 file" else "Saved $savedCount files"
+            }
         }
     }
 
@@ -621,6 +1007,145 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun renameEntry(
+        entry: WorkspaceFileItem,
+        newName: String,
+        onResult: (Result<Unit>) -> Unit = {}
+    ) {
+        val ws = _selectedWorkspace.value
+        if (ws == null) {
+            val err = IllegalStateException("No workspace selected")
+            _statusMessage.value = err.message
+            onResult(Result.failure(err))
+            return
+        }
+        val cleanNew = newName.trim()
+        if (cleanNew.isEmpty() || cleanNew == "." || cleanNew == ".." || cleanNew == ".git" ||
+            cleanNew.contains('/') || cleanNew.contains('\\') || cleanNew.contains('\u0000')
+        ) {
+            val err = IllegalArgumentException("Invalid name: $newName")
+            _statusMessage.value = err.message
+            onResult(Result.failure(err))
+            return
+        }
+
+        viewModelScope.launch {
+            val (relPath, oldCanonical) = withContext(Dispatchers.IO) {
+                computeRelativePath(ws.path, entry.path) to canonicalizePath(entry.path)
+            }
+            val res = workspaceManager.renameEntry(ws, relPath, cleanNew)
+            res.fold(
+                onSuccess = {
+                    val newCanonical = withContext(Dispatchers.IO) {
+                        val parentDir = File(oldCanonical).parentFile ?: File(ws.path)
+                        canonicalizePath(File(parentDir, cleanNew).absolutePath)
+                    }
+
+                    val activeBefore = _activeTabId.value
+                    var newActiveId = activeBefore
+                    val tabsToReload = mutableListOf<String>()
+                    val tabsToResetJustSaved = mutableListOf<String>()
+
+                    _openTabs.update { tabs ->
+                        tabs.map { tab ->
+                            when {
+                                !entry.isDirectory && tab.id == oldCanonical -> {
+                                    tabBuffers.remove(oldCanonical)?.let { buf ->
+                                        tabBuffers[newCanonical] = buf
+                                    }
+                                    val hadJustSavedJob = justSavedJobs.remove(oldCanonical)?.let { job ->
+                                        job.cancel()
+                                        true
+                                    } ?: false
+                                    if (hadJustSavedJob || tab.justSaved) {
+                                        tabsToResetJustSaved.add(newCanonical)
+                                    }
+                                    tabLoadJobs.remove(oldCanonical)?.let { job ->
+                                        job.cancel()
+                                        tabsToReload.add(newCanonical)
+                                    }
+                                    if (activeBefore == oldCanonical) {
+                                        newActiveId = newCanonical
+                                    }
+                                    tab.copy(
+                                        id = newCanonical,
+                                        fileItem = tab.fileItem.copy(
+                                            name = cleanNew,
+                                            path = newCanonical,
+                                            extension = cleanNew.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                                        )
+                                    )
+                                }
+                                entry.isDirectory && isPathInsideNormalized(tab.id, oldCanonical) -> {
+                                    val suffix = computeRelativePathNormalized(oldCanonical, tab.id)
+                                    val updatedTabId = if (suffix.isEmpty()) {
+                                        newCanonical
+                                    } else {
+                                        File(newCanonical, suffix).absolutePath
+                                    }
+                                    val oldTabId = tab.id
+                                    tabBuffers.remove(oldTabId)?.let { buf ->
+                                        tabBuffers[updatedTabId] = buf
+                                    }
+                                    val hadJustSavedJob = justSavedJobs.remove(oldTabId)?.let { job ->
+                                        job.cancel()
+                                        true
+                                    } ?: false
+                                    if (hadJustSavedJob || tab.justSaved) {
+                                        tabsToResetJustSaved.add(updatedTabId)
+                                    }
+                                    tabLoadJobs.remove(oldTabId)?.let { job ->
+                                        job.cancel()
+                                        tabsToReload.add(updatedTabId)
+                                    }
+                                    if (activeBefore == oldTabId) {
+                                        newActiveId = updatedTabId
+                                    }
+                                    tab.copy(
+                                        id = updatedTabId,
+                                        fileItem = tab.fileItem.copy(path = updatedTabId)
+                                    )
+                                }
+                                else -> tab
+                            }
+                        }
+                    }
+
+                    if (newActiveId != activeBefore) {
+                        _activeTabId.value = newActiveId
+                    }
+                    tabsToResetJustSaved.forEach { scheduleJustSavedReset(it) }
+                    tabsToReload.forEach { reloadTab(it) }
+
+                    val currentSub = _explorerSubpath.value
+                    if (relPath.isNotEmpty() && (currentSub == relPath || currentSub.startsWith("$relPath/"))) {
+                        val newRel = if (relPath.contains('/')) {
+                            "${relPath.substringBeforeLast('/')}/$cleanNew"
+                        } else {
+                            cleanNew
+                        }
+                        val suffix = currentSub.removePrefix(relPath)
+                        _explorerSubpath.value = "$newRel$suffix"
+                    }
+
+                    loadExplorerEntries()
+                    if (entry.isDirectory ||
+                        _detectedProjects.value.isEmpty() ||
+                        isWebProjectRelevantFile(entry.name) ||
+                        isWebProjectRelevantFile(cleanNew)
+                    ) {
+                        refreshDetectedProjects()
+                    }
+                    onResult(Result.success(Unit))
+                },
+                onFailure = { err ->
+                    _statusMessage.value = err.message ?: "Failed to rename ${entry.name}"
+                    onResult(Result.failure(err))
+                }
+            )
+        }
+    }
+
     fun deleteEntry(
         entry: WorkspaceFileItem,
         onResult: (Result<Unit>) -> Unit = {}
@@ -644,7 +1169,7 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
                     }
                     val tabsToClose = _openTabs.value.filter { tab ->
                         tab.id == targetCanonical ||
-                            (entry.isDirectory && isPathInside(tab.id, targetCanonical))
+                            (entry.isDirectory && isPathInsideNormalized(tab.id, targetCanonical))
                     }.map { it.id }
                     tabsToClose.forEach { closeTab(it) }
 
@@ -717,7 +1242,7 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
                 }
                 ensureActive()
                 val currentWs = _selectedWorkspace.value
-                if (currentWs != null && sameCanonicalPath(currentWs.path, ws.path)) {
+                if (currentWs != null && sameNormalizedPath(currentWs.path, ws.path)) {
                     _detectedProjects.value = found
                 }
             } catch (e: CancellationException) {
@@ -789,7 +1314,7 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
                 ensureActive()
                 val currentWs = _selectedWorkspace.value
                 if (currentWs != null &&
-                    sameCanonicalPath(currentWs.path, ws.path) &&
+                    sameNormalizedPath(currentWs.path, ws.path) &&
                     _explorerSubpath.value == subpath
                 ) {
                     _explorerEntries.value = items
@@ -804,6 +1329,89 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
                 }
             }
         }
+    }
+
+    private fun flushTabBuffer(tabId: String?) {
+        if (tabId == null) return
+        val buffered = tabBuffers[tabId] ?: return
+        val currentTab = _openTabs.value.firstOrNull { it.id == tabId } ?: return
+        if (currentTab.value !== buffered) {
+            val canUndo = currentTab.history.canUndo
+            val canRedo = currentTab.history.canRedo
+            updateTabById(tabId) { current ->
+                current.copy(
+                    value = buffered,
+                    canUndoSnapshot = canUndo,
+                    canRedoSnapshot = canRedo
+                )
+            }
+        }
+    }
+
+    private suspend fun notifyWebServerRootsForFile(tabId: String, workspacePath: String) {
+        val rootsToNotify = withContext(Dispatchers.IO) {
+            buildList {
+                add(workspacePath)
+                val runningWs = webDevServerManager.state.value.workspacePath
+                if (!runningWs.isNullOrBlank() && isPathInside(tabId, runningWs)) {
+                    add(runningWs)
+                }
+                for (project in _detectedProjects.value) {
+                    if (project.projectRootPath.isNotBlank() && isPathInside(tabId, project.projectRootPath)) {
+                        add(project.projectRootPath)
+                    }
+                }
+            }.distinctBy { canonicalizePath(it) }
+        }
+        rootsToNotify.forEach { root ->
+            webDevServerManager.notifyFileSaved(root)
+        }
+    }
+
+    private fun scheduleJustSavedReset(tabId: String) {
+        justSavedJobs.remove(tabId)?.cancel()
+        justSavedJobs[tabId] = viewModelScope.launch {
+            delay(JUST_SAVED_RESET_MS)
+            updateTabById(tabId) { current ->
+                current.copy(justSaved = false)
+            }
+            if (justSavedJobs[tabId] === coroutineContext[Job]) {
+                justSavedJobs.remove(tabId)
+            }
+        }
+    }
+
+    private fun updateExplorerEntryInPlace(tabId: String, updatedItem: WorkspaceFileItem): Boolean {
+        var matched = false
+        _explorerEntries.update { entries ->
+            entries.map { entry ->
+                if (!entry.isDirectory &&
+                    (entry.path == updatedItem.path ||
+                        entry.path == tabId ||
+                        sameNormalizedPath(entry.path, updatedItem.path))
+                ) {
+                    matched = true
+                    updatedItem
+                } else {
+                    entry
+                }
+            }
+        }
+        return matched
+    }
+
+    private fun isWebProjectRelevantFile(fileName: String): Boolean {
+        val lower = fileName.lowercase(Locale.ROOT)
+        return lower == "package.json" ||
+            lower == "requirements.txt" ||
+            lower == "app.py" ||
+            lower == "manage.py" ||
+            lower == "main.py" ||
+            lower.startsWith("vite.config.") ||
+            lower.startsWith("next.config.") ||
+            lower.startsWith("server.") ||
+            lower.endsWith(".html") ||
+            lower.endsWith(".htm")
     }
 
     private fun activeTab(): EditorTab? {
@@ -873,7 +1481,22 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
     ): WorkspaceFolder? {
         if (targetPath.isBlank()) return null
         return workspaces.firstOrNull { it.path == targetPath }
-            ?: workspaces.firstOrNull { sameCanonicalPath(it.path, targetPath) }
+            ?: workspaces.firstOrNull { sameNormalizedPath(it.path, targetPath) }
+    }
+
+    private fun normalizePathString(path: String): String {
+        val trimmed = path.trim()
+        if (trimmed.isEmpty()) return ""
+        return try {
+            File(trimmed).toPath().toAbsolutePath().normalize().toString()
+        } catch (_: Exception) {
+            trimmed.replace('\\', '/').trimEnd('/').ifEmpty { "/" }
+        }
+    }
+
+    private fun sameNormalizedPath(a: String, b: String): Boolean {
+        if (a == b) return true
+        return normalizePathString(a) == normalizePathString(b)
     }
 
     private fun sanitizeSubpath(raw: String): String? {

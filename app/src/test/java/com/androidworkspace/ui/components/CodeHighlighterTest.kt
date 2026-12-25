@@ -120,4 +120,23 @@ class CodeHighlighterTest {
         assertEquals(testColors.comment, commentRes.spanStyles.first().item.color)
         assertEquals(FontStyle.Italic, commentRes.spanStyles.first().item.fontStyle)
     }
+
+    @Test
+    fun resolveHighlightLanguageConfig_matchesStringOverloadAcrossLanguagesAndCharSequences() {
+        val samples = listOf(
+            "kt" to "suspend fun load(count: Int = 42) = \"ok\" // done",
+            ".JSX" to "export const flag = true; /* note */",
+            "py" to "def run(): return 0x10 # py",
+            "sql" to "SELECT id FROM users -- comment",
+            "html" to "<!-- tag --><div>1</div>",
+            "md" to "const x = 'plain markdown' // 123"
+        )
+        for ((lang, line) in samples) {
+            val expected = highlightCodeLine(line, lang, testColors)
+            val config = resolveHighlightLanguageConfig(lang)
+            val viaCharSeq = highlightCodeLine(StringBuilder(line), config, testColors)
+            assertEquals("Mismatch text for $lang", expected.text, viaCharSeq.text)
+            assertEquals("Mismatch spans for $lang", expected.spanStyles, viaCharSeq.spanStyles)
+        }
+    }
 }

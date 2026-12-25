@@ -348,4 +348,28 @@ class WorkspaceManagerTest {
         )
         assertEquals(listOf(".gitignore"), hiddenResults.map { it.relativePath })
     }
+
+    @Test
+    fun externalWorkspaceCacheInvalidatesOnAddAndDelete() = runBlocking {
+        val fixture = createFixture()
+        val manager = fixture.manager
+        val extDir = File(fixture.outsideDir, "ext-project").apply { mkdirs() }
+        File(extDir, "index.html").writeText("<h1>Ext</h1>")
+
+        val initialList = manager.listWorkspaces()
+        assertFalse(initialList.any { it.isExternal })
+
+        val added = manager.addExternalWorkspace(extDir.absolutePath)
+        assertTrue(added.isExternal)
+
+        val afterAdd = manager.listWorkspaces()
+        assertTrue(afterAdd.any { it.isExternal && it.path == added.path })
+
+        val listed = manager.listFiles(added.path, workspacePath = added.path)
+        assertEquals(listOf("index.html"), listed.map { it.name })
+
+        assertTrue(manager.deleteWorkspace(added))
+        val afterDelete = manager.listWorkspaces()
+        assertFalse(afterDelete.any { it.isExternal && it.path == added.path })
+    }
 }
