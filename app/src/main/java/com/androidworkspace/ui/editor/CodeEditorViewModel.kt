@@ -90,6 +90,7 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
     private val workspaceManager = WorkspaceManager(application)
     private val appSettings = AppSettings.getInstance(application)
     private val webDevServerManager = WebDevServerManager.getInstance(application)
+    val perfLogger: EditorPerfLogger = EditorPerfLogger.getInstance(application)
 
     private val _availableWorkspaces = MutableStateFlow<List<WorkspaceFolder>>(emptyList())
     val availableWorkspaces: StateFlow<List<WorkspaceFolder>> = _availableWorkspaces.asStateFlow()
@@ -306,6 +307,8 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
     private fun openFileInWorkspace(fileItem: WorkspaceFileItem, workspacePath: String) {
         if (fileItem.isDirectory) return
         viewModelScope.launch {
+            val openStartNs = System.nanoTime()
+            val memBefore = EditorPerfLogger.captureMemSnapshot()
             val tabId = withContext(Dispatchers.IO) {
                 val f = File(fileItem.path)
                 val isSymlink = runCatching { Files.isSymbolicLink(f.toPath()) }.getOrDefault(false)
@@ -315,13 +318,36 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
                     runCatching { f.canonicalPath }.getOrElse { f.absolutePath }
                 }
             }
+            val canonMs = (System.nanoTime() - openStartNs) / 1_000_000.0
 
             val existing = _openTabs.value.firstOrNull { it.id == tabId }
             if (existing != null) {
-                if (_activeTabId.value != existing.id) {
-                    flushTabBuffer(_activeTabId.value)
+                val prevId = _activeTabId.value
+                if (prevId != existing.id) {
+                    val prevName = _openTabs.value.firstOrNull { it.id == prevId }?.fileItem?.name
+                    val flushStartNs = System.nanoTime()
+                    flushTabBuffer(prevId)
+                    val flushMs = (System.nanoTime() - flushStartNs) / 1_000_000.0
                     _activeTabId.value = existing.id
-                    _activeEditorValue.value = tabBuffers[existing.id] ?: existing.value
+                    val buf = tabBuffers[existing.id] ?: existing.value
+                    _activeEditorValue.value = buf
+                    val lines = countLinesFast(buf.text)
+                    perfLogger.updateActiveContext(
+                        fileName = existing.fileItem.name,
+                        chars = buf.text.length,
+                        lines = lines,
+                        wordWrap = existing.wordWrap,
+                        tabsCount = _openTabs.value.size
+                    )
+                    perfLogger.markTabSwitchStart(
+                        fromFile = prevName,
+                        toFile = existing.fileItem.name,
+                        flushMs = flushMs,
+                        chars = buf.text.length,
+                        lines = lines,
+                        tabsCount = _openTabs.value.size,
+                        totalBufferedChars = totalBufferedCharsCount()
+                    )
                 }
                 return@launch
             }
@@ -349,8 +375,21 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
             }
             _activeTabId.value = tabId
             _activeEditorValue.value = initialTab.value
+            perfLogger.updateActiveContext(
+                fileName = initialTab.fileItem.name,
+                chars = 0,
+                lines = 1,
+                wordWrap = initialTab.wordWrap,
+                tabsCount = _openTabs.value.size
+            )
 
-            launchTabLoad(tabId = tabId, workspacePath = resolvedWsPath)
+            launchTabLoad(
+                tabId = tabId,
+                workspacePath = resolvedWsPath,
+                openStartNs = openStartNs,
+                canonMs = canonMs,
+                memBefore = memBefore
+            )
         }
     }
 
@@ -368,20 +407,71 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
         launchTabLoad(tabId = tabId, workspacePath = tab.workspacePath)
     }
 
-    private fun launchTabLoad(tabId: String, workspacePath: String) {
+    private fun launchTabLoad(
+        tabId: String,
+        workspacePath: String,
+        openStartNs: Long = System.nanoTime(),
+        canonMs: Double = 0.0,
+        memBefore: EditorPerfLogger.RuntimeMemSnapshot = EditorPerfLogger.captureMemSnapshot()
+    ) {
         tabLoadJobs.remove(tabId)?.cancel()
         val loadJob = viewModelScope.launch {
             try {
+                val ioStartNs = System.nanoTime()
                 val result = workspaceManager.readFileContentStructured(
                     filePath = tabId,
                     workspacePath = workspacePath
                 )
+                val ioMs = (System.nanoTime() - ioStartNs) / 1_000_000.0
                 ensureActive()
+                val applyStartNs = System.nanoTime()
                 applyReadResultToTab(tabId, result)
+                val applyMs = (System.nanoTime() - applyStartNs) / 1_000_000.0
+                val totalMs = (System.nanoTime() - openStartNs) / 1_000_000.0
+                val tab = _openTabs.value.firstOrNull { it.id == tabId }
+                val fileName = tab?.fileItem?.name ?: File(tabId).name
+                val ext = tab?.fileItem?.extension?.ifBlank { fileName.substringAfterLast('.', "") } ?: ""
+                val lines = countLinesFast(result.content)
+                if (_activeTabId.value == tabId) {
+                    perfLogger.updateActiveContext(
+                        fileName = fileName,
+                        chars = result.content.length,
+                        lines = lines,
+                        wordWrap = tab?.wordWrap ?: true,
+                        tabsCount = _openTabs.value.size
+                    )
+                    perfLogger.markTabSwitchStart(
+                        fromFile = "<opening>",
+                        toFile = fileName,
+                        flushMs = 0.0,
+                        chars = result.content.length,
+                        lines = lines,
+                        tabsCount = _openTabs.value.size,
+                        totalBufferedChars = totalBufferedCharsCount()
+                    )
+                }
+                perfLogger.logFileOpen(
+                    fileName = fileName,
+                    ext = ext,
+                    bytes = result.totalBytes,
+                    chars = result.content.length,
+                    lines = lines,
+                    canonMs = canonMs,
+                    ioMs = ioMs,
+                    applyMs = applyMs,
+                    totalMs = totalMs,
+                    isBinary = result.isBinary,
+                    isTruncated = result.isTruncated,
+                    tabsCount = _openTabs.value.size,
+                    totalBufferedChars = totalBufferedCharsCount(),
+                    memBefore = memBefore,
+                    memAfter = EditorPerfLogger.captureMemSnapshot()
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Error loading file $tabId: ${e.message}", e)
+                perfLogger.logUiEvent("FILE_OPEN_ERROR", "file=$tabId err=${e.message}", com.androidworkspace.service.LogLevel.ERROR)
                 updateTabById(tabId) { tab ->
                     tab.copy(
                         isLoading = false,
@@ -459,20 +549,45 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
     fun selectTab(tabId: String) {
         val targetTab = _openTabs.value.firstOrNull { it.id == tabId } ?: return
         val prevId = _activeTabId.value
+        val prevName = _openTabs.value.firstOrNull { it.id == prevId }?.fileItem?.name
+        val flushStartNs = System.nanoTime()
         if (prevId != tabId) {
             flushTabBuffer(prevId)
             _activeTabId.value = tabId
         }
-        _activeEditorValue.value = tabBuffers[tabId] ?: targetTab.value
+        val flushMs = (System.nanoTime() - flushStartNs) / 1_000_000.0
+        val buf = tabBuffers[tabId] ?: targetTab.value
+        _activeEditorValue.value = buf
+        val lines = countLinesFast(buf.text)
+        perfLogger.updateActiveContext(
+            fileName = targetTab.fileItem.name,
+            chars = buf.text.length,
+            lines = lines,
+            wordWrap = targetTab.wordWrap,
+            tabsCount = _openTabs.value.size
+        )
+        if (prevId != tabId) {
+            perfLogger.markTabSwitchStart(
+                fromFile = prevName,
+                toFile = targetTab.fileItem.name,
+                flushMs = flushMs,
+                chars = buf.text.length,
+                lines = lines,
+                tabsCount = _openTabs.value.size,
+                totalBufferedChars = totalBufferedCharsCount()
+            )
+        }
     }
 
     fun clearActiveTab() {
         flushTabBuffer(_activeTabId.value)
         _activeTabId.value = null
         _activeEditorValue.value = TextFieldValue()
+        perfLogger.updateActiveContext(null, 0, 0, true, _openTabs.value.size)
     }
 
     fun closeTab(tabId: String) {
+        val closingName = _openTabs.value.firstOrNull { it.id == tabId }?.fileItem?.name
         tabLoadJobs.remove(tabId)?.cancel()
         justSavedJobs.remove(tabId)?.cancel()
         tabBuffers.remove(tabId)
@@ -490,8 +605,19 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
                 remaining[index.coerceAtMost(remaining.lastIndex)]
             }
             _activeTabId.value = nextTab?.id
-            _activeEditorValue.value = nextTab?.let { tabBuffers[it.id] ?: it.value } ?: TextFieldValue()
+            val nextBuf = nextTab?.let { tabBuffers[it.id] ?: it.value } ?: TextFieldValue()
+            _activeEditorValue.value = nextBuf
+            perfLogger.updateActiveContext(
+                fileName = nextTab?.fileItem?.name,
+                chars = nextBuf.text.length,
+                lines = countLinesFast(nextBuf.text),
+                wordWrap = nextTab?.wordWrap ?: true,
+                tabsCount = remaining.size
+            )
+        } else {
+            perfLogger.openTabsCount = remaining.size
         }
+        perfLogger.logUiEvent("TAB_CLOSE", "closed=${closingName ?: tabId} remainingTabs=${remaining.size}")
     }
 
     fun closeOtherTabs(keepTabId: String) {
@@ -562,11 +688,15 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
         val tab = activeTab() ?: return
         if (tab.isLoading || tab.isBinary || tab.isTruncated || tab.error != null) return
 
+        val editStartNs = System.nanoTime()
         val prevBuffer = tabBuffers[tab.id] ?: tab.value
         val textChanged = newValue.text != prevBuffer.text
         tabBuffers[tab.id] = newValue
         _activeEditorValue.value = newValue
+
+        val histStartNs = System.nanoTime()
         tab.history.record(newValue)
+        val histMs = (System.nanoTime() - histStartNs) / 1_000_000.0
         if (textChanged) {
             justSavedJobs.remove(tab.id)?.cancel()
         }
@@ -575,11 +705,13 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
         val newCanUndo = tab.history.canUndo
         val newCanRedo = tab.history.canRedo
 
+        var emitMs = 0.0
         if (tab.isDirty != newDirty ||
             newCanUndo != tab.canUndoSnapshot ||
             newCanRedo != tab.canRedoSnapshot ||
             (textChanged && tab.justSaved)
         ) {
+            val emitStartNs = System.nanoTime()
             updateTabById(tab.id) { current ->
                 current.copy(
                     value = newValue,
@@ -589,7 +721,20 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
                     canRedoSnapshot = newCanRedo
                 )
             }
+            emitMs = (System.nanoTime() - emitStartNs) / 1_000_000.0
         }
+        val totalEditMs = (System.nanoTime() - editStartNs) / 1_000_000.0
+        if (textChanged) {
+            perfLogger.activeFileChars = newValue.text.length
+        }
+        perfLogger.recordInputEdit(
+            fileName = tab.fileItem.name,
+            chars = newValue.text.length,
+            textChanged = textChanged,
+            historyMs = histMs,
+            emitMs = emitMs,
+            totalEditMs = totalEditMs
+        )
     }
 
     fun undoActiveTab() {
@@ -744,14 +889,17 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
         }
 
         viewModelScope.launch {
+            val saveStartNs = System.nanoTime()
             val relPath = withContext(Dispatchers.IO) {
                 computeRelativePath(workspacePath, tabId)
             }
+            val ioStartNs = System.nanoTime()
             val saveRes = workspaceManager.saveFileContent(
                 workspacePath = workspacePath,
                 relativePath = relPath,
                 content = contentToSave
             )
+            val ioMs = (System.nanoTime() - ioStartNs) / 1_000_000.0
             saveRes.fold(
                 onSuccess = { updatedItem ->
                     notifyWebServerRootsForFile(tabId, workspacePath)
@@ -788,6 +936,14 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
                     if (_detectedProjects.value.isEmpty() || isWebProjectRelevantFile(updatedItem.name)) {
                         refreshDetectedProjects()
                     }
+                    val totalMs = (System.nanoTime() - saveStartNs) / 1_000_000.0
+                    perfLogger.logSave(
+                        fileName = updatedItem.name,
+                        bytes = contentToSave.length,
+                        ioMs = ioMs,
+                        totalMs = totalMs,
+                        tabsSaved = 1
+                    )
                     onResult(Result.success(Unit))
                 },
                 onFailure = { err ->
@@ -1237,14 +1393,17 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
         projectsScanJob?.cancel()
         projectsScanJob = viewModelScope.launch {
             try {
+                val scanStartNs = System.nanoTime()
                 val found = withContext(Dispatchers.IO) {
                     webDevServerManager.scanRunnableProjects(ws.path)
                 }
+                val scanMs = (System.nanoTime() - scanStartNs) / 1_000_000.0
                 ensureActive()
                 val currentWs = _selectedWorkspace.value
                 if (currentWs != null && sameNormalizedPath(currentWs.path, ws.path)) {
                     _detectedProjects.value = found
                 }
+                perfLogger.logProjectScan(ws.name, found.size, scanMs)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1306,11 +1465,13 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
         explorerJob = viewModelScope.launch {
             _isExplorerLoading.value = true
             try {
+                val listStartNs = System.nanoTime()
                 val items = workspaceManager.listFiles(
                     folderPath = targetDir,
                     showHidden = showHidden,
                     workspacePath = ws.path
                 )
+                val listMs = (System.nanoTime() - listStartNs) / 1_000_000.0
                 ensureActive()
                 val currentWs = _selectedWorkspace.value
                 if (currentWs != null &&
@@ -1319,6 +1480,7 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
                 ) {
                     _explorerEntries.value = items
                 }
+                perfLogger.logExplorerList(subpath, items.size, listMs)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1543,6 +1705,23 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
     private fun sameCanonicalPath(a: String, b: String): Boolean {
         if (a == b) return true
         return canonicalizePath(a) == canonicalizePath(b)
+    }
+
+    private fun countLinesFast(text: String): Int {
+        if (text.isEmpty()) return 1
+        var lines = 1
+        for (i in text.indices) {
+            if (text[i] == '\n') lines++
+        }
+        return lines
+    }
+
+    private fun totalBufferedCharsCount(): Int {
+        var total = 0
+        for (tab in _openTabs.value) {
+            total += (tabBuffers[tab.id] ?: tab.value).text.length
+        }
+        return total
     }
 
     private fun canonicalizePath(path: String): String {

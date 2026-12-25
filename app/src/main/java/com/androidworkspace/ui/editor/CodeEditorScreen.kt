@@ -98,6 +98,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -128,6 +129,7 @@ import com.androidworkspace.service.DetectedWebProject
 import com.androidworkspace.service.FileOpener
 import com.androidworkspace.service.WebProjectKind
 import com.androidworkspace.service.WebServerStatus
+import com.androidworkspace.ui.chat.ChatLoggerSheet
 import com.androidworkspace.ui.components.rememberCodeHighlightColors
 import com.androidworkspace.ui.components.resolveHighlightLanguageConfig
 import com.androidworkspace.ui.theme.AgyMotion
@@ -234,8 +236,23 @@ fun CodeEditorScreen(
     var showNoWebProjectDialog by remember { mutableStateOf(false) }
     var previewProject by remember { mutableStateOf<DetectedWebProject?>(null) }
     var showWebPreviewSheet by remember { mutableStateOf(false) }
+    var showPerfLogsSheet by rememberSaveable { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
+
+    DisposableEffect(viewModel) {
+        val enterNs = System.nanoTime()
+        viewModel.perfLogger.logSessionEnter(
+            workspaceName = viewModel.selectedWorkspace.value?.name,
+            tabsCount = viewModel.openTabs.value.size,
+            activeFile = viewModel.openTabs.value.firstOrNull { it.id == viewModel.activeTabId.value }?.fileItem?.name
+        )
+        viewModel.perfLogger.startFrameMonitor()
+        onDispose {
+            viewModel.perfLogger.stopFrameMonitor()
+            viewModel.perfLogger.logSessionExit((System.nanoTime() - enterNs) / 1_000_000L)
+        }
+    }
 
     LaunchedEffect(statusMessage) {
         val message = statusMessage ?: return@LaunchedEffect
@@ -262,6 +279,7 @@ fun CodeEditorScreen(
         showNewFolderDialog ||
         showProjectPickerSheet ||
         showWebPreviewSheet ||
+        showPerfLogsSheet ||
         isCompactExplorerOpen ||
         isFindBarOpen ||
         activeTab != null
@@ -279,6 +297,7 @@ fun CodeEditorScreen(
             showNewFolderDialog -> showNewFolderDialog = false
             showProjectPickerSheet -> showProjectPickerSheet = false
             showWebPreviewSheet -> showWebPreviewSheet = false
+            showPerfLogsSheet -> showPerfLogsSheet = false
             isCompactExplorerOpen -> isCompactExplorerOpen = false
             isFindBarOpen -> {
                 isFindBarOpen = false
@@ -456,7 +475,8 @@ fun CodeEditorScreen(
                     onCloseOtherTabs = {
                         activeTab?.let { requestCloseOtherTabs(it) }
                     },
-                    onCloseAllTabs = { requestCloseAllTabs() }
+                    onCloseAllTabs = { requestCloseAllTabs() },
+                    onOpenPerfLogs = { showPerfLogsSheet = true }
                 )
             }
         ) { innerPadding ->
@@ -523,7 +543,8 @@ fun CodeEditorScreen(
                                     onOpenGoToLine = { showGoToLineDialog = true },
                                     onToggleWordWrap = { viewModel.toggleActiveTabWordWrap() },
                                     onRun = { handleRunClick() },
-                                    onAdjustFontSize = { viewModel.adjustFontSize(it) }
+                                    onAdjustFontSize = { viewModel.adjustFontSize(it) },
+                                    onOpenPerfLogs = { showPerfLogsSheet = true }
                                 )
                             }
                             VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
@@ -591,6 +612,7 @@ fun CodeEditorScreen(
                         ActiveTabCanvas(
                             tab = activeTab,
                             activeEditorValueFlow = viewModel.activeEditorValue,
+                            perfLogger = viewModel.perfLogger,
                             fontSizeSp = editorFontSizeSp,
                             isFindBarOpen = isFindBarOpen,
                             isReplaceExpanded = isReplaceExpanded,
@@ -704,9 +726,17 @@ fun CodeEditorScreen(
                         closeCompactExplorerIfNeeded()
                         handleRunClick()
                     },
-                    onAdjustFontSize = { viewModel.adjustFontSize(it) }
+                    onAdjustFontSize = { viewModel.adjustFontSize(it) },
+                    onOpenPerfLogs = {
+                        closeCompactExplorerIfNeeded()
+                        showPerfLogsSheet = true
+                    }
                 )
             }
+        }
+
+        if (showPerfLogsSheet) {
+            ChatLoggerSheet(onDismiss = { showPerfLogsSheet = false })
         }
 
         if (showProjectPickerSheet) {
@@ -1122,6 +1152,7 @@ private fun EditorTabStrip(
 private fun ActiveTabCanvas(
     tab: EditorTab,
     activeEditorValueFlow: StateFlow<TextFieldValue>,
+    perfLogger: EditorPerfLogger,
     fontSizeSp: Float,
     isFindBarOpen: Boolean,
     isReplaceExpanded: Boolean,
@@ -1328,6 +1359,8 @@ private fun ActiveTabCanvas(
                 key(tab.id) {
                     ActiveEditorSurface(
                         activeEditorValueFlow = activeEditorValueFlow,
+                        perfLogger = perfLogger,
+                        debugFileLabel = tab.fileItem.name,
                         onValueChange = onValueChange,
                         extension = extension,
                         wordWrap = tab.wordWrap,
@@ -1357,6 +1390,8 @@ private fun ActiveTabCanvas(
 @Composable
 private fun ActiveEditorSurface(
     activeEditorValueFlow: StateFlow<TextFieldValue>,
+    perfLogger: EditorPerfLogger,
+    debugFileLabel: String,
     onValueChange: (TextFieldValue) -> Unit,
     extension: String,
     wordWrap: Boolean,
@@ -1386,6 +1421,8 @@ private fun ActiveEditorSurface(
         sharedLineCache = sharedLineCache,
         verticalScrollState = verticalScrollState,
         horizontalScrollState = horizontalScrollState,
+        perfLogger = perfLogger,
+        debugFileLabel = debugFileLabel,
         modifier = modifier
     )
 }

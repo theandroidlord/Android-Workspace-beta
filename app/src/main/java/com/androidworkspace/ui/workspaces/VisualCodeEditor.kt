@@ -33,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -82,6 +83,7 @@ import com.androidworkspace.ui.components.HighlightLanguageConfig
 import com.androidworkspace.ui.components.highlightCodeLine
 import com.androidworkspace.ui.components.rememberCodeHighlightColors
 import com.androidworkspace.ui.components.resolveHighlightLanguageConfig
+import com.androidworkspace.ui.editor.EditorPerfLogger
 import com.androidworkspace.ui.theme.AgyMotion
 import com.androidworkspace.ui.theme.LocalReducedMotion
 import com.androidworkspace.ui.theme.MonospaceFontFamily
@@ -523,7 +525,9 @@ fun VisualCodeEditor(
     onGoToLineClick: (() -> Unit)? = null,
     sharedLineCache: MutableMap<String, AnnotatedString>? = null,
     verticalScrollState: ScrollState = rememberScrollState(),
-    horizontalScrollState: ScrollState = rememberScrollState()
+    horizontalScrollState: ScrollState = rememberScrollState(),
+    perfLogger: EditorPerfLogger? = null,
+    debugFileLabel: String = ""
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val reducedMotion = LocalReducedMotion.current
@@ -539,8 +543,14 @@ fun VisualCodeEditor(
     // Tracked via onSizeChanged and read only in Modifier.layout to avoid recomposition double-pass.
     var codeHeightPx by remember { mutableIntStateOf(0) }
 
+    var lastFindScanMs = 0.0
     val matchRanges = remember(safeValue.text, findQuery) {
-        CodeEditorTextOps.findMatchRanges(safeValue.text, findQuery)
+        val startNs = if (perfLogger != null && findQuery.isNotEmpty()) System.nanoTime() else 0L
+        val found = CodeEditorTextOps.findMatchRanges(safeValue.text, findQuery)
+        if (startNs != 0L) {
+            lastFindScanMs = (System.nanoTime() - startNs) / 1_000_000.0
+        }
+        found
     }
     val latestMatchCountCallback by rememberUpdatedState(onFindMatchesCountChanged)
     LaunchedEffect(matchRanges.size) {
@@ -579,17 +589,42 @@ fun VisualCodeEditor(
     val visualTransformation = remember(
         languageConfig,
         highlightColors,
-        activeLineHighlightCache
+        activeLineHighlightCache,
+        perfLogger,
+        debugFileLabel
     ) {
         CodeEditorVisualTransformation(
             languageConfig = languageConfig,
             highlightColors = highlightColors,
-            lineHighlightCache = activeLineHighlightCache
+            lineHighlightCache = activeLineHighlightCache,
+            perfLogger = perfLogger,
+            fileLabel = debugFileLabel
         )
     }
 
+    var lastLineStartsMs = 0.0
     val logicalLineStarts = remember(safeValue.text) {
-        computeLogicalLineStarts(safeValue.text)
+        val startNs = if (perfLogger != null) System.nanoTime() else 0L
+        val starts = computeLogicalLineStarts(safeValue.text)
+        if (startNs != 0L) {
+            lastLineStartsMs = (System.nanoTime() - startNs) / 1_000_000.0
+        }
+        starts
+    }
+    SideEffect {
+        if (perfLogger != null) {
+            perfLogger.recordRenderCycle(
+                fileLabel = debugFileLabel,
+                recomposeDelta = 1,
+                layoutCountDelta = 0,
+                gutterDrawMs = -1.0,
+                lineStartsMs = lastLineStartsMs,
+                findScanMs = lastFindScanMs,
+                chars = safeValue.text.length,
+                lines = logicalLineStarts.size,
+                wordWrap = wordWrap
+            )
+        }
     }
     val (activeLine, activeColumn) = remember(logicalLineStarts, safeValue.selection.start) {
         val lineIdx = findLogicalLineForOffset(logicalLineStarts, safeValue.selection.start)
@@ -611,6 +646,9 @@ fun VisualCodeEditor(
     }
     val gutterTextStyle = remember(editorTextStyle, highlightColors.lineNumber) {
         editorTextStyle.copy(color = highlightColors.lineNumber)
+    }
+    val codeFieldTextStyle = remember(editorTextStyle, highlightColors.defaultText) {
+        editorTextStyle.copy(color = highlightColors.defaultText)
     }
     val activeGutterTextStyle = remember(editorTextStyle, colorScheme.primary) {
         editorTextStyle.copy(
@@ -693,6 +731,7 @@ fun VisualCodeEditor(
                         .background(colorScheme.surfaceContainerLow)
                         .clipToBounds()
                         .drawBehind {
+                            val gutterStartNs = if (perfLogger != null) System.nanoTime() else 0L
                             val layout = textLayoutResultState.value
                             val activeZero = (activeLine - 1).coerceIn(0, logicalLineStarts.lastIndex)
                             val trailingPadPx = 10.dp.toPx()
@@ -797,6 +836,20 @@ fun VisualCodeEditor(
                                     topLeft = Offset(x, y)
                                 )
                                 lineIdx++
+                            }
+                            if (gutterStartNs != 0L) {
+                                val gutterMs = (System.nanoTime() - gutterStartNs) / 1_000_000.0
+                                perfLogger?.recordRenderCycle(
+                                    fileLabel = debugFileLabel,
+                                    recomposeDelta = 0,
+                                    layoutCountDelta = 0,
+                                    gutterDrawMs = gutterMs,
+                                    lineStartsMs = 0.0,
+                                    findScanMs = 0.0,
+                                    chars = safeValue.text.length,
+                                    lines = logicalLineStarts.size,
+                                    wordWrap = wordWrap
+                                )
                             }
                         }
                 )
@@ -928,7 +981,7 @@ fun VisualCodeEditor(
                         value = safeValue,
                         onValueChange = onValueChange,
                         enabled = enabled,
-                        textStyle = editorTextStyle.copy(color = highlightColors.defaultText),
+                        textStyle = codeFieldTextStyle,
                         cursorBrush = SolidColor(colorScheme.primary),
                         visualTransformation = visualTransformation,
                         keyboardOptions = KeyboardOptions(
@@ -937,7 +990,27 @@ fun VisualCodeEditor(
                             keyboardType = KeyboardType.Text,
                             imeAction = ImeAction.Default
                         ),
-                        onTextLayout = { textLayoutResultState.value = it },
+                        onTextLayout = { layout ->
+                            textLayoutResultState.value = layout
+                            if (perfLogger != null) {
+                                perfLogger.markFirstLayoutAfterSwitch(
+                                    fileName = debugFileLabel,
+                                    chars = safeValue.text.length,
+                                    lines = logicalLineStarts.size
+                                )
+                                perfLogger.recordRenderCycle(
+                                    fileLabel = debugFileLabel,
+                                    recomposeDelta = 0,
+                                    layoutCountDelta = 1,
+                                    gutterDrawMs = -1.0,
+                                    lineStartsMs = 0.0,
+                                    findScanMs = 0.0,
+                                    chars = safeValue.text.length,
+                                    lines = logicalLineStarts.size,
+                                    wordWrap = wordWrap
+                                )
+                            }
+                        },
                         decorationBox = { innerTextField ->
                             Box {
                                 if (safeValue.text.isEmpty()) {
@@ -1220,7 +1293,9 @@ private class RawCharSlice(
 private class CodeEditorVisualTransformation(
     private val languageConfig: HighlightLanguageConfig,
     private val highlightColors: CodeHighlightColors,
-    private val lineHighlightCache: MutableMap<String, AnnotatedString>
+    private val lineHighlightCache: MutableMap<String, AnnotatedString>,
+    private val perfLogger: EditorPerfLogger? = null,
+    private val fileLabel: String = ""
 ) : VisualTransformation {
 
     private var lastRawText: String? = null
@@ -1232,9 +1307,24 @@ private class CodeEditorVisualTransformation(
             return TransformedText(text, OffsetMapping.Identity)
         }
 
+        val startNs = if (perfLogger != null) System.nanoTime() else 0L
         val cachedRaw = lastRawText
         val cachedStyled = lastAnnotatedString
         if (cachedRaw != null && cachedStyled != null && (cachedRaw === raw || cachedRaw == raw)) {
+            if (startNs != 0L) {
+                perfLogger?.logHighlightPass(
+                    ext = languageConfig.normalizedLanguage,
+                    fileLabel = fileLabel,
+                    chars = raw.length,
+                    lineCount = 0,
+                    filterMs = (System.nanoTime() - startNs) / 1_000_000.0,
+                    docCacheHit = true,
+                    lineHits = 0,
+                    lineMisses = 0,
+                    cacheSize = lineHighlightCache.size,
+                    totalSpans = cachedStyled.spanStyles.size
+                )
+            }
             return TransformedText(cachedStyled, OffsetMapping.Identity)
         }
 
@@ -1242,17 +1332,35 @@ private class CodeEditorVisualTransformation(
             val plain = AnnotatedString(raw)
             lastRawText = raw
             lastAnnotatedString = plain
+            if (startNs != 0L) {
+                perfLogger?.logHighlightPass(
+                    ext = languageConfig.normalizedLanguage,
+                    fileLabel = fileLabel,
+                    chars = raw.length,
+                    lineCount = 0,
+                    filterMs = (System.nanoTime() - startNs) / 1_000_000.0,
+                    docCacheHit = false,
+                    lineHits = 0,
+                    lineMisses = 0,
+                    cacheSize = lineHighlightCache.size,
+                    totalSpans = 0
+                )
+            }
             return TransformedText(plain, OffsetMapping.Identity)
         }
 
+        var lineCount = 0
+        var lineHits = 0
+        var lineMisses = 0
+        var totalSyntaxSpans = 0
         val highlighted = buildAnnotatedString {
             var lineStart = 0
             val len = raw.length
-            var totalSyntaxSpans = 0
             while (lineStart <= len) {
                 val nlIdx = raw.indexOf('\n', startIndex = lineStart)
                 val lineEnd = if (nlIdx >= 0) nlIdx else len
                 val lineLen = lineEnd - lineStart
+                lineCount++
                 if (lineLen > 0) {
                     if (totalSyntaxSpans >= MAX_TOTAL_SYNTAX_SPANS) {
                         append(raw, lineStart, len)
@@ -1260,12 +1368,19 @@ private class CodeEditorVisualTransformation(
                     }
                     if (lineLen <= MAX_CACHEABLE_LINE_LENGTH) {
                         val line = raw.substring(lineStart, lineEnd)
-                        val styledLine = lineHighlightCache[line] ?: highlightCodeLine(
-                            line = line,
-                            config = languageConfig,
-                            colors = highlightColors
-                        ).also { computed ->
-                            lineHighlightCache[line] = computed
+                        val cachedLine = lineHighlightCache[line]
+                        val styledLine = if (cachedLine != null) {
+                            lineHits++
+                            cachedLine
+                        } else {
+                            lineMisses++
+                            highlightCodeLine(
+                                line = line,
+                                config = languageConfig,
+                                colors = highlightColors
+                            ).also { computed ->
+                                lineHighlightCache[line] = computed
+                            }
                         }
                         if (styledLine.length == lineLen) {
                             append(styledLine)
@@ -1274,6 +1389,7 @@ private class CodeEditorVisualTransformation(
                             append(raw, lineStart, lineEnd)
                         }
                     } else {
+                        lineMisses++
                         val styledLine = highlightCodeLine(
                             line = RawCharSlice(raw, lineStart, lineEnd),
                             config = languageConfig,
@@ -1304,6 +1420,20 @@ private class CodeEditorVisualTransformation(
         }
         lastRawText = raw
         lastAnnotatedString = safeHighlighted
+        if (startNs != 0L) {
+            perfLogger?.logHighlightPass(
+                ext = languageConfig.normalizedLanguage,
+                fileLabel = fileLabel,
+                chars = raw.length,
+                lineCount = lineCount,
+                filterMs = (System.nanoTime() - startNs) / 1_000_000.0,
+                docCacheHit = false,
+                lineHits = lineHits,
+                lineMisses = lineMisses,
+                cacheSize = lineHighlightCache.size,
+                totalSpans = totalSyntaxSpans
+            )
+        }
         return TransformedText(safeHighlighted, OffsetMapping.Identity)
     }
 
@@ -1312,13 +1442,17 @@ private class CodeEditorVisualTransformation(
         if (other !is CodeEditorVisualTransformation) return false
         return languageConfig == other.languageConfig &&
             highlightColors == other.highlightColors &&
-            lineHighlightCache === other.lineHighlightCache
+            lineHighlightCache === other.lineHighlightCache &&
+            perfLogger === other.perfLogger &&
+            fileLabel == other.fileLabel
     }
 
     override fun hashCode(): Int {
         var result = languageConfig.hashCode()
         result = 31 * result + highlightColors.hashCode()
         result = 31 * result + System.identityHashCode(lineHighlightCache)
+        result = 31 * result + System.identityHashCode(perfLogger)
+        result = 31 * result + fileLabel.hashCode()
         return result
     }
 }

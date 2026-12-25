@@ -270,6 +270,14 @@ class ChatLogger private constructor(private val context: Context) {
         log(LogLevel.INFO, "VOICE", action, details)
     }
 
+    fun logEditor(
+        action: String,
+        details: String? = null,
+        level: LogLevel = LogLevel.INFO
+    ) {
+        log(level, "EDITOR", action, details)
+    }
+
     fun logError(tag: String, message: String, error: Throwable?) {
         log(LogLevel.ERROR, tag, message, error?.stackTraceToString())
     }

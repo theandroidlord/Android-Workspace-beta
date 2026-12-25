@@ -65,6 +65,7 @@ import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
@@ -195,7 +196,8 @@ internal fun CodeEditorTopBar(
     onNewFolder: () -> Unit,
     onCloseActiveTab: () -> Unit,
     onCloseOtherTabs: () -> Unit,
-    onCloseAllTabs: () -> Unit
+    onCloseAllTabs: () -> Unit,
+    onOpenPerfLogs: () -> Unit = {}
 ) {
     val colorScheme = MaterialTheme.colorScheme
     var quickSwitcherExpanded by remember { mutableStateOf(false) }
@@ -441,6 +443,10 @@ internal fun CodeEditorTopBar(
                                 onCloseAllTabs = {
                                     onOverflowExpandedChange(false)
                                     onCloseAllTabs()
+                                },
+                                onOpenPerfLogs = {
+                                    onOverflowExpandedChange(false)
+                                    onOpenPerfLogs()
                                 },
                                 onOpenAppDrawer = {
                                     onOverflowExpandedChange(false)
@@ -966,6 +972,7 @@ private fun EditorOverflowMenu(
     onCloseTab: () -> Unit,
     onCloseOtherTabs: () -> Unit,
     onCloseAllTabs: () -> Unit,
+    onOpenPerfLogs: () -> Unit,
     onOpenAppDrawer: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -1108,6 +1115,13 @@ private fun EditorOverflowMenu(
             )
         }
 
+        HorizontalDivider()
+        DropdownMenuItem(
+            text = { Text("Performance Logs") },
+            leadingIcon = { Icon(Icons.Default.BugReport, contentDescription = null) },
+            onClick = onOpenPerfLogs
+        )
+
         if (hasAppDrawer) {
             HorizontalDivider()
             DropdownMenuItem(
@@ -1238,6 +1252,7 @@ internal fun CodeEditorSidebar(
     onToggleWordWrap: () -> Unit,
     onRun: () -> Unit,
     onAdjustFontSize: (Float) -> Unit,
+    onOpenPerfLogs: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -1731,6 +1746,13 @@ internal fun CodeEditorSidebar(
                         enabled = true,
                         selected = false,
                         onClick = onRun
+                    )
+                    EditorOptionPill(
+                        label = "Logs",
+                        icon = Icons.Default.BugReport,
+                        enabled = true,
+                        selected = false,
+                        onClick = onOpenPerfLogs
                     )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
