@@ -420,7 +420,8 @@ class VisualCodeEditorTest {
         assertEquals("alpha", crlfText.substring(crlfSegments[0].startOffset, crlfSegments[0].endOffset))
         assertFalse(crlfSegments[0].isContinuation)
         assertEquals("beta", crlfText.substring(crlfSegments[1].startOffset, crlfSegments[1].endOffset))
-        assertEquals(12..12, crlfSegments[2].startOffset..crlfSegments[2].endOffset)
+        assertEquals(13, crlfSegments[2].startOffset)
+        assertEquals(13, crlfSegments[2].endOffset)
         assertEquals(3, crlfSegments[2].oneBasedLine)
 
         val longLine = "0123456789".repeat(10) // 100 chars
