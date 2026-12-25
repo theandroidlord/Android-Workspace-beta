@@ -220,6 +220,7 @@ fun CodeEditorScreen(
     val warmTabIds = remember { mutableStateListOf<String>() }
     val openTabIds = remember(openTabs) { openTabs.mapTo(HashSet(openTabs.size)) { it.id } }
     val openTabsById = remember(openTabs) { openTabs.associateBy { it.id } }
+    var findMatchCount by remember { mutableIntStateOf(0) }
     LaunchedEffect(openTabIds, activeTabId) {
         tabScrollStates.keys.retainAll(openTabIds)
         warmTabIds.removeAll { it !in openTabIds }
@@ -247,7 +248,6 @@ fun CodeEditorScreen(
     var isFindBarOpen by rememberSaveable { mutableStateOf(false) }
     var isReplaceExpanded by rememberSaveable { mutableStateOf(false) }
     var replaceQuery by rememberSaveable { mutableStateOf("") }
-    var findMatchCount by remember { mutableIntStateOf(0) }
     var overflowExpanded by remember { mutableStateOf(false) }
 
     var showNewFileDialog by rememberSaveable { mutableStateOf(false) }
