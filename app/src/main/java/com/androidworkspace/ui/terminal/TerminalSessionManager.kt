@@ -247,6 +247,11 @@ object TerminalSessionManager {
 
                         if (useAlpineForSession) {
                             alpineManager.ensureRootfsConfigured()
+                            if (selectedEngine == com.androidworkspace.service.EngineType.COPILOT ||
+                                startupShellCommand == AlpineQuickCommand.COPILOT_LOGIN.shellCommand
+                            ) {
+                                com.androidworkspace.runtime.CopilotInstallManager.getInstance(appContext).ensureBinaryHealthy()
+                            }
                             val resolvedWorkingDir = resolvedHostDir ?: "/root"
                             val hostWorkingDir = resolvedHostDir ?: alpineManager.alpineDir.absolutePath
                             val prootBin = ProotRunner.getProotBinary(appContext).absolutePath
@@ -295,6 +300,8 @@ object TerminalSessionManager {
                                 put("LOGNAME", "root")
                                 put("PROOT_NO_SECCOMP", "1")
                                 put("PROOT_L2S_DIR", File(alpineManager.alpineDir, ".l2s").absolutePath)
+                                put("COPILOT_HOME", "/root/.copilot")
+                                put("COPILOT_AUTO_UPDATE", "false")
                                 put("AGYA_START_DIR", resolvedWorkingDir)
                             }
                             val envList = envMap.map { (k, v) -> "$k=$v" }

@@ -101,6 +101,12 @@ class CopilotStreamAdapterTest {
         val subErr = CopilotStreamAdapter.classifyCopilotFailure("403 No Copilot subscription", 1)
         assertTrue(subErr.contains("active GitHub Copilot access", ignoreCase = true))
 
+        val napiErr = CopilotStreamAdapter.classifyCopilotFailure(
+            "Node-API symbol napi_create_function has not been loaded",
+            1
+        )
+        assertTrue(napiErr.contains("Node-API", ignoreCase = true))
+
         assertEquals("Custom error", CopilotStreamAdapter.classifyCopilotFailure("  Custom error  ", 2))
         assertEquals("GitHub Copilot exited with code 7", CopilotStreamAdapter.classifyCopilotFailure("   ", 7))
     }

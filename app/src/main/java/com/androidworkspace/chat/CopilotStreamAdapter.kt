@@ -263,6 +263,9 @@ class CopilotStreamAdapter(private val context: Context) {
                     lower.contains("bad credentials") ||
                     lower.contains("401") ->
                     "GitHub Copilot sign-in required. Open AI Engines → Copilot to sign in with GitHub or add a token."
+                lower.contains("node-api symbol") ||
+                    lower.contains("has not been loaded") ->
+                    "GitHub Copilot runtime failed to resolve Node-API symbols. Reinstall Copilot from AI Engines → Copilot."
                 lower.contains("copilot subscription") ||
                     lower.contains("no copilot") ||
                     lower.contains("403") ->
@@ -304,6 +307,7 @@ class CopilotStreamAdapter(private val context: Context) {
         model: String
     ): Process {
         alpineManager.ensureRootfsConfigured()
+        copilotInstall.ensureBinaryHealthy()
         val guestExe = copilotInstall.getGuestBinaryPath()
         val cmdArgs = buildExecArgs(
             prompt = prompt,

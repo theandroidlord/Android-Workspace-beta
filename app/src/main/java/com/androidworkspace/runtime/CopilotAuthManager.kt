@@ -38,16 +38,18 @@ class CopilotAuthManager(private val context: Context) {
         if (!hasCredentials()) {
             return Result.failure(IllegalStateException("Copilot credentials were not found after saving."))
         }
-        if (!CopilotInstallManager.getInstance(context).isInstalled()) {
+        val copilotInstall = CopilotInstallManager.getInstance(context)
+        if (!copilotInstall.isInstalled()) {
             return Result.success(Unit)
         }
         return runCatching {
+            copilotInstall.ensureBinaryHealthy()
             val alpineManager = AlpineManager.getInstance(context)
             alpineManager.ensureRootfsConfigured()
             val fullCmd = ProotRunner.buildProotArgs(
                 context = context,
                 alpineDir = alpineManager.alpineDir,
-                command = listOf(CopilotInstallManager.getInstance(context).getGuestBinaryPath(), "--version"),
+                command = listOf(copilotInstall.getGuestBinaryPath(), "--version"),
                 workingDir = "/root"
             )
             val prootEnv = ProotRunner.getProotEnvironment(context, alpineManager.alpineDir)

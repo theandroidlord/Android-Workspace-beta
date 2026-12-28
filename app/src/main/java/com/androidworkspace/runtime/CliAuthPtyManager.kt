@@ -169,6 +169,9 @@ class CliAuthPtyManager(context: Context) {
                     if (!isActive || generationCounter.get() != generation) return@withLock
                     alpineManager.ensureRootfsConfigured()
                     bootstrapper.setupFilesystem().getOrThrow()
+                    if (engine == EngineType.COPILOT) {
+                        CopilotInstallManager.getInstance(appContext).ensureBinaryHealthy()
+                    }
 
                     val fullCommand = ProotRunner.buildProotArgs(
                         context = appContext,
@@ -372,6 +375,13 @@ class CliAuthPtyManager(context: Context) {
                     !it.startsWith("proot info", ignoreCase = true) &&
                     !it.startsWith("proot warning", ignoreCase = true)
             }
+        val nodeApiLine = lines.firstOrNull {
+            it.contains("Node-API symbol", ignoreCase = true) ||
+                it.contains("has not been loaded", ignoreCase = true)
+        }
+        if (nodeApiLine != null) {
+            return "GitHub Copilot runtime error ($nodeApiLine). Try reinstalling Copilot or signing in again."
+        }
         return lines.lastOrNull()?.take(180)
     }
 

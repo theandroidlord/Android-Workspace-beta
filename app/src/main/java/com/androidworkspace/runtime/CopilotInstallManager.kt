@@ -116,12 +116,32 @@ class CopilotInstallManager private constructor(private val context: Context) {
     private val logger = ChatLogger.getInstance(context)
     private val alpineManager = AlpineManager.getInstance(context)
     private val installMutex = Mutex()
+    private val repairLock = Any()
 
     private val _installState = MutableStateFlow<CopilotInstallState>(CopilotInstallState.NotInstalled)
     val installState: StateFlow<CopilotInstallState> = _installState.asStateFlow()
 
     init {
         refreshStatusSync()
+    }
+
+    /**
+     * Checks the installed standalone Copilot binary and repairs its `.gnu.hash` table
+     * in-place if it matches the corrupted upstream `copilot-linuxmusl-arm64` layout.
+     */
+    fun ensureBinaryHealthy(): Boolean = synchronized(repairLock) {
+        val bin = getHostBinaryFile()
+        if (!bin.exists() || !bin.isFile || bin.length() == 0L) return false
+        return runCatching {
+            val repaired = CopilotGnuHashRepair.repairIfNeeded(bin)
+            if (repaired) {
+                Log.i(TAG, "Repaired corrupted .gnu.hash in ${bin.absolutePath}")
+                logger.logProcess("COPILOT_INSTALL", "Repaired corrupted .gnu.hash symbol table in Copilot CLI")
+            }
+            repaired
+        }.onFailure { err ->
+            Log.w(TAG, "Failed checking/repairing Copilot binary: ${err.message}", err)
+        }.getOrDefault(false)
     }
 
     fun getGuestBinaryPath(): String {
@@ -170,6 +190,9 @@ class CopilotInstallManager private constructor(private val context: Context) {
     }
 
     suspend fun refreshStatus() = withContext(Dispatchers.IO) {
+        if (isInstalled()) {
+            ensureBinaryHealthy()
+        }
         refreshStatusSync()
     }
 
@@ -229,6 +252,17 @@ class CopilotInstallManager private constructor(private val context: Context) {
                 }
                 staged.setExecutable(true, false)
                 staged.setReadable(true, false)
+                staged.setWritable(true, true)
+
+                val repaired = runCatching { CopilotGnuHashRepair.repairIfNeeded(staged) }
+                    .onFailure { err ->
+                        Log.w(TAG, "Skipped .gnu.hash repair on staged Copilot binary: ${err.message}", err)
+                    }
+                    .getOrDefault(false)
+                if (repaired) {
+                    Log.i(TAG, "Repaired corrupted .gnu.hash in downloaded Copilot binary")
+                    logger.logProcess("COPILOT_INSTALL", "Repaired corrupted .gnu.hash symbol table in Copilot CLI")
+                }
 
                 try {
                     Files.move(
@@ -256,9 +290,21 @@ class CopilotInstallManager private constructor(private val context: Context) {
                     ProotRunner.execute(
                         context = context,
                         alpineDir = alpineManager.alpineDir,
-                        command = listOf("/usr/local/bin/copilot", "--version")
+                        command = listOf("/usr/local/bin/copilot", "--version"),
+                        extraEnv = mapOf(
+                            "COPILOT_HOME" to "/root/.copilot",
+                            "COPILOT_AUTO_UPDATE" to "false"
+                        )
                     )
                 }.getOrNull()
+                val combinedOutput = ((versionResult?.stdout ?: "") + "\n" + (versionResult?.stderr ?: ""))
+                if (combinedOutput.contains("Node-API symbol", ignoreCase = true) ||
+                    combinedOutput.contains("has not been loaded", ignoreCase = true)
+                ) {
+                    throw IllegalStateException(
+                        "Copilot CLI binary failed Node-API symbol verification. Try reinstalling."
+                    )
+                }
                 val resolvedVersion = versionResult
                     ?.takeIf { it.exitCode == 0 }
                     ?.stdout
