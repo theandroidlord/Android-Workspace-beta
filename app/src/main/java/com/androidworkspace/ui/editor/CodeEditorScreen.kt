@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -691,6 +692,20 @@ fun CodeEditorScreen(
                                             }
                                         },
                                         onGoToLineClick = { showGoToLineDialog = true },
+                                        onUndo = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            viewModel.undoActiveTab()
+                                        },
+                                        onRedo = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            viewModel.redoActiveTab()
+                                        },
+                                        onToggleWordWrap = {
+                                            viewModel.toggleActiveTabWordWrap()
+                                        },
+                                        onOpenFind = {
+                                            isFindBarOpen = true
+                                        },
                                         onOpenExternally = {
                                             FileOpener.openFile(
                                                 context,
@@ -1037,7 +1052,18 @@ private fun EditorTabStrip(
                         animationSpec = AgyMotion.effectsFastSpec(reducedMotion),
                         label = "tabFg"
                     )
-                    val shape = if (isSelected) TAB_SELECTED_SHAPE else TAB_UNSELECTED_SHAPE
+                    val tabCornerRadius by animateDpAsState(
+                        targetValue = if (isSelected) 16.dp else 10.dp,
+                        animationSpec = AgyMotion.spatialFastSpec(reducedMotion),
+                        label = "tabCorner"
+                    )
+                    val shape = if (isSelected && tabCornerRadius == 16.dp) {
+                        TAB_SELECTED_SHAPE
+                    } else if (!isSelected && tabCornerRadius == 10.dp) {
+                        TAB_UNSELECTED_SHAPE
+                    } else {
+                        RoundedCornerShape(tabCornerRadius)
+                    }
                     val ext = tab.fileItem.extension.ifBlank {
                         tab.fileItem.name.substringAfterLast('.', "")
                     }
@@ -1229,6 +1255,10 @@ private fun ActiveTabCanvas(
     onValueChange: (TextFieldValue) -> Unit,
     onFindMatchesCountChanged: (Int) -> Unit,
     onGoToLineClick: () -> Unit,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    onToggleWordWrap: () -> Unit,
+    onOpenFind: () -> Unit,
     onOpenExternally: () -> Unit,
     onShareFile: () -> Unit,
     onCloseTab: () -> Unit,
@@ -1427,6 +1457,12 @@ private fun ActiveTabCanvas(
                     onFindMatchesCountChanged = onFindMatchesCountChanged,
                     fontSizeSp = fontSizeSp,
                     onGoToLineClick = onGoToLineClick,
+                    canUndo = tab.canUndoSnapshot || tab.canUndo,
+                    canRedo = tab.canRedoSnapshot || tab.canRedo,
+                    onUndo = onUndo,
+                    onRedo = onRedo,
+                    onToggleWordWrap = onToggleWordWrap,
+                    onOpenFind = onOpenFind,
                     sharedLineCache = sharedLineCache,
                     verticalScrollState = verticalScrollState,
                     horizontalScrollState = horizontalScrollState,
@@ -1459,6 +1495,12 @@ private fun ActiveEditorSurface(
     onFindMatchesCountChanged: (Int) -> Unit,
     fontSizeSp: Float,
     onGoToLineClick: () -> Unit,
+    canUndo: Boolean,
+    canRedo: Boolean,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    onToggleWordWrap: () -> Unit,
+    onOpenFind: () -> Unit,
     sharedLineCache: MutableMap<String, AnnotatedString>,
     verticalScrollState: ScrollState,
     horizontalScrollState: ScrollState,
@@ -1509,6 +1551,12 @@ private fun ActiveEditorSurface(
         perfLogger = perfLogger,
         debugFileLabel = debugFileLabel,
         lazyListState = lazyListState,
+        canUndo = canUndo,
+        canRedo = canRedo,
+        onUndo = onUndo,
+        onRedo = onRedo,
+        onToggleWordWrap = onToggleWordWrap,
+        onOpenFind = onOpenFind,
         modifier = modifier
     )
 }

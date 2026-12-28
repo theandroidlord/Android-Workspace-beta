@@ -65,6 +65,19 @@ class VisualCodeEditorTest {
     }
 
     @Test
+    fun smartPairOrInsert_wrapsSelectedTextInsidePairedDelimiters() {
+        val forward = TextFieldValue("hello world", TextRange(6, 11))
+        val wrappedForward = CodeEditorTextOps.smartPairOrInsert(forward, "\"\"")
+        assertEquals("hello \"world\"", wrappedForward.text)
+        assertEquals(TextRange(7, 12), wrappedForward.selection)
+
+        val reversed = TextFieldValue("val x = foo", TextRange(11, 8))
+        val wrappedReversed = CodeEditorTextOps.smartPairOrInsert(reversed, "()")
+        assertEquals("val x = (foo)", wrappedReversed.text)
+        assertEquals(TextRange(9, 12), wrappedReversed.selection)
+    }
+
+    @Test
     fun smartPairOrInsert_tabInsertsTwoSpacesAndOtherTokensInsertVerbatim() {
         val base = TextFieldValue("line", TextRange(0))
         val tabbed = CodeEditorTextOps.smartPairOrInsert(base, "Tab")

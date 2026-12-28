@@ -32,9 +32,16 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Redo
+import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -164,15 +171,37 @@ object CodeEditorTextOps {
     }
 
     /**
-     * Inserts paired delimiters (`{}`, `()`, `[]`, `""`, `''`, `<>`) with the caret centered inside,
-     * inserts two spaces for `"Tab"`, or inserts [token] verbatim otherwise.
+     * Inserts paired delimiters (`{}`, `()`, `[]`, `""`, `''`, `<>`) with the caret centered inside
+     * (or wrapping the active selection when non-collapsed), inserts two spaces for `"Tab"`, or
+     * inserts [token] verbatim otherwise.
      */
     fun smartPairOrInsert(
         value: TextFieldValue,
         token: String
     ): TextFieldValue = when (token) {
         "Tab" -> insertTextAtCursor(value, "  ")
-        in PAIR_TOKENS -> insertTextAtCursor(value, token, cursorOffsetFromEnd = 1)
+        in PAIR_TOKENS -> {
+            val text = value.text
+            val start = minOf(value.selection.start, value.selection.end).coerceIn(0, text.length)
+            val end = maxOf(value.selection.start, value.selection.end).coerceIn(0, text.length)
+            if (start < end) {
+                val open = token.substring(0, 1)
+                val close = token.substring(1, 2)
+                val wrapped = buildString(text.length + 2) {
+                    append(text, 0, start)
+                    append(open)
+                    append(text, start, end)
+                    append(close)
+                    append(text, end, text.length)
+                }
+                TextFieldValue(
+                    text = wrapped,
+                    selection = TextRange(start + 1, end + 1)
+                )
+            } else {
+                insertTextAtCursor(value, token, cursorOffsetFromEnd = 1)
+            }
+        }
         else -> insertTextAtCursor(value, token)
     }
 
@@ -687,7 +716,13 @@ fun VisualCodeEditor(
     horizontalScrollState: ScrollState = rememberScrollState(),
     perfLogger: EditorPerfLogger? = null,
     debugFileLabel: String = "",
-    lazyListState: LazyListState = rememberLazyListState()
+    lazyListState: LazyListState = rememberLazyListState(),
+    canUndo: Boolean = false,
+    canRedo: Boolean = false,
+    onUndo: (() -> Unit)? = null,
+    onRedo: (() -> Unit)? = null,
+    onToggleWordWrap: (() -> Unit)? = null,
+    onOpenFind: (() -> Unit)? = null
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val reducedMotion = LocalReducedMotion.current
@@ -1259,63 +1294,166 @@ fun VisualCodeEditor(
                 totalLines = logicalLineStarts.size,
                 extension = extension,
                 wordWrap = wordWrap,
-                onGoToLineClick = onGoToLineClick
+                onGoToLineClick = onGoToLineClick,
+                onToggleWordWrap = onToggleWordWrap,
+                onOpenFind = onOpenFind
             )
         }
 
-        HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.35f))
-
-        // Floating M3E Symbol Pill Bar docked at bottom above IME
+        // Floating M3E Action & Symbol Pill Dock above IME
         val symbolBarScrollState = rememberScrollState()
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(colorScheme.surfaceContainerLowest)
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .padding(horizontal = 10.dp, vertical = 7.dp),
             contentAlignment = Alignment.Center
         ) {
             Surface(
                 shape = SYMBOL_PILL_BAR_SHAPE,
                 color = colorScheme.surfaceContainerHigh,
                 tonalElevation = 3.dp,
-                shadowElevation = 4.dp,
-                border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                shadowElevation = 2.dp,
+                border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.38f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(symbolBarScrollState)
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(horizontal = 6.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    SYMBOL_BAR_TOKENS.forEach { token ->
-                        val onTap = remember(token, focusRequester, haptics, useVirtualizedRenderer) {
-                            {
-                                try {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                } catch (_: Exception) {
-                                }
-                                val inserted = CodeEditorTextOps.smartPairOrInsert(latestSafeValue, token)
-                                latestOnValueChange(inserted)
-                                if (useVirtualizedRenderer) {
-                                    pendingFollowCursor = true
-                                } else {
-                                    focusRequester.requestFocus()
-                                }
+                    if (onUndo != null || onRedo != null) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (onUndo != null) {
+                                DockIconPill(
+                                    icon = Icons.AutoMirrored.Rounded.Undo,
+                                    contentDescription = "Undo",
+                                    enabled = enabled && canUndo,
+                                    reducedMotion = reducedMotion,
+                                    onClick = {
+                                        try {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        } catch (_: Exception) {
+                                        }
+                                        onUndo()
+                                    }
+                                )
+                            }
+                            if (onRedo != null) {
+                                DockIconPill(
+                                    icon = Icons.AutoMirrored.Rounded.Redo,
+                                    contentDescription = "Redo",
+                                    enabled = enabled && canRedo,
+                                    reducedMotion = reducedMotion,
+                                    onClick = {
+                                        try {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        } catch (_: Exception) {
+                                        }
+                                        onRedo()
+                                    }
+                                )
                             }
                         }
-                        SymbolPillKey(
-                            token = token,
-                            enabled = enabled,
-                            reducedMotion = reducedMotion,
-                            onTap = onTap
+                        VerticalDivider(
+                            modifier = Modifier.height(22.dp),
+                            color = colorScheme.outlineVariant.copy(alpha = 0.5f)
                         )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(symbolBarScrollState),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SYMBOL_BAR_TOKENS.forEach { token ->
+                            val onTap = remember(token, focusRequester, haptics, useVirtualizedRenderer) {
+                                {
+                                    try {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    } catch (_: Exception) {
+                                    }
+                                    val inserted = CodeEditorTextOps.smartPairOrInsert(latestSafeValue, token)
+                                    latestOnValueChange(inserted)
+                                    if (useVirtualizedRenderer) {
+                                        pendingFollowCursor = true
+                                    } else {
+                                        focusRequester.requestFocus()
+                                    }
+                                }
+                            }
+                            SymbolPillKey(
+                                token = token,
+                                enabled = enabled,
+                                reducedMotion = reducedMotion,
+                                onTap = onTap
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DockIconPill(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    enabled: Boolean,
+    reducedMotion: Boolean,
+    onClick: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed && enabled && !reducedMotion) 0.88f else 1f,
+        animationSpec = AgyMotion.spatialFast(),
+        label = "dockIconScale"
+    )
+    val bg = when {
+        !enabled -> colorScheme.surfaceContainerHigh
+        isPressed -> colorScheme.primaryContainer
+        else -> colorScheme.surfaceContainerHighest
+    }
+    val fg = when {
+        !enabled -> colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+        isPressed -> colorScheme.onPrimaryContainer
+        else -> colorScheme.onSurface
+    }
+    Box(
+        modifier = Modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .size(36.dp)
+            .clip(CircleShape)
+            .background(bg, CircleShape)
+            .semantics { this.contentDescription = contentDescription }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = fg,
+            modifier = Modifier.size(18.dp)
+        )
     }
 }
 
@@ -1327,7 +1465,9 @@ private fun EditorStatusStrip(
     totalLines: Int,
     extension: String,
     wordWrap: Boolean,
-    onGoToLineClick: (() -> Unit)?
+    onGoToLineClick: (() -> Unit)?,
+    onToggleWordWrap: (() -> Unit)? = null,
+    onOpenFind: (() -> Unit)? = null
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val normalizedExt = remember(extension) {
@@ -1337,7 +1477,7 @@ private fun EditorStatusStrip(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(28.dp)
+            .height(32.dp)
             .background(colorScheme.surfaceContainerLow)
             .padding(horizontal = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1348,8 +1488,8 @@ private fun EditorStatusStrip(
             verticalAlignment = Alignment.CenterVertically
         ) {
             val lineColModifier = Modifier
-                .clip(STATUS_PILL_SHAPE)
-                .background(colorScheme.surfaceContainerHigh, STATUS_PILL_SHAPE)
+                .clip(CircleShape)
+                .background(colorScheme.surfaceContainerHigh, CircleShape)
                 .let { base ->
                     if (onGoToLineClick != null) {
                         base.clickable(role = Role.Button, onClick = onGoToLineClick)
@@ -1357,7 +1497,7 @@ private fun EditorStatusStrip(
                         base
                     }
                 }
-                .padding(horizontal = 7.dp, vertical = 2.dp)
+                .padding(horizontal = 8.dp, vertical = 3.dp)
 
             Text(
                 text = "Ln $activeLine, Col $activeColumn",
@@ -1370,21 +1510,44 @@ private fun EditorStatusStrip(
 
             if (selectedChars > 0) {
                 Text(
-                    text = "($selectedChars sel)",
+                    text = "$selectedChars sel",
                     style = MaterialTheme.typography.labelSmall,
                     fontFamily = MonospaceFontFamily,
-                    color = colorScheme.primary,
-                    maxLines = 1
+                    fontWeight = FontWeight.Medium,
+                    color = colorScheme.onPrimaryContainer,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .background(colorScheme.primaryContainer.copy(alpha = 0.7f), CircleShape)
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
                 )
             }
         }
 
         Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (onOpenFind != null) {
+                Box(
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(colorScheme.surfaceContainerHigh, CircleShape)
+                        .clickable(role = Role.Button, onClick = onOpenFind)
+                        .semantics { contentDescription = "Find in file" },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
+
             Text(
-                text = "$totalLines lines",
+                text = "$totalLines ln",
                 style = MaterialTheme.typography.labelSmall,
                 fontFamily = MonospaceFontFamily,
                 color = colorScheme.onSurfaceVariant,
@@ -1394,11 +1557,24 @@ private fun EditorStatusStrip(
             Text(
                 text = if (wordWrap) "Wrap" else "Scroll",
                 style = MaterialTheme.typography.labelSmall,
-                color = colorScheme.onSecondaryContainer,
+                fontWeight = FontWeight.Medium,
+                color = if (wordWrap) colorScheme.onSecondaryContainer else colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 modifier = Modifier
-                    .background(colorScheme.secondaryContainer.copy(alpha = 0.65f), STATUS_PILL_SHAPE)
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (wordWrap) colorScheme.secondaryContainer.copy(alpha = 0.75f)
+                        else colorScheme.surfaceContainerHigh,
+                        CircleShape
+                    )
+                    .let { base ->
+                        if (onToggleWordWrap != null) {
+                            base.clickable(role = Role.Button, onClick = onToggleWordWrap)
+                        } else {
+                            base
+                        }
+                    }
+                    .padding(horizontal = 7.dp, vertical = 2.dp)
             )
 
             if (normalizedExt.isNotEmpty()) {
@@ -1409,8 +1585,8 @@ private fun EditorStatusStrip(
                     color = colorScheme.onPrimaryContainer,
                     maxLines = 1,
                     modifier = Modifier
-                        .background(colorScheme.primaryContainer.copy(alpha = 0.7f), STATUS_PILL_SHAPE)
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .background(colorScheme.primaryContainer.copy(alpha = 0.75f), CircleShape)
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
                 )
             }
         }

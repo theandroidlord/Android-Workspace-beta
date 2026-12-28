@@ -152,14 +152,14 @@ import kotlin.math.log10
 import kotlin.math.pow
 
 private val COMPACT_DRAWER_SHAPE = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp)
-private val FILE_SEAT_SHAPE = RoundedCornerShape(10.dp)
-private val TITLE_PILL_SHAPE = RoundedCornerShape(14.dp)
+private val FILE_SEAT_SHAPE = RoundedCornerShape(12.dp)
+private val TITLE_PILL_SHAPE = RoundedCornerShape(16.dp)
 private val BADGE_RO_SHAPE = RoundedCornerShape(6.dp)
-private val SAVE_BTN_SHAPE = RoundedCornerShape(12.dp)
-private val TOOLBAR_ICON_SHAPE = RoundedCornerShape(12.dp)
-private val OPEN_TAB_ROW_SHAPE = RoundedCornerShape(12.dp)
-private val EDITOR_OPTION_PILL_SHAPE = RoundedCornerShape(12.dp)
-private val BREADCRUMB_SEG_SHAPE = RoundedCornerShape(8.dp)
+private val SAVE_BTN_SHAPE = RoundedCornerShape(14.dp)
+private val TOOLBAR_ICON_SHAPE = RoundedCornerShape(14.dp)
+private val OPEN_TAB_ROW_SHAPE = RoundedCornerShape(14.dp)
+private val EDITOR_OPTION_PILL_SHAPE = RoundedCornerShape(14.dp)
+private val BREADCRUMB_SEG_SHAPE = RoundedCornerShape(10.dp)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -305,14 +305,14 @@ internal fun CodeEditorTopBar(
                 actions = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        modifier = Modifier.padding(end = 4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(end = 6.dp)
                     ) {
                         if (activeTab == null) {
                             IconButton(
                                 onClick = onToggleExplorer,
                                 modifier = Modifier
-                                    .size(38.dp)
+                                    .size(40.dp)
                                     .semantics {
                                         role = Role.Button
                                         contentDescription = if (isExplorerOpen) {
@@ -335,28 +335,6 @@ internal fun CodeEditorTopBar(
                             }
                         }
                         if (isActiveTabEditable && activeTab != null) {
-                            IconButton(
-                                onClick = onUndo,
-                                enabled = canUndo,
-                                modifier = Modifier.size(38.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.Undo,
-                                    contentDescription = "Undo",
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            IconButton(
-                                onClick = onRedo,
-                                enabled = canRedo,
-                                modifier = Modifier.size(38.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.Redo,
-                                    contentDescription = "Redo",
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
                             SaveStatusButton(
                                 isDirty = activeTab.isDirty,
                                 isSaving = activeTab.isSaving,
@@ -367,7 +345,6 @@ internal fun CodeEditorTopBar(
                         }
 
                         if (showRunPill) {
-                            Spacer(Modifier.width(2.dp))
                             RunPreviewPill(
                                 serverStatus = webPreviewStatus,
                                 reducedMotion = reducedMotion,
@@ -379,7 +356,7 @@ internal fun CodeEditorTopBar(
                         Box {
                             IconButton(
                                 onClick = { onOverflowExpandedChange(true) },
-                                modifier = Modifier.size(38.dp)
+                                modifier = Modifier.size(40.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.MoreVert,
@@ -815,7 +792,7 @@ private fun SaveStatusButton(
         color = containerColor,
         contentColor = contentColor,
         modifier = Modifier
-            .size(36.dp)
+            .size(40.dp)
             .semantics {
                 role = Role.Button
                 contentDescription = when {
