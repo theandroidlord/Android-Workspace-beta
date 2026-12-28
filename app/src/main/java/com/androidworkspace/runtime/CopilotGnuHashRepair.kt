@@ -50,6 +50,114 @@ internal object CopilotGnuHashRepair {
         }
     }
 
+    /**
+     * Produces a concise read-only ELF and `.gnu.hash` diagnostic summary for [binaryFile].
+     */
+    fun inspectElfSummary(binaryFile: File): String {
+        if (!binaryFile.exists() || !binaryFile.isFile) {
+            return "file=${binaryFile.absolutePath} (missing)"
+        }
+        val fileLength = binaryFile.length()
+        if (fileLength < ELF64_HEADER_SIZE) {
+            return "file=${binaryFile.absolutePath} size=$fileLength (too small for ELF64)"
+        }
+        return runCatching {
+            RandomAccessFile(binaryFile, "r").use { raf ->
+                val ehdrBytes = ByteArray(ELF64_HEADER_SIZE)
+                raf.seek(0L)
+                raf.readFully(ehdrBytes)
+                if (ehdrBytes[0] != 0x7F.toByte() ||
+                    ehdrBytes[1] != 'E'.code.toByte() ||
+                    ehdrBytes[2] != 'L'.code.toByte() ||
+                    ehdrBytes[3] != 'F'.code.toByte()
+                ) {
+                    return@use "size=$fileLength (non-ELF)"
+                }
+                val ehdr = ByteBuffer.wrap(ehdrBytes).order(ByteOrder.LITTLE_ENDIAN)
+                val eType = ehdr.getShort(16).toInt() and 0xFFFF
+                val eMachine = ehdr.getShort(18).toInt() and 0xFFFF
+                val ePhoff = ehdr.getLong(32)
+                val eShoff = ehdr.getLong(40)
+                val ePhentsize = ehdr.getShort(54).toInt() and 0xFFFF
+                val ePhnum = ehdr.getShort(56).toInt() and 0xFFFF
+                val eShentsize = ehdr.getShort(58).toInt() and 0xFFFF
+                val eShnum = ehdr.getShort(60).toInt() and 0xFFFF
+
+                var interpPath = "(none)"
+                var ptPhdrFileSz = -1L
+                val loadSegments = mutableListOf<String>()
+                if (ePhoff > 0L && ePhentsize == 56 && ePhnum in 1..128 && ePhoff + ePhnum.toLong() * 56L <= fileLength) {
+                    val phBytes = ByteArray(ePhnum * 56)
+                    raf.seek(ePhoff)
+                    raf.readFully(phBytes)
+                    val phBuf = ByteBuffer.wrap(phBytes).order(ByteOrder.LITTLE_ENDIAN)
+                    for (i in 0 until ePhnum) {
+                        val base = i * 56
+                        val pType = phBuf.getInt(base)
+                        val pOffset = phBuf.getLong(base + 8)
+                        val pVaddr = phBuf.getLong(base + 16)
+                        val pFileSz = phBuf.getLong(base + 32)
+                        val pMemSz = phBuf.getLong(base + 40)
+                        val pAlign = phBuf.getLong(base + 48)
+                        when (pType) {
+                            1 -> loadSegments.add("0x${pVaddr.toString(16)}+0x${pMemSz.toString(16)}(align=0x${pAlign.toString(16)})")
+                            3 -> if (pOffset >= 0 && pFileSz in 1..256 && pOffset + pFileSz <= fileLength) {
+                                val ib = ByteArray(pFileSz.toInt())
+                                raf.seek(pOffset)
+                                raf.readFully(ib)
+                                interpPath = String(ib, Charsets.UTF_8).trimEnd('\u0000')
+                            }
+                            6 -> ptPhdrFileSz = pFileSz
+                        }
+                    }
+                }
+
+                var gnuHashSummary = "gnuHash=missing"
+                if (eShoff > 0L && eShentsize == ELF64_SHDR_SIZE && eShnum in 1..MAX_SECTIONS && eShoff + eShnum.toLong() * ELF64_SHDR_SIZE <= fileLength) {
+                    val shBytes = ByteArray(eShnum * ELF64_SHDR_SIZE)
+                    raf.seek(eShoff)
+                    raf.readFully(shBytes)
+                    val shBuf = ByteBuffer.wrap(shBytes).order(ByteOrder.LITTLE_ENDIAN)
+                    for (i in 0 until eShnum) {
+                        val base = i * ELF64_SHDR_SIZE
+                        if (shBuf.getInt(base + 4) == SHT_GNU_HASH) {
+                            val hOff = shBuf.getLong(base + 24)
+                            val hSz = shBuf.getLong(base + 32)
+                            val link = shBuf.getInt(base + 40)
+                            if (hOff >= 0L && hSz >= 16L && hOff + 16L <= fileLength && link in 0 until eShnum) {
+                                val hhBytes = ByteArray(16)
+                                raf.seek(hOff)
+                                raf.readFully(hhBytes)
+                                val hh = ByteBuffer.wrap(hhBytes).order(ByteOrder.LITTLE_ENDIAN)
+                                val nb = hh.getInt(0).toUInt()
+                                val so = hh.getInt(4).toUInt()
+                                val bs = hh.getInt(8).toUInt()
+                                val bsh = hh.getInt(12).toUInt()
+                                val dynsymSz = shBuf.getLong(link * ELF64_SHDR_SIZE + 32)
+                                val nChains = (dynsymSz / ELF64_SYM_SIZE.toLong()) - so.toLong()
+                                val implied = (hSz - 16L - nb.toLong() * 4L - nChains * 4L) / 8L
+                                val checkWords = minOf(bs.toLong(), 64L).toInt().coerceAtLeast(0)
+                                val bloomSample = ByteArray(checkWords * 8)
+                                if (bloomSample.isNotEmpty() && hOff + 16L + bloomSample.size <= fileLength) {
+                                    raf.seek(hOff + 16L)
+                                    raf.readFully(bloomSample)
+                                }
+                                val bloomZero = bloomSample.all { it.toInt() == 0 }
+                                val status = if (bloomZero && implied > bs.toLong()) "CORRUPT" else if (!bloomZero) "REPAIRED_OR_HEALTHY" else "UNKNOWN"
+                                gnuHashSummary = "gnuHash=$status(nbuckets=$nb, symoff=$so, bloomHdr=$bs, impliedBloom=$implied, shift=$bsh)"
+                            }
+                            break
+                        }
+                    }
+                }
+
+                "size=$fileLength, exec=${binaryFile.canExecute()}, eType=$eType, eMachine=0x${eMachine.toString(16)}, interp=$interpPath, ptPhdrSz=$ptPhdrFileSz, loads=[${loadSegments.joinToString(", ")}], $gnuHashSummary"
+            }
+        }.getOrElse { err ->
+            "size=$fileLength, elfInspectError=${err.message}"
+        }
+    }
+
     internal fun gnuHash(bytes: ByteArray, start: Int, end: Int): UInt {
         var h = 5381u
         var i = start

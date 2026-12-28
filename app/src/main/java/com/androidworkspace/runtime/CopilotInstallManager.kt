@@ -322,6 +322,13 @@ class CopilotInstallManager private constructor(private val context: Context) {
                     )
                 }
                 if (versionResult == null || versionResult.exitCode != 0) {
+                    CopilotDiagnostics.logCrashDiagnostics(
+                        context = context,
+                        trigger = "CopilotInstallManager.install",
+                        exitCode = versionResult?.exitCode,
+                        extraContext = combinedOutput.trim().take(400),
+                        force = true
+                    )
                     val detail = combinedOutput.trim().ifEmpty { "exit code ${versionResult?.exitCode ?: -1}" }
                     throw IllegalStateException(
                         "Copilot CLI binary crashed during verification ($detail)."

@@ -61,11 +61,12 @@ class ChatLogger private constructor(private val context: Context) {
          */
         fun sanitizeLogText(text: String): String {
             var s = text
-            s = s.replace(Regex("""\b(?:code|access_token|refresh_token|id_token|api_key|apikey|client_secret|secret|password)=[a-zA-Z0-9_\-\.\/+=]+""", RegexOption.IGNORE_CASE)) { m ->
+            s = s.replace(Regex("""\b(?:access_token|refresh_token|id_token|api_key|apikey|client_secret|secret|password)=[a-zA-Z0-9_\-\.\/+=]+""", RegexOption.IGNORE_CASE)) { m ->
                 val eq = m.value.indexOf('=')
                 "${m.value.substring(0, eq + 1)}[REDACTED]"
             }
-            s = s.replace(Regex("""(?:Bearer|Basic|Token)\s+[a-zA-Z0-9_\-\.+\/=]+""", RegexOption.IGNORE_CASE)) { m ->
+            s = s.replace(Regex("""(?<=[?&])code=[a-zA-Z0-9_\-\.\/+=]+""", RegexOption.IGNORE_CASE), "code=[REDACTED]")
+            s = s.replace(Regex("""(?:Bearer|Basic)\s+[a-zA-Z0-9_\-\.+\/=]+|\bToken\s+(?=[a-zA-Z0-9_\-\.+\/=]*[0-9_\-\.+\/=])[a-zA-Z0-9_\-\.+\/=]{8,}""", RegexOption.IGNORE_CASE)) { m ->
                 val scheme = m.value.substringBefore(' ')
                 "$scheme [REDACTED]"
             }

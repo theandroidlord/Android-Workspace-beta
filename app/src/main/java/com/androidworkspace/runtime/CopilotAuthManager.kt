@@ -156,6 +156,18 @@ class CopilotAuthManager(private val context: Context) {
                     "output:\n$captured",
                     LogLevel.ERROR
                 )
+                runCatching {
+                    kotlinx.coroutines.runBlocking {
+                        kotlinx.coroutines.withTimeoutOrNull(20_000L) {
+                            CopilotDiagnostics.logCrashDiagnostics(
+                                context = context,
+                                trigger = "CopilotAuthManager.verifySavedCredentials.timeout",
+                                exitCode = -1,
+                                extraContext = captured
+                            )
+                        }
+                    }
+                }
                 error("Timed out verifying GitHub Copilot CLI")
             }
             runCatching { readerThread.join(1000L) }
@@ -168,6 +180,18 @@ class CopilotAuthManager(private val context: Context) {
                     "output:\n$captured",
                     LogLevel.ERROR
                 )
+                runCatching {
+                    kotlinx.coroutines.runBlocking {
+                        kotlinx.coroutines.withTimeoutOrNull(20_000L) {
+                            CopilotDiagnostics.logCrashDiagnostics(
+                                context = context,
+                                trigger = "CopilotAuthManager.verifySavedCredentials",
+                                exitCode = exitCode,
+                                extraContext = captured
+                            )
+                        }
+                    }
+                }
                 error("GitHub Copilot verification failed (exit $exitCode)")
             }
             logger.logCopilot(

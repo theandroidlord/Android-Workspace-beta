@@ -490,6 +490,19 @@ class CopilotStreamAdapter(private val context: Context) {
             if (!isManualStop && (errorMessage != null || (exitCode != 0 && accumulatedText.isEmpty()))) {
                 val raw = errorMessage ?: stderrText
                 val friendly = classifyCopilotFailure(raw, exitCode)
+                logger.logCopilot(
+                    "Copilot turn failed (exit=$exitCode): $friendly",
+                    "rawError=${raw.ifBlank { "(none)" }}\nstderr=${stderrText.ifBlank { "(empty)" }}",
+                    LogLevel.ERROR
+                )
+                if (exitCode != 0) {
+                    com.androidworkspace.runtime.CopilotDiagnostics.logCrashDiagnostics(
+                        context = appContext,
+                        trigger = "CopilotStreamAdapter.executeTurn",
+                        exitCode = exitCode,
+                        extraContext = raw.ifBlank { stderrText }.take(400)
+                    )
+                }
                 CopilotTurnResult(
                     sessionId = resolvedSessionId,
                     finalResponse = accumulatedText.toString(),
@@ -498,6 +511,10 @@ class CopilotStreamAdapter(private val context: Context) {
                     errorMessage = friendly
                 )
             } else {
+                logger.logCopilot(
+                    "Copilot turn finished (exit=$exitCode, manualStop=$isManualStop)",
+                    "responseLen=${accumulatedText.length}, sessionId=${resolvedSessionId ?: "none"}"
+                )
                 CopilotTurnResult(
                     sessionId = resolvedSessionId,
                     finalResponse = accumulatedText.toString(),

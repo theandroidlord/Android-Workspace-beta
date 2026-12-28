@@ -270,10 +270,22 @@ class CliAuthPtyManager(context: Context) {
                             if (succeeded) {
                                 _phase.value = CliAuthPhase.Completed("${engine.displayName} signed in successfully.")
                             } else if (_phase.value !is CliAuthPhase.Completed) {
+                                watcherJob?.cancel()
+                                watcherJob = null
                                 val tail = extractLastMeaningfulLine()
                                 _phase.value = CliAuthPhase.Error(
                                     tail ?: "Sign-in exited (code $code) before credentials were saved. Try again or use Terminal login."
                                 )
+                                if (engine == EngineType.COPILOT) {
+                                    kotlinx.coroutines.CoroutineScope(Dispatchers.IO + kotlinx.coroutines.SupervisorJob()).launch {
+                                        CopilotDiagnostics.logCrashDiagnostics(
+                                            context = appContext,
+                                            trigger = "CliAuthPtyManager.onExit",
+                                            exitCode = code,
+                                            extraContext = outputTail
+                                        )
+                                    }
+                                }
                             }
                         }
                     )
