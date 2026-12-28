@@ -31,7 +31,6 @@ class FlickerFreeTerminalView(context: Context) : FrameLayout(context) {
         isHorizontalScrollBarEnabled = false
         setBackgroundColor(TERMINAL_BG_INT)
         setLayerType(View.LAYER_TYPE_NONE, null)
-        setTypeface(Typeface.MONOSPACE)
     }
 
     val currentSession: TerminalSession?
@@ -42,6 +41,7 @@ class FlickerFreeTerminalView(context: Context) : FrameLayout(context) {
     private var lastAppliedWidth = -1
     private var lastAppliedHeight = -1
     private var pendingResizeRunnable: Runnable? = null
+    private var typefaceApplied = false
 
     private val frameUpdateRunnable = Runnable {
         frameUpdatePending.set(false)
@@ -60,6 +60,12 @@ class FlickerFreeTerminalView(context: Context) : FrameLayout(context) {
 
     fun setTextSize(textSizePx: Int) {
         terminalView.setTextSize(textSizePx)
+        // Termux TerminalView.setTypeface dereferences mRenderer.mTextSize, which is null
+        // until setTextSize() initializes mRenderer.
+        if (!typefaceApplied) {
+            typefaceApplied = true
+            terminalView.setTypeface(Typeface.MONOSPACE)
+        }
     }
 
     fun setTerminalViewClient(client: TerminalViewClient) {
