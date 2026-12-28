@@ -226,7 +226,7 @@ object CopilotDiagnostics {
         logger.logCopilot("[Diag] ~/.copilot disk artifacts & internal logs", sb.toString().trim(), LogLevel.INFO)
     }
 
-    private fun formatCombinedOutput(res: ProotRunner.CommandResult, maxLines: Int): String {
+    private fun formatCombinedOutput(res: CommandResult, maxLines: Int): String {
         val combined = buildString {
             if (res.stdout.isNotBlank()) appendLine(res.stdout.trim())
             if (res.stderr.isNotBlank()) {
