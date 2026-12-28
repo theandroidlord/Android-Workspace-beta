@@ -457,14 +457,21 @@ class CliAuthPtyManager(context: Context) {
 
     private fun extractLastMeaningfulLine(): String? {
         val raw = synchronized(bufferLock) { outputBuffer.toString() }
-        val lines = cleanAnsi(raw)
+        val allLines = cleanAnsi(raw)
             .lines()
             .map { it.trim() }
-            .filter {
-                it.isNotBlank() &&
-                    !it.startsWith("proot info", ignoreCase = true) &&
-                    !it.startsWith("proot warning", ignoreCase = true)
-            }
+            .filter { it.isNotBlank() }
+        val segfaultLine = allLines.firstOrNull {
+            it.contains("terminated with signal 11", ignoreCase = true) ||
+                it.contains("segmentation fault", ignoreCase = true)
+        }
+        if (segfaultLine != null) {
+            return "${activeEngine.displayName} CLI crashed with a segmentation fault (signal 11) under PRoot. Use a GitHub PAT token below or check Copilot logs."
+        }
+        val lines = allLines.filter {
+            !it.startsWith("proot info", ignoreCase = true) &&
+                !it.startsWith("proot warning", ignoreCase = true)
+        }
         val nodeApiLine = lines.firstOrNull {
             it.contains("Node-API symbol", ignoreCase = true) ||
                 it.contains("has not been loaded", ignoreCase = true)

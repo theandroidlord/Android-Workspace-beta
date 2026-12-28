@@ -5,6 +5,7 @@ import android.util.Log
 import com.androidworkspace.service.AppSettings
 import com.androidworkspace.service.ChatLogger
 import com.androidworkspace.service.EngineType
+import com.androidworkspace.service.LogLevel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -220,7 +221,17 @@ class CopilotInstallManager private constructor(private val context: Context) {
                     totalBytes = 0L,
                     phaseLabel = "Checking latest GitHub Copilot CLI release..."
                 )
-                runCatching { alpineManager.installPackages("libstdc++", "ca-certificates", "libgcc") }
+                runCatching {
+                    alpineManager.installPackages(
+                        "libstdc++",
+                        "ca-certificates",
+                        "libgcc",
+                        "libssl3",
+                        "libcrypto3",
+                        "gcompat",
+                        "libucontext"
+                    )
+                }
 
                 val spec = resolveLatestReleaseAsset()
                 val archive = File(context.cacheDir, "copilot_download_${System.currentTimeMillis()}.tar.gz")
@@ -298,6 +309,11 @@ class CopilotInstallManager private constructor(private val context: Context) {
                     )
                 }.getOrNull()
                 val combinedOutput = ((versionResult?.stdout ?: "") + "\n" + (versionResult?.stderr ?: ""))
+                logger.logCopilot(
+                    "Install verification: copilot --version exited with code=${versionResult?.exitCode}",
+                    "binarySize=${hostBinary.length()}, gnuHashRepaired=$repaired, stdout=${versionResult?.stdout?.trim().orEmpty().ifEmpty { "(empty)" }}, stderr=${versionResult?.stderr?.trim().orEmpty().ifEmpty { "(empty)" }}",
+                    if (versionResult?.exitCode == 0) LogLevel.INFO else LogLevel.ERROR
+                )
                 if (combinedOutput.contains("Node-API symbol", ignoreCase = true) ||
                     combinedOutput.contains("has not been loaded", ignoreCase = true)
                 ) {
@@ -305,18 +321,22 @@ class CopilotInstallManager private constructor(private val context: Context) {
                         "Copilot CLI binary failed Node-API symbol verification. Try reinstalling."
                     )
                 }
-                val resolvedVersion = versionResult
-                    ?.takeIf { it.exitCode == 0 }
-                    ?.stdout
-                    ?.lineSequence()
-                    ?.map { it.trim() }
-                    ?.firstOrNull { it.isNotEmpty() }
+                if (versionResult == null || versionResult.exitCode != 0) {
+                    val detail = combinedOutput.trim().ifEmpty { "exit code ${versionResult?.exitCode ?: -1}" }
+                    throw IllegalStateException(
+                        "Copilot CLI binary crashed during verification ($detail)."
+                    )
+                }
+                val resolvedVersion = versionResult.stdout
+                    .lineSequence()
+                    .map { it.trim() }
+                    .firstOrNull { it.isNotEmpty() }
                     ?.take(64)
                     ?: spec.tag
 
                 getVersionFile().writeText(resolvedVersion)
                 _installState.value = CopilotInstallState.Ready(resolvedVersion, getGuestBinaryPath())
-                logger.logProcess("COPILOT_INSTALL", "Installed GitHub Copilot CLI $resolvedVersion")
+                logger.logCopilot("Installed GitHub Copilot CLI $resolvedVersion", "path=${hostBinary.absolutePath}, size=${hostBinary.length()}")
                 Result.success(Unit)
             } catch (e: Exception) {
                 val msg = e.message ?: "Failed to install GitHub Copilot CLI"
