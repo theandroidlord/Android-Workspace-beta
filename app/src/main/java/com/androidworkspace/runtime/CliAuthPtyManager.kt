@@ -3,6 +3,7 @@ package com.androidworkspace.runtime
 import android.content.Context
 import com.androidworkspace.service.ChatLogger
 import com.androidworkspace.service.EngineType
+import com.androidworkspace.service.LogLevel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -54,6 +55,7 @@ class CliAuthPtyManager(context: Context) {
     private val generationCounter = AtomicLong(0L)
     private val bufferLock = Any()
     private val outputBuffer = StringBuilder()
+    private var lastLoggedRawLength = 0
 
     @Volatile
     private var activeSession: PtySession? = null
@@ -77,6 +79,19 @@ class CliAuthPtyManager(context: Context) {
     @Volatile
     private var methodSelected = false
 
+    private fun logAuth(
+        engine: EngineType,
+        action: String,
+        details: String? = null,
+        level: LogLevel = LogLevel.INFO
+    ) {
+        if (engine == EngineType.COPILOT) {
+            logger.logCopilot("[PTY Auth] $action", details, level)
+        } else {
+            logger.log(level, "PROCESS", "[CLI_AUTH_PTY:${engine.name}] $action", details)
+        }
+    }
+
     fun resetToIdle() {
         terminate()
         _phase.value = CliAuthPhase.Idle
@@ -93,7 +108,13 @@ class CliAuthPtyManager(context: Context) {
     }
 
     fun startCopilotDeviceAuth(scope: CoroutineScope) {
-        val guestExe = CopilotInstallManager.getInstance(appContext).getGuestBinaryPath()
+        val installMgr = CopilotInstallManager.getInstance(appContext)
+        val guestExe = installMgr.getGuestBinaryPath()
+        logAuth(
+            EngineType.COPILOT,
+            "Initiating Copilot device auth",
+            "guestExe=$guestExe, installed=${installMgr.isInstalled()}, ${copilotAuthManager.describeAuthStateForLog()}"
+        )
         startSession(
             scope = scope,
             engine = EngineType.COPILOT,
@@ -116,6 +137,7 @@ class CliAuthPtyManager(context: Context) {
     fun submitInput(input: String) {
         val trimmed = input.trim()
         if (trimmed.isEmpty()) return
+        logAuth(activeEngine, "Submitting interactive input to PTY", "length=${trimmed.length}")
         activeSession?.write(trimmed + "\r")
     }
 
@@ -132,10 +154,12 @@ class CliAuthPtyManager(context: Context) {
         val sess = activeSession
         activeSession = null
         if (sess != null) {
+            logAuth(activeEngine, "Terminating PTY session", "sessionId=${sess.sessionId}")
             runCatching { sess.terminate(gracePeriodMs = 400L) }
         }
         synchronized(bufferLock) {
             outputBuffer.clear()
+            lastLoggedRawLength = 0
         }
         providerTyped = false
         methodSelected = false
@@ -169,9 +193,9 @@ class CliAuthPtyManager(context: Context) {
                     if (!isActive || generationCounter.get() != generation) return@withLock
                     alpineManager.ensureRootfsConfigured()
                     bootstrapper.setupFilesystem().getOrThrow()
-                    if (engine == EngineType.COPILOT) {
+                    val repaired = if (engine == EngineType.COPILOT) {
                         CopilotInstallManager.getInstance(appContext).ensureBinaryHealthy()
-                    }
+                    } else false
 
                     val fullCommand = ProotRunner.buildProotArgs(
                         context = appContext,
@@ -190,6 +214,12 @@ class CliAuthPtyManager(context: Context) {
                     envMap["NO_BROWSER"] = "1"
                     envMap["BROWSER"] = "echo"
 
+                    logAuth(
+                        engine,
+                        "Launching PRoot PTY auth process",
+                        "cmd=${fullCommand.joinToString(" ")}\nrepaired=$repaired, baselineMtime=$copilotBaselineMtime, env=[HOME=${envMap["HOME"]}, COPILOT_HOME=${envMap["COPILOT_HOME"]}, TERM=${envMap["TERM"]}, NO_BROWSER=${envMap["NO_BROWSER"]}, BROWSER=${envMap["BROWSER"]}]"
+                    )
+
                     val argv = if (fullCommand.size > 1) fullCommand.drop(1).toTypedArray() else emptyArray()
                     val envp = envMap.map { "${it.key}=${it.value}" }.toTypedArray()
 
@@ -202,8 +232,15 @@ class CliAuthPtyManager(context: Context) {
                         cwd = ProotRunner.getProotTmpDir(appContext).absolutePath
                     ) ?: throw IllegalStateException("Failed to allocate PTY for CLI sign-in")
 
+                    val sessionId = UUID.randomUUID().toString()
+                    logAuth(
+                        engine,
+                        "PTY allocated successfully",
+                        "sessionId=$sessionId, masterFd=${pty[0]}, pid=${pty[1]}"
+                    )
+
                     val session = PtySession(
-                        sessionId = UUID.randomUUID().toString(),
+                        sessionId = sessionId,
                         masterFd = pty[0],
                         pid = pty[1],
                         scope = scope,
@@ -215,6 +252,20 @@ class CliAuthPtyManager(context: Context) {
                                 openCodeBaselineMtime = openCodeBaselineMtime,
                                 openCodeBaselineCount = openCodeBaselineCount,
                                 copilotBaselineMtime = copilotBaselineMtime
+                            )
+                            val outputTail = synchronized(bufferLock) {
+                                cleanAnsi(outputBuffer.toString()).trim().takeLast(1200)
+                            }
+                            val authDiag = if (engine == EngineType.COPILOT) {
+                                "hasCreds=${copilotAuthManager.hasCredentials()}, mtime=${copilotAuthManager.getAuthSnapshotTimestamp()} (baseline=$copilotBaselineMtime), ${copilotAuthManager.describeAuthStateForLog()}"
+                            } else {
+                                "succeeded=$succeeded"
+                            }
+                            logAuth(
+                                engine,
+                                "PTY auth process exited (code=$code, succeeded=$succeeded)",
+                                "$authDiag\n--- PTY output tail ---\n${outputTail.ifEmpty { "(empty)" }}",
+                                if (succeeded) LogLevel.INFO else LogLevel.WARN
                             )
                             if (succeeded) {
                                 _phase.value = CliAuthPhase.Completed("${engine.displayName} signed in successfully.")
@@ -256,8 +307,10 @@ class CliAuthPtyManager(context: Context) {
 
                     // Watch credential files on disk so we auto-complete immediately on OAuth callback
                     watcherJob = scope.launch(Dispatchers.IO) {
+                        var pollCount = 0
                         while (isActive && generationCounter.get() == generation) {
                             delay(900L)
+                            pollCount++
                             val updated = checkCredentialsUpdated(
                                 engine = engine,
                                 codexBaselineMtime = codexBaselineMtime,
@@ -266,16 +319,24 @@ class CliAuthPtyManager(context: Context) {
                                 copilotBaselineMtime = copilotBaselineMtime
                             )
                             if (updated) {
-                                logger.logProcess("CLI_AUTH_PTY", "${engine.displayName} credentials detected on disk.")
+                                val diag = if (engine == EngineType.COPILOT) copilotAuthManager.describeAuthStateForLog() else null
+                                logAuth(engine, "${engine.displayName} credentials detected on disk", diag)
                                 _phase.value = CliAuthPhase.Completed("${engine.displayName} connected successfully.")
                                 session.terminate(gracePeriodMs = 400L)
                                 break
+                            } else if (engine == EngineType.COPILOT && pollCount % 10 == 0) {
+                                logAuth(
+                                    engine,
+                                    "Still waiting for Copilot credentials (poll #$pollCount)",
+                                    "hasCreds=${copilotAuthManager.hasCredentials()}, mtime=${copilotAuthManager.getAuthSnapshotTimestamp()} (baseline=$copilotBaselineMtime), ${copilotAuthManager.describeAuthStateForLog()}",
+                                    LogLevel.DEBUG
+                                )
                             }
                         }
                     }
                 } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
-                    logger.logError("CLI_AUTH_PTY", "Failed starting headless sign-in: ${e.message}", e)
+                    logAuth(engine, "Failed starting headless sign-in: ${e.message}", e.stackTraceToString(), LogLevel.ERROR)
                     if (generationCounter.get() == generation) {
                         _phase.value = CliAuthPhase.Error(e.message ?: "Failed to launch sign-in session.")
                     }
@@ -314,13 +375,37 @@ class CliAuthPtyManager(context: Context) {
     private fun processChunk(chunk: String, generation: Long) {
         if (generationCounter.get() != generation) return
         val raw: String
+        val newSlice: String
         synchronized(bufferLock) {
             if (generationCounter.get() != generation) return
             outputBuffer.append(chunk)
             if (outputBuffer.length > 32_768) {
-                outputBuffer.delete(0, 16_384)
+                val dropCount = 16_384
+                outputBuffer.delete(0, dropCount)
+                lastLoggedRawLength = (lastLoggedRawLength - dropCount).coerceAtLeast(0)
             }
             raw = outputBuffer.toString()
+            newSlice = if (lastLoggedRawLength < raw.length) {
+                raw.substring(lastLoggedRawLength).also { lastLoggedRawLength = raw.length }
+            } else ""
+        }
+
+        val cleanedChunk = cleanAnsi(newSlice).trim()
+        if (cleanedChunk.isNotEmpty()) {
+            val lowerChunk = cleanedChunk.lowercase()
+            val chunkLevel = when {
+                lowerChunk.contains("error") ||
+                    lowerChunk.contains("node-api") ||
+                    lowerChunk.contains("has not been loaded") ||
+                    lowerChunk.contains("failed") ||
+                    lowerChunk.contains("exception") ||
+                    lowerChunk.contains("denied") ||
+                    lowerChunk.contains("unauthorized") ||
+                    lowerChunk.contains("econn") ||
+                    lowerChunk.contains("enotfound") -> LogLevel.WARN
+                else -> LogLevel.DEBUG
+            }
+            logAuth(activeEngine, "PTY output", cleanedChunk, chunkLevel)
         }
 
         val cleaned = cleanAnsi(raw)
@@ -355,6 +440,11 @@ class CliAuthPtyManager(context: Context) {
                     deviceCode != null -> "Copy code $deviceCode, then open the link in your browser to finish sign-in."
                     else -> "Complete verification in your browser. Android Workspace will detect sign-in automatically."
                 }
+                logAuth(
+                    activeEngine,
+                    "Extracted auth URL from PTY output",
+                    "url=$url, deviceCode=${deviceCode ?: "none"}, allowsCodePaste=$needsPaste"
+                )
                 _phase.value = CliAuthPhase.AwaitingBrowser(
                     url = url,
                     deviceCode = deviceCode,

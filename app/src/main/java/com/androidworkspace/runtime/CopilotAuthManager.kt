@@ -1,6 +1,8 @@
 package com.androidworkspace.runtime
 
 import android.content.Context
+import com.androidworkspace.service.ChatLogger
+import com.androidworkspace.service.LogLevel
 import org.json.JSONObject
 import java.io.File
 import java.nio.file.AtomicMoveNotSupportedException
@@ -17,6 +19,8 @@ import java.nio.file.StandardCopyOption
  */
 class CopilotAuthManager(private val context: Context) {
 
+    private val logger by lazy { ChatLogger.getInstance(context.applicationContext) }
+
     fun getConfigDir(): File {
         val alpineDir = AlpineManager.getInstance(context).alpineDir
         return File(alpineDir, RELATIVE_CONFIG_DIR)
@@ -30,26 +34,81 @@ class CopilotAuthManager(private val context: Context) {
 
     fun readToken(): String? = readToken(getTokenFile())
 
-    fun saveToken(token: String): Result<Unit> = saveToken(getTokenFile(), token)
+    fun describeAuthStateForLog(): String = describeAuthStateForLog(getConfigDir())
 
-    fun clearAuth(): Result<Unit> = clearAuth(getConfigDir())
+    fun saveToken(token: String): Result<Unit> {
+        val trimmed = token.trim()
+        val prefix = trimmed.take(4).ifEmpty { "empty" }
+        logger.logCopilot(
+            "Saving GitHub Copilot token",
+            "len=${trimmed.length}, prefix=$prefix..., target=${getTokenFile().absolutePath}"
+        )
+        val res = saveToken(getTokenFile(), token)
+        res.onSuccess {
+            logger.logCopilot(
+                "Saved GitHub Copilot token to token.json",
+                describeAuthStateForLog()
+            )
+        }.onFailure { err ->
+            logger.logCopilot(
+                "Failed saving GitHub Copilot token: ${err.message}",
+                describeAuthStateForLog(),
+                LogLevel.ERROR
+            )
+        }
+        return res
+    }
+
+    fun clearAuth(): Result<Unit> {
+        logger.logCopilot("Clearing GitHub Copilot auth", "before=${describeAuthStateForLog()}")
+        val res = clearAuth(getConfigDir())
+        res.onSuccess {
+            logger.logCopilot("Cleared GitHub Copilot auth", "after=${describeAuthStateForLog()}")
+        }.onFailure { err ->
+            logger.logCopilot(
+                "Failed clearing GitHub Copilot auth: ${err.message}",
+                err.stackTraceToString(),
+                LogLevel.ERROR
+            )
+        }
+        return res
+    }
 
     fun verifySavedCredentials(): Result<Unit> {
-        if (!hasCredentials()) {
+        val hasCreds = hasCredentials()
+        val copilotInstall = CopilotInstallManager.getInstance(context)
+        val isInstalled = copilotInstall.isInstalled()
+        val hasPatToken = readToken() != null
+        logger.logCopilot(
+            "Verifying saved Copilot credentials",
+            "hasCredentials=$hasCreds, isInstalled=$isInstalled, hasPatToken=$hasPatToken, ${describeAuthStateForLog()}"
+        )
+        if (!hasCreds) {
+            logger.logCopilot(
+                "Copilot verification aborted: no credentials found",
+                describeAuthStateForLog(),
+                LogLevel.ERROR
+            )
             return Result.failure(IllegalStateException("Copilot credentials were not found after saving."))
         }
-        val copilotInstall = CopilotInstallManager.getInstance(context)
-        if (!copilotInstall.isInstalled()) {
+        if (!isInstalled) {
+            logger.logCopilot(
+                "Copilot CLI not installed yet; skipping binary verification",
+                "Token/auth file saved successfully",
+                LogLevel.WARN
+            )
             return Result.success(Unit)
         }
         return runCatching {
-            copilotInstall.ensureBinaryHealthy()
+            val startMs = System.currentTimeMillis()
+            val repaired = copilotInstall.ensureBinaryHealthy()
+            val guestBin = copilotInstall.getGuestBinaryPath()
             val alpineManager = AlpineManager.getInstance(context)
             alpineManager.ensureRootfsConfigured()
             val fullCmd = ProotRunner.buildProotArgs(
                 context = context,
                 alpineDir = alpineManager.alpineDir,
-                command = listOf(copilotInstall.getGuestBinaryPath(), "--version"),
+                command = listOf(guestBin, "--version"),
                 workingDir = "/root"
             )
             val prootEnv = ProotRunner.getProotEnvironment(context, alpineManager.alpineDir)
@@ -65,17 +124,56 @@ class CopilotAuthManager(private val context: Context) {
                 env["COPILOT_GITHUB_TOKEN"] = token
                 env["GH_TOKEN"] = token
             }
+            logger.logCopilot(
+                "Running Copilot CLI verification command",
+                "guestBin=$guestBin, gnuHashRepaired=$repaired, cmd=${fullCmd.joinToString(" ")}"
+            )
             pb.redirectErrorStream(true)
             val proc = pb.start()
             runCatching { proc.outputStream.close() }
+            val outputBuilder = StringBuilder()
+            val readerThread = Thread {
+                runCatching {
+                    proc.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            if (outputBuilder.length < 8192) {
+                                outputBuilder.append(line).append('\n')
+                            }
+                        }
+                    }
+                }
+            }.apply { isDaemon = true; start() }
+
             val finished = proc.waitFor(12L, java.util.concurrent.TimeUnit.SECONDS)
             if (!finished) {
                 proc.destroyForcibly()
+                runCatching { readerThread.join(500L) }
+                val elapsed = System.currentTimeMillis() - startMs
+                val captured = outputBuilder.toString().trim().ifEmpty { "(no output)" }
+                logger.logCopilot(
+                    "Timed out verifying GitHub Copilot CLI after ${elapsed}ms",
+                    "output:\n$captured",
+                    LogLevel.ERROR
+                )
                 error("Timed out verifying GitHub Copilot CLI")
             }
-            if (proc.exitValue() != 0) {
-                error("GitHub Copilot verification failed (exit ${proc.exitValue()})")
+            runCatching { readerThread.join(1000L) }
+            val exitCode = proc.exitValue()
+            val elapsed = System.currentTimeMillis() - startMs
+            val captured = outputBuilder.toString().trim().ifEmpty { "(no output)" }
+            if (exitCode != 0) {
+                logger.logCopilot(
+                    "GitHub Copilot verification failed (exit=$exitCode, ${elapsed}ms)",
+                    "output:\n$captured",
+                    LogLevel.ERROR
+                )
+                error("GitHub Copilot verification failed (exit $exitCode)")
             }
+            logger.logCopilot(
+                "GitHub Copilot verification succeeded (${elapsed}ms)",
+                "output: $captured"
+            )
             Unit
         }
     }
@@ -121,6 +219,21 @@ class CopilotAuthManager(private val context: Context) {
                 }
             }
             maxMtime
+        }
+
+        fun describeAuthStateForLog(configDir: File): String = synchronized(lock) {
+            if (!configDir.exists()) return "configDir=${configDir.absolutePath} (missing)"
+            if (!configDir.isDirectory) return "configDir=${configDir.absolutePath} (not a directory)"
+            val allFiles = configDir.listFiles()?.sortedBy { it.name }.orEmpty()
+            if (allFiles.isEmpty()) return "configDir=${configDir.absolutePath} (empty)"
+            val summary = allFiles.joinToString(", ") { f ->
+                val isAuth = if (f.isFile && f.name in CLI_AUTH_FILE_NAMES) {
+                    val txt = runCatching { f.readText(Charsets.UTF_8).trim() }.getOrNull().orEmpty()
+                    ", authJson=${looksLikeAuthenticatedJson(txt)}"
+                } else ""
+                "${f.name}(size=${f.length()}, mtime=${f.lastModified()}$isAuth)"
+            }
+            "configDir=${configDir.absolutePath} files=[$summary]"
         }
 
         fun hasCredentials(configDir: File): Boolean = synchronized(lock) {

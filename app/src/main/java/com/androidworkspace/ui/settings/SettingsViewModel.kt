@@ -762,6 +762,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun installCopilot(onComplete: (Boolean) -> Unit = {}) {
         viewModelScope.launch {
+            ChatLogger.getInstance(getApplication()).logCopilot("Settings: Starting Copilot CLI install")
             val res = copilotInstallManager.install()
             if (res.isSuccess) {
                 val installed = withContext(Dispatchers.IO) { alpineManager.isInstalled() }
@@ -769,6 +770,13 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 if (installed && !appSettings.alpineInstalled.value) {
                     appSettings.setAlpineInstalled(true)
                 }
+                ChatLogger.getInstance(getApplication()).logCopilot("Settings: Copilot CLI install succeeded")
+            } else {
+                ChatLogger.getInstance(getApplication()).logCopilot(
+                    "Settings: Copilot CLI install failed: ${res.exceptionOrNull()?.message}",
+                    res.exceptionOrNull()?.stackTraceToString(),
+                    com.androidworkspace.service.LogLevel.ERROR
+                )
             }
             refreshStorageInfo()
             onComplete(res.isSuccess)
@@ -777,6 +785,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun uninstallCopilot(onComplete: () -> Unit = {}) {
         viewModelScope.launch {
+            ChatLogger.getInstance(getApplication()).logCopilot("Settings: Uninstalling Copilot CLI")
             copilotInstallManager.uninstall()
             refreshStorageInfo()
             onComplete()
@@ -785,17 +794,30 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun saveCopilotToken(token: String, onResult: (Result<Unit>) -> Unit) {
         viewModelScope.launch {
+            val chatLogger = ChatLogger.getInstance(getApplication())
+            chatLogger.logCopilot("Settings: Saving & verifying Copilot PAT token")
             val res = withContext(Dispatchers.IO) {
                 val saveRes = copilotAuthManager.saveToken(token)
                 if (saveRes.isFailure) return@withContext saveRes
                 val verifyRes = copilotAuthManager.verifySavedCredentials()
                 if (verifyRes.isFailure) {
+                    chatLogger.logCopilot(
+                        "Settings: Copilot verification failed; rolling back saved token",
+                        verifyRes.exceptionOrNull()?.message,
+                        com.androidworkspace.service.LogLevel.WARN
+                    )
                     copilotAuthManager.clearAuth()
                     return@withContext verifyRes
                 }
                 Result.success(Unit)
             }
-            _copilotAuthPreview.value = withContext(Dispatchers.IO) { copilotAuthManager.getMaskedPreview() }
+            val preview = withContext(Dispatchers.IO) { copilotAuthManager.getMaskedPreview() }
+            _copilotAuthPreview.value = preview
+            chatLogger.logCopilot(
+                if (res.isSuccess) "Settings: Copilot token verified & saved" else "Settings: Copilot token flow failed",
+                "preview=${preview ?: "none"}, error=${res.exceptionOrNull()?.message ?: "none"}",
+                if (res.isSuccess) com.androidworkspace.service.LogLevel.INFO else com.androidworkspace.service.LogLevel.ERROR
+            )
             onResult(res)
         }
     }

@@ -73,7 +73,7 @@ class ChatLogger private constructor(private val context: Context) {
             s = s.replace(Regex("""(?<![:\w])1//[a-zA-Z0-9_\-\.]{4,}"""), "1//[REDACTED]")
             s = s.replace(Regex("""\bAIza[0-9A-Za-z_\-]{6,}"""), "AIza[REDACTED]")
             s = s.replace(Regex("""\b(?:sk|oc)-[a-zA-Z0-9_\-]{6,}"""), "sk-[REDACTED]")
-            s = s.replace(Regex("""\b(?:ghp|gho|ghu|github_pat)_[a-zA-Z0-9_]{6,}"""), "ghp_[REDACTED]")
+            s = s.replace(Regex("""\b(?:ghp|gho|ghu|ghr|ghs|github_pat)_[a-zA-Z0-9_]{6,}"""), "ghp_[REDACTED]")
             s = s.replace(Regex("""\bgsk_[a-zA-Z0-9_\-]{6,}"""), "gsk_[REDACTED]")
             s = s.replace(Regex("""\bxai-[a-zA-Z0-9_\-]{6,}"""), "xai-[REDACTED]")
             s = s.replace(
@@ -278,6 +278,14 @@ class ChatLogger private constructor(private val context: Context) {
         log(level, "EDITOR", action, details)
     }
 
+    fun logCopilot(
+        action: String,
+        details: String? = null,
+        level: LogLevel = LogLevel.INFO
+    ) {
+        log(level, "COPILOT", action, details)
+    }
+
     fun logError(tag: String, message: String, error: Throwable?) {
         log(LogLevel.ERROR, tag, message, error?.stackTraceToString())
     }
@@ -293,7 +301,9 @@ class ChatLogger private constructor(private val context: Context) {
         sb.append("================================================================\n")
         sb.append("Generated At     : ${exportDateFormat.format(Instant.now())}\n")
         sb.append("Device           : ${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT})\n")
+        sb.append("Selected Engine  : ${appSettings.selectedEngine.value}\n")
         sb.append("Selected Model   : ${appSettings.selectedModel.value}\n")
+        sb.append("Copilot Model    : ${appSettings.copilotModel.value.ifBlank { "(default)" }}\n")
         sb.append("Reasoning Effort : ${appSettings.reasoningEffort.value}\n")
         sb.append("Permission Mode  : ${appSettings.permissionMode.value}\n")
         sb.append("Active Workspace : ${appSettings.activeWorkspace.value}\n")

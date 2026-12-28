@@ -93,6 +93,11 @@ fun ChatLoggerSheet(
     val filteredLogs = remember(logs, selectedFilter) {
         when (selectedFilter) {
             "ALL" -> logs
+            "COPILOT" -> logs.filter {
+                it.tag == "COPILOT" ||
+                    it.message.contains("copilot", ignoreCase = true) ||
+                    (it.details?.contains("copilot", ignoreCase = true) == true)
+            }
             "EDITOR" -> logs.filter { it.tag == "EDITOR" }
             "STREAM" -> logs.filter { it.tag == "STDOUT" || it.tag == "STDERR" || it.tag == "EVENT" }
             "PROCESS" -> logs.filter { it.tag == "PROCESS" }
@@ -287,6 +292,7 @@ fun ChatLoggerSheet(
             ) {
                 listOf(
                     "ALL" to "All",
+                    "COPILOT" to "Copilot",
                     "EDITOR" to "Editor",
                     "STREAM" to "Stream",
                     "PROCESS" to "Process",
@@ -407,6 +413,7 @@ fun ChatLoggerSheet(
 @Composable
 private fun LogItemView(entry: LogEntry) {
     val (tagContainerColor, tagContentColor) = when (entry.tag) {
+        "COPILOT" -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
         "EDITOR" -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
         "PROCESS" -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
         "STDOUT" -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer

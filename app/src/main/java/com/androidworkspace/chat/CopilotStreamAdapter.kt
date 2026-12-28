@@ -9,6 +9,7 @@ import com.androidworkspace.runtime.CopilotInstallManager
 import com.androidworkspace.runtime.EnvironmentBootstrapper
 import com.androidworkspace.runtime.ProotRunner
 import com.androidworkspace.service.ChatLogger
+import com.androidworkspace.service.LogLevel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job

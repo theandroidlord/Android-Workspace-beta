@@ -596,6 +596,10 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
 
     fun prepareCopilotBrowserSignIn() {
         copilotBrowserAuthBaselineMtime = copilotAuthManager.getAuthSnapshotTimestamp()
+        logger.logCopilot(
+            "Setup: Preparing Copilot browser sign-in",
+            "baselineMtime=$copilotBrowserAuthBaselineMtime, ${copilotAuthManager.describeAuthStateForLog()}"
+        )
         startCredentialMonitor()
     }
 
@@ -638,17 +642,29 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveCopilotToken(token: String, onResult: (Result<Unit>) -> Unit) {
         viewModelScope.launch {
+            logger.logCopilot("Setup: Saving & verifying Copilot PAT token")
             val res = withContext(Dispatchers.IO) {
                 val saveRes = copilotAuthManager.saveToken(token)
                 if (saveRes.isFailure) return@withContext saveRes
                 val verifyRes = copilotAuthManager.verifySavedCredentials()
                 if (verifyRes.isFailure) {
+                    logger.logCopilot(
+                        "Setup: Copilot verification failed; rolling back saved token",
+                        verifyRes.exceptionOrNull()?.message,
+                        com.androidworkspace.service.LogLevel.WARN
+                    )
                     copilotAuthManager.clearAuth()
                     return@withContext verifyRes
                 }
                 Result.success(Unit)
             }
-            _copilotAuthPreview.value = withContext(Dispatchers.IO) { copilotAuthManager.getMaskedPreview() }
+            val preview = withContext(Dispatchers.IO) { copilotAuthManager.getMaskedPreview() }
+            _copilotAuthPreview.value = preview
+            logger.logCopilot(
+                if (res.isSuccess) "Setup: Copilot token verified & saved" else "Setup: Copilot token flow failed",
+                "preview=${preview ?: "none"}, error=${res.exceptionOrNull()?.message ?: "none"}",
+                if (res.isSuccess) com.androidworkspace.service.LogLevel.INFO else com.androidworkspace.service.LogLevel.ERROR
+            )
             if (res.isSuccess) {
                 advanceAfterAuthSuccess()
             }

@@ -94,7 +94,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.androidworkspace.runtime.CopilotAuthManager
 import com.androidworkspace.runtime.CopilotInstallState
+import com.androidworkspace.service.ChatLogger
 import com.androidworkspace.service.EngineType
+import com.androidworkspace.service.LogLevel
 import com.androidworkspace.ui.components.EngineLogo
 import com.androidworkspace.ui.components.InAppCliAuthSheet
 import com.androidworkspace.ui.theme.AgyMotion
@@ -125,6 +127,7 @@ fun CopilotLoginScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val chatLogger = remember(context) { ChatLogger.getInstance(context) }
     val focusManager = LocalFocusManager.current
     val isDark = LocalIsDarkTheme.current
     val scope = rememberCoroutineScope()
@@ -149,6 +152,10 @@ fun CopilotLoginScreen(
     }
 
     LaunchedEffect(Unit) {
+        chatLogger.logCopilot(
+            "CopilotLoginScreen opened",
+            "installState=${copilotInstallState::class.simpleName}, hasAuthPreview=${!authPreview.isNullOrBlank()}, model=${copilotModel.ifBlank { "(default)" }}"
+        )
         onRefresh()
     }
 
@@ -162,13 +169,18 @@ fun CopilotLoginScreen(
     if (showInAppBrowserAuth) {
         InAppCliAuthSheet(
             engine = EngineType.COPILOT,
-            onDismiss = { showInAppBrowserAuth = false },
+            onDismiss = {
+                chatLogger.logCopilot("In-app Copilot browser auth dismissed")
+                showInAppBrowserAuth = false
+            },
             onAuthCompleted = {
+                chatLogger.logCopilot("In-app Copilot browser auth completed")
                 showInAppBrowserAuth = false
                 onRefresh()
                 onBrowserAuthSuccess()
             },
             onOpenTerminalFallback = {
+                chatLogger.logCopilot("User switched from in-app Copilot auth to Terminal fallback")
                 showInAppBrowserAuth = false
                 onStartBrowserSignIn()
             }
@@ -178,19 +190,31 @@ fun CopilotLoginScreen(
     fun submitToken() {
         val validToken = CopilotAuthManager.normalizeAndValidateToken(tokenInput)
         if (validToken == null) {
+            chatLogger.logCopilot(
+                "Copilot token rejected by local validation",
+                "rawLen=${tokenInput.trim().length}",
+                LogLevel.WARN
+            )
             tokenError = "Enter a valid GitHub token (10–512 characters, no spaces or line breaks)."
             return
         }
+        chatLogger.logCopilot("Submitting Copilot PAT token from CopilotLoginScreen", "len=${validToken.length}")
         focusManager.clearFocus()
         tokenError = null
         isSaving = true
         onSaveToken(validToken) { result ->
             isSaving = false
             result.onSuccess {
+                chatLogger.logCopilot("CopilotLoginScreen: PAT token verified & saved")
                 tokenInput = ""
                 isTokenVisible = false
                 onAuthVerified()
             }.onFailure { err ->
+                chatLogger.logCopilot(
+                    "CopilotLoginScreen: PAT token verification failed",
+                    err.message,
+                    LogLevel.ERROR
+                )
                 tokenError = err.message ?: "Failed to verify GitHub Copilot credentials."
             }
         }

@@ -250,7 +250,11 @@ object TerminalSessionManager {
                             if (selectedEngine == com.androidworkspace.service.EngineType.COPILOT ||
                                 startupShellCommand == AlpineQuickCommand.COPILOT_LOGIN.shellCommand
                             ) {
-                                com.androidworkspace.runtime.CopilotInstallManager.getInstance(appContext).ensureBinaryHealthy()
+                                val repaired = com.androidworkspace.runtime.CopilotInstallManager.getInstance(appContext).ensureBinaryHealthy()
+                                com.androidworkspace.service.ChatLogger.getInstance(appContext).logCopilot(
+                                    "Terminal: Preparing Copilot session",
+                                    "startupCmd=${startupShellCommand ?: selectedEngine.id}, gnuHashRepaired=$repaired, workingDir=${resolvedHostDir ?: "/root"}"
+                                )
                             }
                             val resolvedWorkingDir = resolvedHostDir ?: "/root"
                             val hostWorkingDir = resolvedHostDir ?: alpineManager.alpineDir.absolutePath

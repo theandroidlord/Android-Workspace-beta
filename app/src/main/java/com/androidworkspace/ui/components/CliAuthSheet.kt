@@ -82,7 +82,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.androidworkspace.runtime.CliAuthPhase
 import com.androidworkspace.runtime.CliAuthPtyManager
+import com.androidworkspace.service.ChatLogger
 import com.androidworkspace.service.EngineType
+import com.androidworkspace.service.LogLevel
 import com.androidworkspace.ui.theme.AgyMotion
 import com.androidworkspace.ui.theme.LocalIsDarkTheme
 import com.androidworkspace.ui.theme.onSemanticSuccessContainerColor
@@ -121,6 +123,7 @@ fun InAppCliAuthSheet(
     onOpenTerminalFallback: () -> Unit
 ) {
     val context = LocalContext.current
+    val chatLogger = remember(context) { ChatLogger.getInstance(context) }
     val scope = rememberCoroutineScope()
     val isDark = LocalIsDarkTheme.current
     val manager = remember(engine) { CliAuthPtyManager(context) }
@@ -129,6 +132,14 @@ fun InAppCliAuthSheet(
     var codePasteInput by remember { mutableStateOf("") }
     var autoLaunchedUrl by remember { mutableStateOf<String?>(null) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    fun logSheet(action: String, details: String? = null, level: LogLevel = LogLevel.INFO) {
+        if (engine == EngineType.COPILOT) {
+            chatLogger.logCopilot("[AuthSheet] $action", details, level)
+        } else {
+            chatLogger.log(level, "UI-STATE", "[CliAuthSheet:${engine.name}] $action", details)
+        }
+    }
 
     // Apply FLAG_SECURE while viewing or entering verification codes / OAuth state.
     DisposableEffect(context) {
@@ -155,9 +166,11 @@ fun InAppCliAuthSheet(
             }
         }
         cm?.setPrimaryClip(clip)
+        logSheet("Copied device code to clipboard", "codeLength=${code.length}")
     }
 
     fun openUrlInBrowser(url: String) {
+        logSheet("Opening auth URL in browser", "url=$url")
         val uri = Uri.parse(url)
         val launchedCustomTab = runCatching {
             CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(context, uri)
@@ -166,13 +179,15 @@ fun InAppCliAuthSheet(
         if (!launchedCustomTab) {
             runCatching {
                 context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }.onFailure {
+            }.onFailure { err ->
+                logSheet("Failed to open browser for auth URL", err.message, LogLevel.ERROR)
                 Toast.makeText(context, "Unable to open browser. Copy the link below.", Toast.LENGTH_SHORT).show()
             }
         }
     }
 
     LaunchedEffect(engine) {
+        logSheet("Auth sheet opened")
         when (engine) {
             EngineType.CODEX -> manager.startCodexDeviceAuth(scope)
             EngineType.COPILOT -> manager.startCopilotDeviceAuth(scope)
@@ -182,6 +197,17 @@ fun InAppCliAuthSheet(
 
     LaunchedEffect(phase) {
         val current = phase
+        logSheet(
+            "Phase changed: ${current::class.simpleName}",
+            when (current) {
+                is CliAuthPhase.Idle -> null
+                is CliAuthPhase.Starting -> current.statusLabel
+                is CliAuthPhase.AwaitingBrowser -> "url=${current.url}, hasDeviceCode=${current.deviceCode != null}"
+                is CliAuthPhase.Completed -> current.message
+                is CliAuthPhase.Error -> current.message
+            },
+            if (current is CliAuthPhase.Error) LogLevel.ERROR else LogLevel.INFO
+        )
         if (current is CliAuthPhase.AwaitingBrowser && current.url != autoLaunchedUrl && current.deviceCode == null) {
             // Auto-open browser once when OAuth URL arrives (without a pre-copy code step)
             autoLaunchedUrl = current.url
@@ -194,12 +220,14 @@ fun InAppCliAuthSheet(
 
     DisposableEffect(manager) {
         onDispose {
+            logSheet("Auth sheet disposed; terminating PTY manager")
             manager.terminate()
         }
     }
 
     ModalBottomSheet(
         onDismissRequest = {
+            logSheet("Auth sheet dismissed by user")
             manager.terminate()
             onDismiss()
         },
