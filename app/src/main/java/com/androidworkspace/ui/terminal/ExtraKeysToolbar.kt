@@ -1,11 +1,9 @@
 package com.androidworkspace.ui.terminal
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -17,31 +15,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.ContentPaste
-import androidx.compose.material.icons.filled.Keyboard
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.KeyboardReturn
-import androidx.compose.material.icons.filled.KeyboardTab
-import androidx.compose.material.icons.filled.Terminal
-import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import com.androidworkspace.ui.theme.AgyMotion
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -50,280 +40,195 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.androidworkspace.ui.theme.AgyMotion
 
+private val KeyBarBackground = Color(0xFF11161F)
+private val KeyBarDivider = Color(0xFF1F2735)
+private val KeySurfaceDefault = Color(0xFF1C2331)
+private val KeySurfaceBorder = Color(0xFF2B3447)
+private val KeyTextDefault = Color(0xFFDDE5F0)
+private val KeyStopContainer = Color(0xFF3A1E24)
+private val KeyStopContent = Color(0xFFFF8F8F)
+private val KeyShape = RoundedCornerShape(10.dp)
+
+/**
+ * Compact, minimal extra-keys strip docked below the custom terminal canvas.
+ * Keeps only essential mobile terminal keys so the shell keeps maximum screen space.
+ */
 @Composable
 fun ExtraKeysToolbar(
     isCtrlActive: Boolean,
     onCtrlToggle: () -> Unit,
     onKey: (SpecialKey) -> Unit,
     onToggleKeyboard: () -> Unit,
-    onCopyLog: () -> Unit = {},
+    onPaste: () -> Unit,
     modifier: Modifier = Modifier,
-    isAltActive: Boolean = false,
-    onAltToggle: () -> Unit = {},
-    onPaste: () -> Unit = {},
-    showCommandBar: Boolean = true,
-    onToggleCommandBar: (() -> Unit)? = null,
     ctrlState: ModifierState = if (isCtrlActive) ModifierState.LATCHED else ModifierState.OFF,
-    altState: ModifierState = if (isAltActive) ModifierState.LATCHED else ModifierState.OFF,
-    enabled: Boolean = true,
-    canCopyLog: Boolean = true
+    enabled: Boolean = true
 ) {
     val scrollState = rememberScrollState()
     val haptic = LocalHapticFeedback.current
 
-    val triggerHaptic = {
+    val tapHaptic = {
         try {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        } catch (_: Exception) {}
+        } catch (_: Exception) {
+        }
     }
 
-    Surface(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 2.dp,
-        shadowElevation = 0.dp,
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-        )
+            .background(KeyBarBackground)
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(KeyBarDivider)
+                .align(Alignment.TopCenter)
+        )
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 4.dp),
+                .padding(horizontal = 6.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Scrollable extra keys row (most commonly needed keys first)
             Row(
                 modifier = Modifier
                     .weight(1f)
                     .horizontalScroll(scrollState),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // --- Cluster 1: Everyday Navigation & Autocomplete ---
-                KeyPill(
-                    label = "Tab",
-                    icon = Icons.Default.KeyboardTab,
-                    contentDescription = "Tab (Autocomplete)",
-                    enabled = enabled,
-                    onClick = { triggerHaptic(); onKey(SpecialKey.TAB) }
-                )
-                KeyPill(
-                    icon = Icons.Default.KeyboardArrowUp,
-                    contentDescription = "Previous command (Arrow Up)",
-                    enabled = enabled,
-                    onClick = { triggerHaptic(); onKey(SpecialKey.ARROW_UP) }
-                )
-                KeyPill(
-                    icon = Icons.Default.KeyboardArrowDown,
-                    contentDescription = "Next command (Arrow Down)",
-                    enabled = enabled,
-                    onClick = { triggerHaptic(); onKey(SpecialKey.ARROW_DOWN) }
-                )
-                KeyPill(
-                    icon = Icons.Default.KeyboardArrowLeft,
-                    contentDescription = "Arrow Left",
-                    enabled = enabled,
-                    onClick = { triggerHaptic(); onKey(SpecialKey.ARROW_LEFT) }
-                )
-                KeyPill(
-                    icon = Icons.Default.KeyboardArrowRight,
-                    contentDescription = "Arrow Right",
-                    enabled = enabled,
-                    onClick = { triggerHaptic(); onKey(SpecialKey.ARROW_RIGHT) }
-                )
-                KeyPill(
-                    icon = Icons.Default.KeyboardReturn,
-                    contentDescription = "Enter",
-                    enabled = enabled,
-                    onClick = { triggerHaptic(); onKey(SpecialKey.ENTER) }
-                )
-
-                ClusterDivider()
-
-                // --- Cluster 2: Common Path Symbols ---
-                KeyPill(label = "/", contentDescription = "Forward Slash", enabled = enabled, onClick = { triggerHaptic(); onKey(SpecialKey.SLASH) })
-                KeyPill(label = "-", contentDescription = "Dash", enabled = enabled, onClick = { triggerHaptic(); onKey(SpecialKey.DASH) })
-                KeyPill(label = "~", contentDescription = "Home Tilde", enabled = enabled, onClick = { triggerHaptic(); onKey(SpecialKey.TILDE) })
-                KeyPill(label = "|", contentDescription = "Pipe", enabled = enabled, onClick = { triggerHaptic(); onKey(SpecialKey.PIPE) })
-
-                ClusterDivider()
-
-                // --- Cluster 3: Modifiers & Escape ---
-                KeyPill(
-                    label = "Esc",
+                TerminalKeyButton(
+                    label = "ESC",
                     contentDescription = "Escape",
                     enabled = enabled,
-                    onClick = { triggerHaptic(); onKey(SpecialKey.ESC) }
+                    onClick = { tapHaptic(); onKey(SpecialKey.ESC) }
+                )
+                TerminalKeyButton(
+                    label = "TAB",
+                    contentDescription = "Tab autocomplete",
+                    enabled = enabled,
+                    onClick = { tapHaptic(); onKey(SpecialKey.TAB) }
                 )
 
                 val keyEffectsSpec = AgyMotion.effectsFast<Color>()
-                val ctrlContainerColor by animateColorAsState(
+                val ctrlBg by animateColorAsState(
                     targetValue = when (ctrlState) {
                         ModifierState.LOCKED -> MaterialTheme.colorScheme.tertiary
                         ModifierState.LATCHED -> MaterialTheme.colorScheme.primary
-                        ModifierState.OFF -> MaterialTheme.colorScheme.surfaceContainerHighest
+                        ModifierState.OFF -> KeySurfaceDefault
                     },
                     animationSpec = keyEffectsSpec,
-                    label = "ctrl_container_color"
+                    label = "term_ctrl_bg"
                 )
-                val ctrlContentColor by animateColorAsState(
+                val ctrlFg by animateColorAsState(
                     targetValue = when (ctrlState) {
                         ModifierState.LOCKED -> MaterialTheme.colorScheme.onTertiary
                         ModifierState.LATCHED -> MaterialTheme.colorScheme.onPrimary
-                        ModifierState.OFF -> MaterialTheme.colorScheme.onSurface
+                        ModifierState.OFF -> KeyTextDefault
                     },
                     animationSpec = keyEffectsSpec,
-                    label = "ctrl_content_color"
+                    label = "term_ctrl_fg"
                 )
 
-                ToggleKeyPill(
-                    label = if (ctrlState == ModifierState.LOCKED) "Ctrl*" else "Ctrl",
-                    contentDescription = "Control modifier",
-                    modifierState = ctrlState,
-                    containerColor = ctrlContainerColor,
-                    contentColor = ctrlContentColor,
+                TerminalToggleKey(
+                    label = if (ctrlState == ModifierState.LOCKED) "CTRL*" else "CTRL",
+                    state = ctrlState,
+                    containerColor = ctrlBg,
+                    contentColor = ctrlFg,
                     enabled = enabled,
-                    onCheckedChange = { triggerHaptic(); onCtrlToggle() }
+                    onClick = { tapHaptic(); onCtrlToggle() }
                 )
 
-                val altContainerColor by animateColorAsState(
-                    targetValue = when (altState) {
-                        ModifierState.LOCKED -> MaterialTheme.colorScheme.tertiary
-                        ModifierState.LATCHED -> MaterialTheme.colorScheme.primary
-                        ModifierState.OFF -> MaterialTheme.colorScheme.surfaceContainerHighest
-                    },
-                    animationSpec = keyEffectsSpec,
-                    label = "alt_container_color"
-                )
-                val altContentColor by animateColorAsState(
-                    targetValue = when (altState) {
-                        ModifierState.LOCKED -> MaterialTheme.colorScheme.onTertiary
-                        ModifierState.LATCHED -> MaterialTheme.colorScheme.onPrimary
-                        ModifierState.OFF -> MaterialTheme.colorScheme.onSurface
-                    },
-                    animationSpec = keyEffectsSpec,
-                    label = "alt_content_color"
+                TerminalKeyButton(
+                    label = "^C",
+                    contentDescription = "Stop command (Ctrl+C)",
+                    containerColor = KeyStopContainer,
+                    contentColor = KeyStopContent,
+                    borderColor = KeyStopContent.copy(alpha = 0.25f),
+                    enabled = enabled,
+                    onClick = { tapHaptic(); onKey(SpecialKey.CTRL_C) }
                 )
 
-                ToggleKeyPill(
-                    label = if (altState == ModifierState.LOCKED) "Alt*" else "Alt",
-                    contentDescription = "Alt modifier",
-                    modifierState = altState,
-                    containerColor = altContainerColor,
-                    contentColor = altContentColor,
+                TerminalKeyButton(
+                    icon = Icons.Rounded.KeyboardArrowUp,
+                    contentDescription = "Arrow up",
                     enabled = enabled,
-                    onCheckedChange = { triggerHaptic(); onAltToggle() }
+                    onClick = { tapHaptic(); onKey(SpecialKey.ARROW_UP) }
+                )
+                TerminalKeyButton(
+                    icon = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = "Arrow down",
+                    enabled = enabled,
+                    onClick = { tapHaptic(); onKey(SpecialKey.ARROW_DOWN) }
+                )
+                TerminalKeyButton(
+                    icon = Icons.Rounded.KeyboardArrowLeft,
+                    contentDescription = "Arrow left",
+                    enabled = enabled,
+                    onClick = { tapHaptic(); onKey(SpecialKey.ARROW_LEFT) }
+                )
+                TerminalKeyButton(
+                    icon = Icons.Rounded.KeyboardArrowRight,
+                    contentDescription = "Arrow right",
+                    enabled = enabled,
+                    onClick = { tapHaptic(); onKey(SpecialKey.ARROW_RIGHT) }
                 )
 
-                ClusterDivider()
-
-                // --- Cluster 4: Paging, Signals & Log ---
-                KeyPill(
-                    label = "Clear",
-                    contentDescription = "Clear screen (Ctrl+L)",
+                TerminalKeyButton(
+                    label = "/",
+                    contentDescription = "Slash",
                     enabled = enabled,
-                    onClick = { triggerHaptic(); onKey(SpecialKey.CTRL_L) }
+                    onClick = { tapHaptic(); onKey(SpecialKey.SLASH) }
                 )
-                KeyPill(
-                    label = "Home",
-                    contentDescription = "Home",
+                TerminalKeyButton(
+                    label = "-",
+                    contentDescription = "Dash",
                     enabled = enabled,
-                    onClick = { triggerHaptic(); onKey(SpecialKey.HOME) }
+                    onClick = { tapHaptic(); onKey(SpecialKey.DASH) }
                 )
-                KeyPill(
-                    label = "End",
-                    contentDescription = "End",
+                TerminalKeyButton(
+                    label = "~",
+                    contentDescription = "Tilde",
                     enabled = enabled,
-                    onClick = { triggerHaptic(); onKey(SpecialKey.END) }
+                    onClick = { tapHaptic(); onKey(SpecialKey.TILDE) }
                 )
-                KeyPill(
-                    label = "PgUp",
-                    contentDescription = "Page Up",
+                TerminalKeyButton(
+                    label = "|",
+                    contentDescription = "Pipe",
                     enabled = enabled,
-                    onClick = { triggerHaptic(); onKey(SpecialKey.PAGE_UP) }
-                )
-                KeyPill(
-                    label = "PgDn",
-                    contentDescription = "Page Down",
-                    enabled = enabled,
-                    onClick = { triggerHaptic(); onKey(SpecialKey.PAGE_DOWN) }
-                )
-                KeyPill(
-                    label = "^D",
-                    contentDescription = "Ctrl D (Exit / EOF)",
-                    enabled = enabled,
-                    onClick = { triggerHaptic(); onKey(SpecialKey.CTRL_D) }
-                )
-                KeyPill(
-                    label = "^Z",
-                    contentDescription = "Ctrl Z (Suspend)",
-                    enabled = enabled,
-                    onClick = { triggerHaptic(); onKey(SpecialKey.CTRL_Z) }
-                )
-                KeyPill(
-                    label = "Log",
-                    icon = Icons.Default.ContentCopy,
-                    contentDescription = "Copy terminal log",
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    enabled = canCopyLog,
-                    onClick = { triggerHaptic(); onCopyLog() }
+                    onClick = { tapHaptic(); onKey(SpecialKey.PIPE) }
                 )
             }
 
             Spacer(modifier = Modifier.width(6.dp))
-            ClusterDivider()
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(22.dp)
+                    .background(KeyBarDivider)
+            )
             Spacer(modifier = Modifier.width(6.dp))
 
-            // --- Pinned High-Frequency Utilities ---
             Row(
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                KeyPill(
-                    label = "Stop",
-                    icon = Icons.Rounded.Stop,
-                    contentDescription = "Stop command (Ctrl+C)",
-                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                TerminalKeyButton(
+                    icon = Icons.Rounded.ContentPaste,
+                    contentDescription = "Paste",
                     enabled = enabled,
-                    onClick = { triggerHaptic(); onKey(SpecialKey.CTRL_C) }
+                    onClick = { tapHaptic(); onPaste() }
                 )
-                KeyPill(
-                    icon = Icons.Default.ContentPaste,
-                    contentDescription = "Paste from clipboard",
-                    enabled = enabled,
-                    onClick = { triggerHaptic(); onPaste() }
-                )
-                if (onToggleCommandBar != null) {
-                    KeyPill(
-                        icon = Icons.Default.Terminal,
-                        contentDescription = if (showCommandBar) "Hide command bar" else "Show command bar",
-                        containerColor = if (showCommandBar) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHighest
-                        },
-                        contentColor = if (showCommandBar) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                        onClick = { triggerHaptic(); onToggleCommandBar() }
-                    )
-                }
-                KeyPill(
-                    icon = Icons.Default.Keyboard,
-                    contentDescription = "Toggle raw keyboard",
-                    onClick = { triggerHaptic(); onToggleKeyboard() }
+                TerminalKeyButton(
+                    icon = Icons.Rounded.Keyboard,
+                    contentDescription = "Toggle keyboard",
+                    onClick = { tapHaptic(); onToggleKeyboard() }
                 )
             }
         }
@@ -331,171 +236,98 @@ fun ExtraKeysToolbar(
 }
 
 @Composable
-private fun ClusterDivider() {
-    Box(
-        modifier = Modifier
-            .width(1.dp)
-            .height(24.dp)
-            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-    )
-}
-
-@Composable
-private fun KeyPill(
+private fun TerminalKeyButton(
     label: String? = null,
     icon: ImageVector? = null,
-    contentDescription: String? = label,
-    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHighest,
-    contentColor: Color = MaterialTheme.colorScheme.onSurface,
+    contentDescription: String,
+    containerColor: Color = KeySurfaceDefault,
+    contentColor: Color = KeyTextDefault,
+    borderColor: Color = KeySurfaceBorder,
     enabled: Boolean = true,
     onClick: () -> Unit
 ) {
-    val semanticsModifier = if (contentDescription != null && label != null && contentDescription != label) {
-        Modifier.semantics { this.contentDescription = contentDescription }
-    } else {
-        Modifier
-    }
-
-    val effectiveContainerColor = if (enabled) containerColor else containerColor.copy(alpha = 0.45f)
-    val effectiveContentColor = if (enabled) contentColor else contentColor.copy(alpha = 0.38f)
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val cornerRadius by animateDpAsState(
-        targetValue = if (isPressed) 6.dp else 12.dp,
-        animationSpec = AgyMotion.spatialFast(),
-        label = "key_pill_corner"
-    )
+    val bg = if (enabled) containerColor else containerColor.copy(alpha = 0.45f)
+    val fg = if (enabled) contentColor else contentColor.copy(alpha = 0.38f)
 
     Surface(
         onClick = onClick,
         enabled = enabled,
-        interactionSource = interactionSource,
-        shape = RoundedCornerShape(cornerRadius),
-        color = effectiveContainerColor,
-        contentColor = effectiveContentColor,
-        border = androidx.compose.foundation.BorderStroke(
-            0.8.dp,
-            MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
-        ),
+        shape = KeyShape,
+        color = bg,
+        contentColor = fg,
+        border = BorderStroke(0.75.dp, if (enabled) borderColor else borderColor.copy(alpha = 0.35f)),
         modifier = Modifier
-            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-            .then(semanticsModifier)
+            .defaultMinSize(minWidth = 38.dp, minHeight = 36.dp)
+            .semantics { this.contentDescription = contentDescription }
     ) {
-        KeyPillContent(
-            label = label,
-            icon = icon,
-            iconContentDescription = if (label != null) null else contentDescription
-        )
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+            } else if (label != null) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
     }
 }
 
 @Composable
-private fun ToggleKeyPill(
+private fun TerminalToggleKey(
     label: String,
-    contentDescription: String,
-    modifierState: ModifierState,
+    state: ModifierState,
     containerColor: Color,
     contentColor: Color,
-    enabled: Boolean = true,
-    onCheckedChange: (Boolean) -> Unit
+    enabled: Boolean,
+    onClick: () -> Unit
 ) {
-    val checked = modifierState != ModifierState.OFF
-    val effectiveContainerColor = if (enabled) containerColor else containerColor.copy(alpha = 0.45f)
-    val effectiveContentColor = if (enabled) contentColor else contentColor.copy(alpha = 0.38f)
-    val borderStroke = when (modifierState) {
-        ModifierState.LATCHED -> androidx.compose.foundation.BorderStroke(
-            1.5.dp,
-            if (enabled) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f)
-        )
-        ModifierState.LOCKED -> androidx.compose.foundation.BorderStroke(
-            1.5.dp,
-            if (enabled) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f)
-        )
-        ModifierState.OFF -> androidx.compose.foundation.BorderStroke(
-            0.8.dp,
-            MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
-        )
-    }
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val cornerRadius by animateDpAsState(
-        targetValue = if (isPressed) 6.dp else if (checked) 16.dp else 12.dp,
-        animationSpec = AgyMotion.spatialFast(),
-        label = "toggle_key_pill_corner"
-    )
-
+    val active = state != ModifierState.OFF
     Surface(
-        checked = checked,
-        onCheckedChange = onCheckedChange,
+        onClick = onClick,
         enabled = enabled,
-        interactionSource = interactionSource,
-        shape = RoundedCornerShape(cornerRadius),
-        color = effectiveContainerColor,
-        contentColor = effectiveContentColor,
-        border = borderStroke,
+        shape = KeyShape,
+        color = if (enabled) containerColor else containerColor.copy(alpha = 0.45f),
+        contentColor = if (enabled) contentColor else contentColor.copy(alpha = 0.38f),
+        border = BorderStroke(
+            width = if (active) 1.dp else 0.75.dp,
+            color = if (active) contentColor.copy(alpha = 0.55f) else KeySurfaceBorder
+        ),
         modifier = Modifier
-            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .defaultMinSize(minWidth = 44.dp, minHeight = 36.dp)
             .semantics {
-                this.contentDescription = contentDescription
-                stateDescription = when (modifierState) {
+                contentDescription = "Control modifier"
+                stateDescription = when (state) {
                     ModifierState.OFF -> "Off"
                     ModifierState.LATCHED -> "Latched"
                     ModifierState.LOCKED -> "Locked"
                 }
             }
     ) {
-        KeyPillContent(
-            label = label,
-            icon = null,
-            iconContentDescription = null,
-            showLatchedIndicator = modifierState == ModifierState.LATCHED
-        )
-    }
-}
-
-@Composable
-private fun KeyPillContent(
-    label: String?,
-    icon: ImageVector?,
-    iconContentDescription: String?,
-    showLatchedIndicator: Boolean = false
-) {
-    Row(
-        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
-    ) {
-        if (icon != null) {
-            Icon(
-                imageVector = icon,
-                contentDescription = iconContentDescription,
-                modifier = Modifier.size(16.dp)
-            )
-            if (label != null) {
-                Spacer(modifier = Modifier.width(4.dp))
-            }
-        }
-        if (label != null) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+        ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium.copy(
+                style = MaterialTheme.typography.labelSmall.copy(
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold
                 ),
                 maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        if (showLatchedIndicator) {
-            Spacer(modifier = Modifier.width(4.dp))
-            Box(
-                modifier = Modifier
-                    .size(5.dp)
-                    .background(
-                        color = androidx.compose.material3.LocalContentColor.current,
-                        shape = CircleShape
-                    )
+                softWrap = false
             )
         }
     }
