@@ -7,6 +7,7 @@ import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.androidworkspace.chat.CodexStreamAdapter
+import com.androidworkspace.chat.CopilotStreamAdapter
 import com.androidworkspace.chat.OpenCodeStreamAdapter
 import com.androidworkspace.chat.StreamJsonManager
 import com.androidworkspace.runtime.CodexInstallManager
@@ -65,6 +66,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val openCodeInstallManager = OpenCodeInstallManager.getInstance(application)
     private val openCodeModelRepo = OpenCodeModelRepository.getInstance(application)
     private val codexInstallManager = CodexInstallManager.getInstance(application)
+    private val copilotInstallManager = com.androidworkspace.runtime.CopilotInstallManager.getInstance(application)
     private val authManager = AuthManager(application)
     private val dynamicModelRepo = DynamicModelRepository.getInstance(application)
     // BUG-004: Route interactive OAuth login through PtyAuthManager rather than broken stream-json pipes
@@ -113,6 +115,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun consumeCodexLoginRequest() {
         _codexLoginRequested.value = false
+    }
+
+    private val _copilotLoginRequested = MutableStateFlow(false)
+    val copilotLoginRequested: StateFlow<Boolean> = _copilotLoginRequested.asStateFlow()
+
+    fun consumeCopilotLoginRequest() {
+        _copilotLoginRequested.value = false
     }
 
     private val _engineSwitchPill = MutableStateFlow<String?>(null)
@@ -170,12 +179,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val selectedEngine: StateFlow<EngineType> = appSettings.selectedEngine
     val openCodeModel: StateFlow<String> = appSettings.openCodeModel
     val codexModel: StateFlow<String> = appSettings.codexModel
+    val copilotModel: StateFlow<String> = appSettings.copilotModel
     val openCodeInstallState: StateFlow<OpenCodeInstallState> = openCodeInstallManager.installState
     val openCodeFreeModels: StateFlow<List<OpenCodeModelInfo>> = openCodeModelRepo.freeModels
     val openCodeAllModels: StateFlow<List<OpenCodeModelInfo>> = openCodeModelRepo.models
     val isRefreshingOpenCodeModels: StateFlow<Boolean> = openCodeModelRepo.isRefreshing
     val openCodeModelError: StateFlow<String?> = openCodeModelRepo.lastError
     val codexInstallState: StateFlow<CodexInstallState> = codexInstallManager.installState
+    val copilotInstallState: StateFlow<com.androidworkspace.runtime.CopilotInstallState> = copilotInstallManager.installState
     private val _isAgyaInstalled = MutableStateFlow(false)
     val isAgyaInstalled: StateFlow<Boolean> = _isAgyaInstalled.asStateFlow()
     val engineSwitchState: StateFlow<StreamJsonManager.EngineSwitchState> = streamManager.engineSwitchState
@@ -464,7 +475,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             when (appSettings.selectedEngine.value) {
                 EngineType.OPENCODE -> openCodeModelRepo.refreshModels(forceRefresh = true)
-                EngineType.CODEX -> Unit
+                EngineType.CODEX, EngineType.COPILOT -> Unit
                 EngineType.AGY -> {
                     if (withContext(Dispatchers.IO) { glibcManager.isEngineInstalled() }) {
                         dynamicModelRepo.refreshModelsAndQuota(forceRefresh = true)
@@ -519,9 +530,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { codexInstallManager.install() }
     }
 
+    fun setCopilotModel(model: String) {
+        appSettings.setCopilotModel(model)
+    }
+
+    fun installCopilot() {
+        viewModelScope.launch { copilotInstallManager.install() }
+    }
+
     private fun isExternalCliInstalled(engine: EngineType): Boolean = when (engine) {
         EngineType.OPENCODE -> openCodeInstallManager.isInstalled()
         EngineType.CODEX -> codexInstallManager.isInstalled()
+        EngineType.COPILOT -> copilotInstallManager.isInstalled()
         EngineType.AGY -> glibcManager.isEngineInstalled()
     }
 
@@ -1061,6 +1081,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             when (activeEngine) {
                                 EngineType.OPENCODE -> openCodeInstallManager.getInstalledVersion()
                                 EngineType.CODEX -> codexInstallManager.getInstalledVersion()
+                                EngineType.COPILOT -> copilotInstallManager.getInstalledVersion()
                                 EngineType.AGY -> null
                             }
                         } ?: "not installed"
@@ -1122,6 +1143,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             when (activeEngine) {
                                 EngineType.OPENCODE -> appSettings.setOpenCodeModel(modelSlug)
                                 EngineType.CODEX -> appSettings.setCodexModel(modelSlug)
+                                EngineType.COPILOT -> appSettings.setCopilotModel(modelSlug)
                                 EngineType.AGY -> Unit
                             }
                             streamManager.addSystemNotice("Active ${activeEngine.displayName} model switched to: $modelSlug")
@@ -1310,6 +1332,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                                 workingDir = workingDir.absolutePath
                                             )
                                             out to out.startsWith("Codex error:")
+                                        }
+                                        EngineType.COPILOT -> {
+                                            val result = CopilotStreamAdapter(getApplication()).runOneShot(
+                                                prompt = question,
+                                                model = cliModel,
+                                                workingDir = workingDir.absolutePath
+                                            )
+                                            result.getOrElse { err ->
+                                                err.message?.takeIf { it.isNotBlank() } ?: "Copilot request failed."
+                                            } to result.isFailure
                                         }
                                         EngineType.AGY -> "" to false
                                     }
@@ -1587,6 +1619,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (currentEngine == EngineType.CODEX) {
             _codexLoginRequested.value = true
+            return
+        }
+        if (currentEngine == EngineType.COPILOT) {
+            _copilotLoginRequested.value = true
             return
         }
         triggerGoogleAuth()

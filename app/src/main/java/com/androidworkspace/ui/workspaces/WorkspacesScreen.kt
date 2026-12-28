@@ -3960,11 +3960,13 @@ fun ConversationCard(
                             EngineType.AGY -> MaterialTheme.colorScheme.primaryContainer
                             EngineType.OPENCODE -> MaterialTheme.colorScheme.secondaryContainer
                             EngineType.CODEX -> MaterialTheme.colorScheme.tertiaryContainer
+                            EngineType.COPILOT -> MaterialTheme.colorScheme.surfaceContainerHighest
                         }
                         val badgeContent = when (conversation.engine) {
                             EngineType.AGY -> MaterialTheme.colorScheme.onPrimaryContainer
                             EngineType.OPENCODE -> MaterialTheme.colorScheme.onSecondaryContainer
                             EngineType.CODEX -> MaterialTheme.colorScheme.onTertiaryContainer
+                            EngineType.COPILOT -> MaterialTheme.colorScheme.onSurface
                         }
                         Surface(
                             shape = RoundedCornerShape(6.dp),

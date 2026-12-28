@@ -61,6 +61,7 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
@@ -171,6 +172,8 @@ fun SetupScreen(
     val openCodeAuthEntries by viewModel.openCodeAuthEntries.collectAsState()
     val codexInstallState by viewModel.codexInstallState.collectAsState()
     val codexAuthPreview by viewModel.codexAuthPreview.collectAsState()
+    val copilotInstallState by viewModel.copilotInstallState.collectAsState()
+    val copilotAuthPreview by viewModel.copilotAuthPreview.collectAsState()
 
     val authEvent by viewModel.authEvent.collectAsState()
     val isGeneratingAuth by viewModel.isGeneratingAuth.collectAsState()
@@ -354,6 +357,7 @@ fun SetupScreen(
                             agyaError = engineDownloadError,
                             openCodeInstallState = openCodeInstallState,
                             codexInstallState = codexInstallState,
+                            copilotInstallState = copilotInstallState,
                             onSelectEngine = { viewModel.selectSetupEngine(it) },
                             onInstallEngine = { engine -> viewModel.installEngine(engine, autoAdvance = true) },
                             onContinue = { viewModel.continueFromEngineSelect() },
@@ -376,6 +380,25 @@ fun SetupScreen(
                                     },
                                     onClearAuth = { onResult ->
                                         viewModel.clearCodexAuth(onResult)
+                                    },
+                                    onContinue = { viewModel.skipAuthToBatteryOptimization() },
+                                    onChangeEngine = { viewModel.backToEngineSelect() }
+                                )
+                            }
+
+                            EngineType.COPILOT -> {
+                                CopilotSetupAuthCard(
+                                    authPreview = copilotAuthPreview,
+                                    onStartBrowserSignIn = {
+                                        viewModel.prepareCopilotBrowserSignIn()
+                                        onOpenAlpineCommand(AlpineQuickCommand.COPILOT_LOGIN)
+                                    },
+                                    onRefreshAuth = { viewModel.refreshExternalAuthState() },
+                                    onSaveToken = { token, onResult ->
+                                        viewModel.saveCopilotToken(token, onResult)
+                                    },
+                                    onClearAuth = { onResult ->
+                                        viewModel.clearCopilotAuth(onResult)
                                     },
                                     onContinue = { viewModel.skipAuthToBatteryOptimization() },
                                     onChangeEngine = { viewModel.backToEngineSelect() }
@@ -694,6 +717,7 @@ private fun EngineSelectionCard(
     agyaError: String?,
     openCodeInstallState: OpenCodeInstallState,
     codexInstallState: CodexInstallState,
+    copilotInstallState: com.androidworkspace.runtime.CopilotInstallState,
     onSelectEngine: (EngineType) -> Unit,
     onInstallEngine: (EngineType) -> Unit,
     onContinue: () -> Unit,
@@ -704,16 +728,20 @@ private fun EngineSelectionCard(
 
     val isSelectedInstalled = when (selectedEngine) {
         EngineType.CODEX -> codexInstallState is CodexInstallState.Ready
+        EngineType.COPILOT -> copilotInstallState is com.androidworkspace.runtime.CopilotInstallState.Ready
         EngineType.OPENCODE -> openCodeInstallState is OpenCodeInstallState.Ready
         EngineType.AGY -> isAgyaInstalled
     }
     val isSelectedInstalling = when (selectedEngine) {
         EngineType.CODEX -> codexInstallState is CodexInstallState.Downloading || codexInstallState is CodexInstallState.Extracting
+        EngineType.COPILOT -> copilotInstallState is com.androidworkspace.runtime.CopilotInstallState.Downloading ||
+            copilotInstallState is com.androidworkspace.runtime.CopilotInstallState.Extracting
         EngineType.OPENCODE -> openCodeInstallState is OpenCodeInstallState.Downloading || openCodeInstallState is OpenCodeInstallState.Extracting
         EngineType.AGY -> isCheckingAgya || isDownloadingAgya
     }
     val selectedError = when (selectedEngine) {
         EngineType.CODEX -> (codexInstallState as? CodexInstallState.Error)?.message
+        EngineType.COPILOT -> (copilotInstallState as? com.androidworkspace.runtime.CopilotInstallState.Error)?.message
         EngineType.OPENCODE -> (openCodeInstallState as? OpenCodeInstallState.Error)?.message
         EngineType.AGY -> agyaError
     }
@@ -799,6 +827,39 @@ private fun EngineSelectionCard(
                     )
                 },
                 onClick = { onSelectEngine(EngineType.CODEX) }
+            )
+
+            // 2. GitHub Copilot
+            SetupEngineOptionTile(
+                title = "GitHub Copilot",
+                badge = "GitHub",
+                description = "GitHub Copilot coding agent (`copilot --prompt`). Sign in with GitHub or a fine-grained PAT.",
+                isSelected = selectedEngine == EngineType.COPILOT,
+                isInstalled = copilotInstallState is com.androidworkspace.runtime.CopilotInstallState.Ready,
+                isInstalling = copilotInstallState is com.androidworkspace.runtime.CopilotInstallState.Downloading ||
+                    copilotInstallState is com.androidworkspace.runtime.CopilotInstallState.Extracting,
+                progress = when (copilotInstallState) {
+                    is com.androidworkspace.runtime.CopilotInstallState.Downloading -> copilotInstallState.progress
+                    is com.androidworkspace.runtime.CopilotInstallState.Extracting -> copilotInstallState.progress
+                    else -> 0f
+                },
+                statusText = when (copilotInstallState) {
+                    is com.androidworkspace.runtime.CopilotInstallState.Ready -> "Installed (${copilotInstallState.version})"
+                    is com.androidworkspace.runtime.CopilotInstallState.Downloading -> copilotInstallState.phaseLabel.ifBlank { "Downloading Copilot..." }
+                    is com.androidworkspace.runtime.CopilotInstallState.Extracting -> copilotInstallState.statusLabel.ifBlank { "Extracting Copilot..." }
+                    is com.androidworkspace.runtime.CopilotInstallState.Error -> copilotInstallState.message
+                    com.androidworkspace.runtime.CopilotInstallState.NotInstalled ->
+                        if (isAlpineInstalled) "Ready to download" else "Downloads Micro Linux + Copilot"
+                },
+                isError = copilotInstallState is com.androidworkspace.runtime.CopilotInstallState.Error,
+                isDark = isDark,
+                icon = {
+                    com.androidworkspace.ui.components.EngineLogo(
+                        engine = EngineType.COPILOT,
+                        size = 28.dp
+                    )
+                },
+                onClick = { onSelectEngine(EngineType.COPILOT) }
             )
 
             // 2. OpenCode
@@ -1322,6 +1383,324 @@ private fun CodexSetupAuthCard(
                             Icon(Icons.Default.Security, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(if (isSaving) "Verifying..." else "Verify & Save API Key")
+                        }
+                    }
+                }
+            }
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                TextButton(
+                    onClick = onChangeEngine,
+                    enabled = !isSaving,
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Change Engine")
+                }
+                if (authPreview.isNullOrBlank()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        TextButton(
+                            onClick = onStartBrowserSignIn,
+                            enabled = !isSaving,
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Terminal,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Terminal Login",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        TextButton(
+                            onClick = onContinue,
+                            enabled = !isSaving,
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            Text("Skip for now")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CopilotSetupAuthCard(
+    authPreview: String?,
+    onStartBrowserSignIn: () -> Unit,
+    onRefreshAuth: () -> Unit,
+    onSaveToken: (String, (Result<Unit>) -> Unit) -> Unit,
+    onClearAuth: ((Result<Unit>) -> Unit) -> Unit,
+    onContinue: () -> Unit,
+    onChangeEngine: () -> Unit
+) {
+    val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val isDark = LocalIsDarkTheme.current
+    var tokenInput by remember { mutableStateOf("") }
+    var isTokenVisible by remember { mutableStateOf(false) }
+    var isSaving by remember { mutableStateOf(false) }
+    var tokenError by rememberSaveable { mutableStateOf<String?>(null) }
+    var showInAppBrowserAuth by rememberSaveable { mutableStateOf(false) }
+
+    if (showInAppBrowserAuth) {
+        com.androidworkspace.ui.components.InAppCliAuthSheet(
+            engine = EngineType.COPILOT,
+            onDismiss = { showInAppBrowserAuth = false },
+            onAuthCompleted = {
+                showInAppBrowserAuth = false
+                onRefreshAuth()
+            },
+            onOpenTerminalFallback = {
+                showInAppBrowserAuth = false
+                onStartBrowserSignIn()
+            }
+        )
+    }
+
+    fun submitToken() {
+        val validToken = com.androidworkspace.runtime.CopilotAuthManager.normalizeAndValidateToken(tokenInput)
+        if (validToken == null) {
+            tokenError = "Enter a valid GitHub token (10–512 characters, no spaces or line breaks)."
+            return
+        }
+        focusManager.clearFocus()
+        tokenError = null
+        isSaving = true
+        onSaveToken(validToken) { res ->
+            isSaving = false
+            res.onSuccess {
+                tokenInput = ""
+                isTokenVisible = false
+            }.onFailure { err ->
+                tokenError = err.message ?: "Failed to verify GitHub Copilot credentials."
+            }
+        }
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(28.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(animationSpec = AgyMotion.cardMorphIntSize())
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                com.androidworkspace.ui.components.EngineLogo(
+                    engine = EngineType.COPILOT,
+                    size = 32.dp
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Sign In to GitHub Copilot",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Authorize with GitHub or save a fine-grained PAT.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            if (!authPreview.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = semanticSuccessContainerColor(isDark),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            tint = semanticSuccessColor(isDark)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "GitHub Copilot Connected",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = onSemanticSuccessContainerColor(isDark)
+                            )
+                            Text(
+                                text = authPreview,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = onSemanticSuccessContainerColor(isDark)
+                            )
+                        }
+                        IconButton(
+                            onClick = { onClearAuth {} },
+                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteOutline,
+                                contentDescription = "Sign out",
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+                Button(
+                    onClick = onContinue,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text("Continue", fontWeight = FontWeight.SemiBold)
+                }
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Sign In with GitHub",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Opens GitHub device authorization in your browser to link your Copilot account.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Button(
+                            onClick = { showInAppBrowserAuth = true },
+                            enabled = !isSaving,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Sign In via GitHub", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Or Connect with GitHub Token",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        OutlinedTextField(
+                            value = tokenInput,
+                            onValueChange = {
+                                tokenInput = it
+                                tokenError = null
+                            },
+                            enabled = !isSaving,
+                            label = { Text("GitHub Personal Access Token") },
+                            placeholder = { Text("github_pat_...") },
+                            singleLine = true,
+                            isError = tokenError != null,
+                            supportingText = tokenError?.let { msg -> { Text(msg) } },
+                            visualTransformation = if (isTokenVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Password,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(onDone = { submitToken() }),
+                            trailingIcon = {
+                                Row {
+                                    if (tokenInput.isNotEmpty()) {
+                                        IconButton(
+                                            enabled = !isSaving,
+                                            onClick = {
+                                                tokenInput = ""
+                                                tokenError = null
+                                            }
+                                        ) {
+                                            Icon(Icons.Default.Clear, contentDescription = "Clear token")
+                                        }
+                                    } else {
+                                        IconButton(
+                                            enabled = !isSaving,
+                                            onClick = {
+                                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                                val clipText = cm?.primaryClip
+                                                    ?.takeIf { it.itemCount > 0 }
+                                                    ?.getItemAt(0)
+                                                    ?.coerceToText(context)
+                                                    ?.toString()
+                                                if (!clipText.isNullOrBlank()) {
+                                                    tokenInput = clipText.trim()
+                                                    tokenError = null
+                                                }
+                                            }
+                                        ) {
+                                            Icon(Icons.Default.ContentPaste, contentDescription = "Paste token")
+                                        }
+                                    }
+                                    IconButton(onClick = { isTokenVisible = !isTokenVisible }) {
+                                        Icon(
+                                            imageVector = if (isTokenVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                            contentDescription = if (isTokenVisible) "Hide token" else "Show token"
+                                        )
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        FilledTonalButton(
+                            onClick = { submitToken() },
+                            enabled = !isSaving && tokenInput.isNotBlank(),
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            Icon(Icons.Default.Security, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(if (isSaving) "Verifying..." else "Verify & Save Token")
                         }
                     }
                 }

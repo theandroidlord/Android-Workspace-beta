@@ -48,6 +48,7 @@ class CliAuthPtyManager(context: Context) {
     private val bootstrapper = EnvironmentBootstrapper(appContext)
     private val codexAuthManager = CodexAuthManager(appContext)
     private val openCodeAuthManager = OpenCodeAuthManager(appContext)
+    private val copilotAuthManager = CopilotAuthManager(appContext)
 
     private val sessionMutex = Mutex()
     private val generationCounter = AtomicLong(0L)
@@ -87,6 +88,17 @@ class CliAuthPtyManager(context: Context) {
             engine = EngineType.CODEX,
             command = listOf("/usr/local/bin/codex", "login", "--device-auth"),
             initialLabel = "Starting Codex device authentication...",
+            providerHint = ""
+        )
+    }
+
+    fun startCopilotDeviceAuth(scope: CoroutineScope) {
+        val guestExe = CopilotInstallManager.getInstance(appContext).getGuestBinaryPath()
+        startSession(
+            scope = scope,
+            engine = EngineType.COPILOT,
+            command = listOf(guestExe, "login"),
+            initialLabel = "Starting GitHub Copilot device sign-in...",
             providerHint = ""
         )
     }
@@ -149,6 +161,7 @@ class CliAuthPtyManager(context: Context) {
         val openCodeAuthFile = openCodeAuthManager.getAuthFile()
         val openCodeBaselineMtime = if (openCodeAuthFile.exists()) openCodeAuthFile.lastModified() else 0L
         val openCodeBaselineCount = openCodeAuthManager.listEntries().size
+        val copilotBaselineMtime = copilotAuthManager.getAuthSnapshotTimestamp()
 
         launchJob = scope.launch(Dispatchers.IO) {
             sessionMutex.withLock {
@@ -167,6 +180,8 @@ class CliAuthPtyManager(context: Context) {
                     bootstrapper.clearedVars.forEach { envMap.remove(it) }
                     envMap.remove("LD_LIBRARY_PATH")
                     envMap["HOME"] = "/root"
+                    envMap["COPILOT_HOME"] = "/root/.copilot"
+                    envMap["COPILOT_AUTO_UPDATE"] = "false"
                     envMap["TERM"] = "xterm-256color"
                     envMap["COLORTERM"] = "truecolor"
                     envMap["NO_BROWSER"] = "1"
@@ -195,7 +210,8 @@ class CliAuthPtyManager(context: Context) {
                                 engine = engine,
                                 codexBaselineMtime = codexBaselineMtime,
                                 openCodeBaselineMtime = openCodeBaselineMtime,
-                                openCodeBaselineCount = openCodeBaselineCount
+                                openCodeBaselineCount = openCodeBaselineCount,
+                                copilotBaselineMtime = copilotBaselineMtime
                             )
                             if (succeeded) {
                                 _phase.value = CliAuthPhase.Completed("${engine.displayName} signed in successfully.")
@@ -243,7 +259,8 @@ class CliAuthPtyManager(context: Context) {
                                 engine = engine,
                                 codexBaselineMtime = codexBaselineMtime,
                                 openCodeBaselineMtime = openCodeBaselineMtime,
-                                openCodeBaselineCount = openCodeBaselineCount
+                                openCodeBaselineCount = openCodeBaselineCount,
+                                copilotBaselineMtime = copilotBaselineMtime
                             )
                             if (updated) {
                                 logger.logProcess("CLI_AUTH_PTY", "${engine.displayName} credentials detected on disk.")
@@ -268,7 +285,8 @@ class CliAuthPtyManager(context: Context) {
         engine: EngineType,
         codexBaselineMtime: Long,
         openCodeBaselineMtime: Long,
-        openCodeBaselineCount: Int
+        openCodeBaselineCount: Int,
+        copilotBaselineMtime: Long
     ): Boolean {
         return when (engine) {
             EngineType.CODEX -> {
@@ -281,6 +299,10 @@ class CliAuthPtyManager(context: Context) {
                 val mtime = if (file.exists()) file.lastModified() else 0L
                 val entries = openCodeAuthManager.listEntries()
                 entries.isNotEmpty() && (mtime > openCodeBaselineMtime || entries.size > openCodeBaselineCount)
+            }
+            EngineType.COPILOT -> {
+                val mtime = copilotAuthManager.getAuthSnapshotTimestamp()
+                copilotAuthManager.hasCredentials() && mtime > copilotBaselineMtime
             }
             EngineType.AGY -> false
         }
@@ -382,7 +404,8 @@ class CliAuthPtyManager(context: Context) {
             val lower = url.lowercase()
             return !lower.contains("models.dev") &&
                 !lower.contains("github.com/anomalyco") &&
-                !lower.contains("github.com/openai/codex")
+                !lower.contains("github.com/openai/codex") &&
+                !lower.contains("github.com/github/copilot-cli")
         }
 
         internal fun extractDeviceCode(cleaned: String): String? {

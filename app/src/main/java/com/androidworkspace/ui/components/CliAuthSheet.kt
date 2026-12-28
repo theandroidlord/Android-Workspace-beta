@@ -110,7 +110,7 @@ private val OPENCODE_OAUTH_OPTIONS = listOf(
 
 /**
  * Native Material 3 Expressive bottom sheet for browser OAuth / device-code sign-in
- * for Codex and OpenCode, keeping Terminal Login strictly secondary.
+ * for Codex, GitHub Copilot, and OpenCode, keeping Terminal Login strictly secondary.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -173,8 +173,10 @@ fun InAppCliAuthSheet(
     }
 
     LaunchedEffect(engine) {
-        if (engine == EngineType.CODEX) {
-            manager.startCodexDeviceAuth(scope)
+        when (engine) {
+            EngineType.CODEX -> manager.startCodexDeviceAuth(scope)
+            EngineType.COPILOT -> manager.startCopilotDeviceAuth(scope)
+            else -> Unit
         }
     }
 
@@ -226,15 +228,19 @@ fun InAppCliAuthSheet(
                 EngineLogo(engine = engine, size = 36.dp, contentDescription = null)
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (engine == EngineType.CODEX) "Sign In with ChatGPT" else "Sign In to OpenCode",
+                        text = when (engine) {
+                            EngineType.CODEX -> "Sign In with ChatGPT"
+                            EngineType.COPILOT -> "Sign In with GitHub Copilot"
+                            else -> "Sign In to OpenCode"
+                        },
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = if (engine == EngineType.CODEX) {
-                            "Browser device authorization (ChatGPT Plus / Pro / Team)"
-                        } else {
-                            "Browser OAuth sign-in for your provider"
+                        text = when (engine) {
+                            EngineType.CODEX -> "Browser device authorization (ChatGPT Plus / Pro / Team)"
+                            EngineType.COPILOT -> "GitHub device authorization"
+                            else -> "Browser OAuth sign-in for your provider"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -477,10 +483,10 @@ fun InAppCliAuthSheet(
                     }
                     OutlinedButton(
                         onClick = {
-                            if (engine == EngineType.CODEX) {
-                                manager.startCodexDeviceAuth(scope)
-                            } else {
-                                manager.startOpenCodeOAuth(scope, selectedOpenCodeProvider.queryText)
+                            when (engine) {
+                                EngineType.CODEX -> manager.startCodexDeviceAuth(scope)
+                                EngineType.COPILOT -> manager.startCopilotDeviceAuth(scope)
+                                else -> manager.startOpenCodeOAuth(scope, selectedOpenCodeProvider.queryText)
                             }
                         },
                         shape = CircleShape,

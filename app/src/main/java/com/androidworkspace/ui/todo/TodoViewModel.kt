@@ -283,6 +283,19 @@ class TodoViewModel(application: Application) : AndroidViewModel(application) {
                             workingDir = workingDir.absolutePath
                         )
                     }
+                    com.androidworkspace.service.EngineType.COPILOT -> {
+                        val copilotMgr = com.androidworkspace.runtime.CopilotInstallManager.getInstance(getApplication())
+                        if (!copilotMgr.isInstalled()) {
+                            throw IllegalStateException("GitHub Copilot CLI is not installed. Install it in Engine Hub.")
+                        }
+                        com.androidworkspace.chat.CopilotStreamAdapter(getApplication()).runOneShot(
+                            prompt = prompt,
+                            model = appSettings.modelForEngine(activeEngine),
+                            workingDir = workingDir.absolutePath
+                        ).getOrElse { err ->
+                            throw IllegalStateException(err.message ?: "Copilot breakdown failed", err)
+                        }
+                    }
                     com.androidworkspace.service.EngineType.AGY -> {
                         if (!GlibcSymlinkManager(getApplication()).isEngineInstalled()) {
                             throw IllegalStateException("Antigravity engine is not installed. Install it in Engine Hub.")

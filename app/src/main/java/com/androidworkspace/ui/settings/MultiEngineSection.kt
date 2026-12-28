@@ -86,6 +86,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.androidworkspace.R
 import com.androidworkspace.runtime.CodexInstallState
+import com.androidworkspace.runtime.CopilotInstallState
 import com.androidworkspace.runtime.OpenCodeInstallState
 import com.androidworkspace.service.EngineType
 import com.androidworkspace.ui.components.LoadingMorphIndicator
@@ -137,6 +138,15 @@ fun MultiEngineSection(
     onSaveCodexApiKey: (String, (Result<Unit>) -> Unit) -> Unit = { _, cb -> cb(Result.success(Unit)) },
     onClearCodexAuth: ((Result<Unit>) -> Unit) -> Unit = { cb -> cb(Result.success(Unit)) },
     onOpenCodexLogin: () -> Unit = {},
+    copilotModel: String = "",
+    copilotInstallState: CopilotInstallState = CopilotInstallState.NotInstalled,
+    copilotAuthPreview: String? = null,
+    onCopilotModelChange: (String) -> Unit = {},
+    onInstallCopilot: () -> Unit = {},
+    onUninstallCopilot: () -> Unit = {},
+    onSaveCopilotToken: (String, (Result<Unit>) -> Unit) -> Unit = { _, cb -> cb(Result.success(Unit)) },
+    onClearCopilotAuth: ((Result<Unit>) -> Unit) -> Unit = { cb -> cb(Result.success(Unit)) },
+    onOpenCopilotLogin: () -> Unit = {},
     isAgyaInstalled: Boolean = true,
     isDownloadingAgya: Boolean = false,
     agyaDownloadProgress: Float = 0f,
@@ -149,9 +159,10 @@ fun MultiEngineSection(
     var showRemoveConfirmDialog by rememberSaveable { mutableStateOf(false) }
     var showOpenCodePrivacyDialog by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(openCodeInstallState, codexInstallState, isAgyaInstalled) {
+    LaunchedEffect(openCodeInstallState, codexInstallState, copilotInstallState, isAgyaInstalled) {
         if (openCodeInstallState is OpenCodeInstallState.Ready ||
             codexInstallState is CodexInstallState.Ready ||
+            copilotInstallState is CopilotInstallState.Ready ||
             isAgyaInstalled
         ) {
             showInstallGuidance = false
@@ -171,12 +182,14 @@ fun MultiEngineSection(
             isDownloadingAgya = isDownloadingAgya,
             openCodeInstallState = openCodeInstallState,
             codexInstallState = codexInstallState,
+            copilotInstallState = copilotInstallState,
             showInstallGuidance = showInstallGuidance,
             onSelectEngine = { engine ->
                 val isReady = when (engine) {
                     EngineType.AGY -> isAgyaInstalled
                     EngineType.OPENCODE -> openCodeInstallState is OpenCodeInstallState.Ready
                     EngineType.CODEX -> codexInstallState is CodexInstallState.Ready
+                    EngineType.COPILOT -> copilotInstallState is CopilotInstallState.Ready
                 }
                 if (!isReady) {
                     showInstallGuidance = true
@@ -196,6 +209,10 @@ fun MultiEngineSection(
             onInstallCodex = {
                 showInstallGuidance = false
                 onInstallCodex()
+            },
+            onInstallCopilot = {
+                showInstallGuidance = false
+                onInstallCopilot()
             }
         )
 
@@ -229,11 +246,12 @@ fun MultiEngineSection(
 
         // 4. Codex CLI runtime card
         SimpleCliRuntimeCard(
+            engine = EngineType.CODEX,
             isActive = selectedEngine == EngineType.CODEX,
             icon = Icons.Default.Terminal,
             title = "Codex",
             subtitle = "OpenAI coding agent (codex exec --json)",
-            shape = LastGroupShape,
+            shape = MiddleGroupShape,
             isDark = isDark,
             isReady = codexInstallState is CodexInstallState.Ready,
             isInstalling = codexInstallState is CodexInstallState.Downloading || codexInstallState is CodexInstallState.Extracting,
@@ -262,6 +280,44 @@ fun MultiEngineSection(
             onSaveSecret = onSaveCodexApiKey,
             onClearSecret = onClearCodexAuth,
             onOpenAuthScreen = onOpenCodexLogin
+        )
+
+        // 5. GitHub Copilot CLI runtime card
+        SimpleCliRuntimeCard(
+            engine = EngineType.COPILOT,
+            isActive = selectedEngine == EngineType.COPILOT,
+            icon = Icons.Default.Terminal,
+            title = "GitHub Copilot",
+            subtitle = "GitHub Copilot CLI agent (copilot --prompt)",
+            shape = LastGroupShape,
+            isDark = isDark,
+            isReady = copilotInstallState is CopilotInstallState.Ready,
+            isInstalling = copilotInstallState is CopilotInstallState.Downloading || copilotInstallState is CopilotInstallState.Extracting,
+            installProgress = when (copilotInstallState) {
+                is CopilotInstallState.Downloading -> copilotInstallState.progress
+                is CopilotInstallState.Extracting -> copilotInstallState.progress
+                else -> 0f
+            },
+            installStatusLabel = when (copilotInstallState) {
+                is CopilotInstallState.Ready -> copilotInstallState.version
+                is CopilotInstallState.Downloading -> copilotInstallState.phaseLabel
+                is CopilotInstallState.Extracting -> copilotInstallState.statusLabel
+                is CopilotInstallState.Error -> copilotInstallState.message
+                is CopilotInstallState.NotInstalled -> "Not installed"
+            },
+            errorMessage = (copilotInstallState as? CopilotInstallState.Error)?.message,
+            model = copilotModel,
+            modelPlaceholder = "e.g. claude-sonnet-4.5 or gpt-5",
+            authPreview = copilotAuthPreview,
+            authDialogTitle = "GitHub Copilot Token",
+            authDialogHint = "Enter a fine-grained GitHub PAT with the \"Copilot Requests\" permission.",
+            authKeyPlaceholder = "github_pat_...",
+            onModelChange = onCopilotModelChange,
+            onInstall = onInstallCopilot,
+            onUninstall = onUninstallCopilot,
+            onSaveSecret = onSaveCopilotToken,
+            onClearSecret = onClearCopilotAuth,
+            onOpenAuthScreen = onOpenCopilotLogin
         )
     }
 
@@ -338,14 +394,17 @@ private fun ActiveEngineSelectorCard(
     isDownloadingAgya: Boolean,
     openCodeInstallState: OpenCodeInstallState,
     codexInstallState: CodexInstallState,
+    copilotInstallState: CopilotInstallState,
     showInstallGuidance: Boolean,
     onSelectEngine: (EngineType) -> Unit,
     onInstallAgya: () -> Unit,
     onInstallOpenCode: () -> Unit,
-    onInstallCodex: () -> Unit
+    onInstallCodex: () -> Unit,
+    onInstallCopilot: () -> Unit
 ) {
     val isOpenCodeReady = openCodeInstallState is OpenCodeInstallState.Ready
     val isCodexReady = codexInstallState is CodexInstallState.Ready
+    val isCopilotReady = copilotInstallState is CopilotInstallState.Ready
     Surface(
         shape = FirstGroupShape,
         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -366,9 +425,10 @@ private fun ActiveEngineSelectorCard(
             )
 
             val engineOptions = listOf(
-                EngineType.AGY to "Antigravity",
+                EngineType.AGY to "AGY",
                 EngineType.OPENCODE to "OpenCode",
-                EngineType.CODEX to "Codex"
+                EngineType.CODEX to "Codex",
+                EngineType.COPILOT to "Copilot"
             )
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                 engineOptions.forEachIndexed { index, (engine, label) ->
@@ -382,7 +442,7 @@ private fun ActiveEngineSelectorCard(
                         icon = {
                             com.androidworkspace.ui.components.EngineLogo(
                                 engine = engine,
-                                size = 16.dp,
+                                size = 15.dp,
                                 contentDescription = null
                             )
                         },
@@ -399,10 +459,11 @@ private fun ActiveEngineSelectorCard(
             }
 
             AnimatedVisibility(
-                visible = (showInstallGuidance && (!isAgyaInstalled || !isOpenCodeReady || !isCodexReady)) ||
+                visible = (showInstallGuidance && (!isAgyaInstalled || !isOpenCodeReady || !isCodexReady || !isCopilotReady)) ||
                     (selectedEngine == EngineType.AGY && !isAgyaInstalled) ||
                     (selectedEngine == EngineType.OPENCODE && !isOpenCodeReady) ||
-                    (selectedEngine == EngineType.CODEX && !isCodexReady),
+                    (selectedEngine == EngineType.CODEX && !isCodexReady) ||
+                    (selectedEngine == EngineType.COPILOT && !isCopilotReady),
                 enter = expandVertically(AgyMotion.cardMorphIntSize()) + fadeIn(AgyMotion.subtleFadeSpec()),
                 exit = shrinkVertically(AgyMotion.cardMorphIntSize()) + fadeOut(AgyMotion.subtleFadeSpec())
             ) {
@@ -431,6 +492,9 @@ private fun ActiveEngineSelectorCard(
                             !isCodexReady && (codexInstallState is CodexInstallState.Downloading ||
                                 codexInstallState is CodexInstallState.Extracting) ->
                                 "Codex is currently installing. You can select it once setup finishes."
+                            !isCopilotReady && (copilotInstallState is CopilotInstallState.Downloading ||
+                                copilotInstallState is CopilotInstallState.Extracting) ->
+                                "GitHub Copilot is currently installing. You can select it once setup finishes."
                             else ->
                                 "Install the selected engine runtime below before switching to it."
                         }
@@ -463,6 +527,16 @@ private fun ActiveEngineSelectorCard(
                         ) {
                             TextButton(
                                 onClick = onInstallCodex,
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                            ) {
+                                Text("Install")
+                            }
+                        } else if (!isCopilotReady && (copilotInstallState is CopilotInstallState.NotInstalled ||
+                            copilotInstallState is CopilotInstallState.Error) &&
+                            selectedEngine == EngineType.COPILOT
+                        ) {
+                            TextButton(
+                                onClick = onInstallCopilot,
                                 modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                             ) {
                                 Text("Install")
@@ -1233,6 +1307,7 @@ private fun OpenCodeRuntimeCard(
 
 @Composable
 private fun SimpleCliRuntimeCard(
+    engine: EngineType,
     isActive: Boolean,
     icon: ImageVector,
     title: String,
@@ -1278,7 +1353,7 @@ private fun SimpleCliRuntimeCard(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 com.androidworkspace.ui.components.EngineLogo(
-                    engine = EngineType.CODEX,
+                    engine = engine,
                     size = 26.dp,
                     contentDescription = null
                 )

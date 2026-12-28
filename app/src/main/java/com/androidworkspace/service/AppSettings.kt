@@ -21,7 +21,8 @@ enum class EngineType(
 ) {
     AGY("agy", "Antigravity", "PRO"),
     OPENCODE("opencode", "OpenCode", "OPENCODE"),
-    CODEX("codex", "Codex", "CODEX");
+    CODEX("codex", "Codex", "CODEX"),
+    COPILOT("copilot", "Copilot", "COPILOT");
 
     val isExternalCli: Boolean
         get() = this != AGY
@@ -156,6 +157,11 @@ class AppSettings(private val context: Context) {
         prefs.getString(KEY_CODEX_MODEL, "")?.trim().orEmpty()
     )
     val codexModel: StateFlow<String> = _codexModel.asStateFlow()
+
+    private val _copilotModel = MutableStateFlow(
+        prefs.getString(KEY_COPILOT_MODEL, "")?.trim().orEmpty()
+    )
+    val copilotModel: StateFlow<String> = _copilotModel.asStateFlow()
 
     fun setModel(model: String) {
         val old = _selectedModel.value
@@ -350,10 +356,19 @@ class AppSettings(private val context: Context) {
         ChatLogger.getInstance(context).logSettings("SET_CODEX_MODEL", "$old -> $trimmed")
     }
 
+    fun setCopilotModel(model: String) {
+        val trimmed = model.trim()
+        val old = _copilotModel.value
+        prefs.edit().putString(KEY_COPILOT_MODEL, trimmed).apply()
+        _copilotModel.value = trimmed
+        ChatLogger.getInstance(context).logSettings("SET_COPILOT_MODEL", "$old -> $trimmed")
+    }
+
     fun modelForEngine(engine: EngineType): String = when (engine) {
         EngineType.AGY -> _selectedModel.value
         EngineType.OPENCODE -> _openCodeModel.value
         EngineType.CODEX -> _codexModel.value
+        EngineType.COPILOT -> _copilotModel.value
     }
 
     companion object {
@@ -387,6 +402,7 @@ class AppSettings(private val context: Context) {
         private const val KEY_SELECTED_ENGINE = "selected_engine"
         private const val KEY_OPENCODE_MODEL = "opencode_model"
         private const val KEY_CODEX_MODEL = "codex_model"
+        private const val KEY_COPILOT_MODEL = "copilot_model"
 
         const val DEFAULT_MODEL = "gemini-4-hydrogen-high"
         const val DEFAULT_EFFORT = "high"

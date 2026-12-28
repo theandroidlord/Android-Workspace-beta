@@ -26,10 +26,14 @@ class McpConfigManager(context: Context) {
     fun codexConfigFile(): File =
         File(AlpineManager.getInstance(appContext).alpineDir, "root/.codex/config.toml")
 
+    fun copilotConfigFile(): File =
+        File(AlpineManager.getInstance(appContext).alpineDir, "root/.copilot/mcp-config.json")
+
     fun listServers(engine: EngineType): Result<List<McpServerItem>> = runCatching {
         when (engine) {
             EngineType.OPENCODE -> listOpenCodeServers(openCodeConfigFile())
             EngineType.CODEX -> listCodexServers(codexConfigFile())
+            EngineType.COPILOT -> listCopilotServers(copilotConfigFile())
             EngineType.AGY -> emptyList()
         }
     }
@@ -60,6 +64,14 @@ class McpConfigManager(context: Context) {
                     extraArgs = extraArgs,
                     envOrHeaders = envOrHeaders
                 )
+                EngineType.COPILOT -> addCopilotServer(
+                    file = copilotConfigFile(),
+                    name = name,
+                    transport = transport,
+                    commandOrUrl = commandOrUrl,
+                    extraArgs = extraArgs,
+                    envOrHeaders = envOrHeaders
+                )
                 EngineType.AGY -> error("Antigravity MCP uses agy CLI")
             }
         }
@@ -70,6 +82,7 @@ class McpConfigManager(context: Context) {
             when (engine) {
                 EngineType.OPENCODE -> toggleOpenCodeServer(openCodeConfigFile(), name, enable)
                 EngineType.CODEX -> toggleCodexServer(codexConfigFile(), name, enable)
+                EngineType.COPILOT -> toggleCopilotServer(copilotConfigFile(), name, enable)
                 EngineType.AGY -> error("Antigravity MCP uses agy CLI")
             }
         }
@@ -80,6 +93,7 @@ class McpConfigManager(context: Context) {
             when (engine) {
                 EngineType.OPENCODE -> removeOpenCodeServer(openCodeConfigFile(), name)
                 EngineType.CODEX -> removeCodexServer(codexConfigFile(), name)
+                EngineType.COPILOT -> removeCopilotServer(copilotConfigFile(), name)
                 EngineType.AGY -> error("Antigravity MCP uses agy CLI")
             }
         }
@@ -89,6 +103,90 @@ class McpConfigManager(context: Context) {
         private val BARE_TOML_KEY_REGEX = Regex("""^[A-Za-z0-9_-]+$""")
         private val SECTION_HEADER_REGEX = Regex("""^\s*(?:\[\[([^\[\]]+)]]|\[([^\[\]]+)])\s*(?:#.*)?$""")
         private val configLock = Any()
+
+        // =====================================================================
+        // GitHub Copilot (`mcp-config.json`)
+        // =====================================================================
+
+        fun listCopilotServers(file: File): List<McpServerItem> {
+            val root = runCatching { readJsonObjectOrEmpty(file) }.getOrNull() ?: return emptyList()
+            val serversObj = root.optJSONObject("mcpServers") ?: return emptyList()
+            val items = mutableListOf<McpServerItem>()
+            val keys = serversObj.keys()
+            while (keys.hasNext()) {
+                val name = keys.next()
+                val obj = serversObj.optJSONObject(name) ?: continue
+                val url = obj.optString("url", "").trim()
+                val command = obj.optString("command", "").trim()
+                val transport = obj.optString("type", "").trim()
+                    .ifBlank { if (url.isNotBlank()) "http" else "stdio" }
+                val enabled = if (obj.has("enabled")) obj.optBoolean("enabled", true) else true
+                items += McpServerItem(
+                    name = name,
+                    transport = transport,
+                    target = url.ifBlank { command },
+                    enabled = enabled,
+                    statusText = if (enabled) "enabled" else "disabled"
+                )
+            }
+            return items.sortedBy { it.name.lowercase() }
+        }
+
+        fun addCopilotServer(
+            file: File,
+            name: String,
+            transport: String,
+            commandOrUrl: String,
+            extraArgs: List<String>,
+            envOrHeaders: List<Pair<String, String>>
+        ) {
+            val root = readJsonObjectOrEmpty(file)
+            val serversObj = root.optJSONObject("mcpServers") ?: JSONObject().also { root.put("mcpServers", it) }
+            val isHttp = transport.equals("http", ignoreCase = true) || transport.equals("sse", ignoreCase = true)
+            val entry = JSONObject().apply {
+                put("type", if (isHttp) transport.lowercase() else "local")
+                put("enabled", true)
+                if (isHttp) {
+                    put("url", commandOrUrl.trim())
+                    if (envOrHeaders.isNotEmpty()) {
+                        put("headers", JSONObject().apply {
+                            envOrHeaders.forEach { (k, v) -> put(k, v) }
+                        })
+                    }
+                } else {
+                    put("command", commandOrUrl.trim())
+                    if (extraArgs.isNotEmpty()) {
+                        put("args", JSONArray().apply { extraArgs.forEach { put(it) } })
+                    }
+                    if (envOrHeaders.isNotEmpty()) {
+                        put("env", JSONObject().apply {
+                            envOrHeaders.forEach { (k, v) -> put(k, v) }
+                        })
+                    }
+                }
+            }
+            serversObj.put(name.trim(), entry)
+            writeSecureAtomically(file, root.toString(2) + "\n")
+        }
+
+        fun toggleCopilotServer(file: File, name: String, enable: Boolean) {
+            if (!file.exists()) return
+            val root = readJsonObjectOrEmpty(file)
+            val serversObj = root.optJSONObject("mcpServers") ?: return
+            val entry = serversObj.optJSONObject(name) ?: return
+            entry.put("enabled", enable)
+            writeSecureAtomically(file, root.toString(2) + "\n")
+        }
+
+        fun removeCopilotServer(file: File, name: String) {
+            if (!file.exists()) return
+            val root = readJsonObjectOrEmpty(file)
+            val serversObj = root.optJSONObject("mcpServers") ?: return
+            if (serversObj.has(name)) {
+                serversObj.remove(name)
+                writeSecureAtomically(file, root.toString(2) + "\n")
+            }
+        }
 
         // =====================================================================
         // OpenCode (`opencode.json`)

@@ -278,17 +278,20 @@ fun AppRoot(
             val agya = glibcManager.isEngineInstalled()
             val openCode = com.androidworkspace.runtime.OpenCodeInstallManager.getInstance(context).isInstalled()
             val codex = com.androidworkspace.runtime.CodexInstallManager.getInstance(context).isInstalled()
-            val anyInstalled = agya || openCode || codex
+            val copilot = com.androidworkspace.runtime.CopilotInstallManager.getInstance(context).isInstalled()
+            val anyInstalled = agya || openCode || codex || copilot
             if (appSettings.setupCompleted.value && anyInstalled) {
                 val selected = appSettings.selectedEngine.value
                 val activeInstalled = when (selected) {
                     com.androidworkspace.service.EngineType.AGY -> agya
                     com.androidworkspace.service.EngineType.OPENCODE -> openCode
                     com.androidworkspace.service.EngineType.CODEX -> codex
+                    com.androidworkspace.service.EngineType.COPILOT -> copilot
                 }
                 if (!activeInstalled) {
                     val fallback = when {
                         codex -> com.androidworkspace.service.EngineType.CODEX
+                        copilot -> com.androidworkspace.service.EngineType.COPILOT
                         openCode -> com.androidworkspace.service.EngineType.OPENCODE
                         else -> com.androidworkspace.service.EngineType.AGY
                     }
@@ -312,6 +315,7 @@ fun AppRoot(
     var showTerminalFromSetup by rememberSaveable { mutableStateOf(false) }
     var setupAuthWatchEngine by rememberSaveable { mutableStateOf<String?>(null) }
     var setupCodexBaselineMtime by rememberSaveable { mutableStateOf(0L) }
+    var setupCopilotBaselineMtime by rememberSaveable { mutableStateOf(0L) }
     var setupOpenCodeBaselineMtime by rememberSaveable { mutableStateOf(0L) }
     var setupOpenCodeBaselineCount by rememberSaveable { mutableIntStateOf(0) }
 
@@ -327,6 +331,11 @@ fun AppRoot(
                         val file = mgr.getAuthFile()
                         val mtime = if (file.exists()) file.lastModified() else 0L
                         mgr.hasCredentials() && mtime > setupCodexBaselineMtime
+                    }
+                    com.androidworkspace.service.EngineType.COPILOT.id -> {
+                        val mgr = com.androidworkspace.runtime.CopilotAuthManager(context)
+                        val mtime = mgr.getAuthSnapshotTimestamp()
+                        mgr.hasCredentials() && mtime > setupCopilotBaselineMtime
                     }
                     com.androidworkspace.service.EngineType.OPENCODE.id -> {
                         val mgr = com.androidworkspace.runtime.OpenCodeAuthManager(context)
@@ -384,6 +393,10 @@ fun AppRoot(
                         val file = com.androidworkspace.runtime.CodexAuthManager(context).getAuthFile()
                         setupCodexBaselineMtime = if (file.exists()) file.lastModified() else 0L
                         setupAuthWatchEngine = com.androidworkspace.service.EngineType.CODEX.id
+                    }
+                    com.androidworkspace.ui.terminal.AlpineQuickCommand.COPILOT_LOGIN -> {
+                        setupCopilotBaselineMtime = com.androidworkspace.runtime.CopilotAuthManager(context).getAuthSnapshotTimestamp()
+                        setupAuthWatchEngine = com.androidworkspace.service.EngineType.COPILOT.id
                     }
                     com.androidworkspace.ui.terminal.AlpineQuickCommand.OPENCODE_AUTH,
                     com.androidworkspace.ui.terminal.AlpineQuickCommand.OPENCODE_AUTH_LOGIN -> {
@@ -463,6 +476,8 @@ fun MainAppScaffold(
     var openCodeAuthBaselineCount by rememberSaveable { mutableIntStateOf(0) }
     var awaitingCodexBrowserSignIn by rememberSaveable { mutableStateOf(false) }
     var codexAuthBaselineMtime by rememberSaveable { mutableStateOf(0L) }
+    var awaitingCopilotBrowserSignIn by rememberSaveable { mutableStateOf(false) }
+    var copilotAuthBaselineMtime by rememberSaveable { mutableStateOf(0L) }
 
     val activityContext = LocalContext.current
     LaunchedEffect(awaitingOpenCodeBrowserSignIn) {
@@ -512,6 +527,26 @@ fun MainAppScaffold(
         }
     }
 
+    LaunchedEffect(awaitingCopilotBrowserSignIn) {
+        if (awaitingCopilotBrowserSignIn) {
+            val copilotAuthMgr = com.androidworkspace.runtime.CopilotAuthManager(activityContext)
+            while (awaitingCopilotBrowserSignIn) {
+                kotlinx.coroutines.delay(1200L)
+                val (hasCreds, mtime) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    copilotAuthMgr.hasCredentials() to copilotAuthMgr.getAuthSnapshotTimestamp()
+                }
+                if (hasCreds && mtime > copilotAuthBaselineMtime) {
+                    awaitingCopilotBrowserSignIn = false
+                    settingsViewModel.selectEngine(com.androidworkspace.service.EngineType.COPILOT)
+                    settingsViewModel.refreshOpenCodeStatus()
+                    chatViewModel.showEngineSwitchPill("Switched to GitHub Copilot")
+                    showEngineHub = false
+                    selectedTabIndex = AppTab.CHAT.ordinal
+                }
+            }
+        }
+    }
+
     val startOpenCodeBrowserSignIn = {
         val authMgr = com.androidworkspace.runtime.OpenCodeAuthManager(activityContext)
         val authFile = authMgr.getAuthFile()
@@ -530,6 +565,15 @@ fun MainAppScaffold(
         awaitingCodexBrowserSignIn = true
         showEngineHub = false
         terminalViewModel.launchAlpineCommand(com.androidworkspace.ui.terminal.AlpineQuickCommand.CODEX_LOGIN)
+        selectedTabIndex = AppTab.TERMINAL.ordinal
+    }
+
+    val startCopilotBrowserSignIn = {
+        val copilotAuthMgr = com.androidworkspace.runtime.CopilotAuthManager(activityContext)
+        copilotAuthBaselineMtime = copilotAuthMgr.getAuthSnapshotTimestamp()
+        awaitingCopilotBrowserSignIn = true
+        showEngineHub = false
+        terminalViewModel.launchAlpineCommand(com.androidworkspace.ui.terminal.AlpineQuickCommand.COPILOT_LOGIN)
         selectedTabIndex = AppTab.TERMINAL.ordinal
     }
 
@@ -647,6 +691,7 @@ fun MainAppScaffold(
                 onOpenAbout = { showAboutDialog = true },
                 onOpenDrawer = null,
                 onStartCodexBrowserSignIn = startCodexBrowserSignIn,
+                onStartCopilotBrowserSignIn = startCopilotBrowserSignIn,
                 onStartOpenCodeBrowserSignIn = startOpenCodeBrowserSignIn,
                 modifier = Modifier.consumeWindowInsets(
                     WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Start)
@@ -748,6 +793,7 @@ fun MainAppScaffold(
                     onOpenAbout = { showAboutDialog = true },
                     onOpenDrawer = null,
                     onStartCodexBrowserSignIn = startCodexBrowserSignIn,
+                onStartCopilotBrowserSignIn = startCopilotBrowserSignIn,
                     onStartOpenCodeBrowserSignIn = startOpenCodeBrowserSignIn,
                     modifier = Modifier.consumeWindowInsets(
                         WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Start)
@@ -815,6 +861,7 @@ fun MainAppScaffold(
                 },
                 onOpenAbout = { showAboutDialog = true },
                 onStartCodexBrowserSignIn = startCodexBrowserSignIn,
+                onStartCopilotBrowserSignIn = startCopilotBrowserSignIn,
                 onStartOpenCodeBrowserSignIn = startOpenCodeBrowserSignIn,
                 onOpenDrawer = {
                     scope.launch { drawerState.open() }
@@ -1261,15 +1308,17 @@ private fun MainTabContent(
     onOpenAbout: () -> Unit,
     onStartOpenCodeBrowserSignIn: () -> Unit = {},
     onStartCodexBrowserSignIn: () -> Unit = {},
+    onStartCopilotBrowserSignIn: () -> Unit = {},
     onOpenDrawer: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Box(modifier = modifier.fillMaxSize()) {
         val openCodeLoginRequested by chatViewModel.openCodeLoginRequested.collectAsState()
         val codexLoginRequested by chatViewModel.codexLoginRequested.collectAsState()
+        val copilotLoginRequested by chatViewModel.copilotLoginRequested.collectAsState()
         val engineSwitchState by chatViewModel.engineSwitchState.collectAsState()
-        LaunchedEffect(openCodeLoginRequested, codexLoginRequested) {
-            if (openCodeLoginRequested || codexLoginRequested) {
+        LaunchedEffect(openCodeLoginRequested, codexLoginRequested, copilotLoginRequested) {
+            if (openCodeLoginRequested || codexLoginRequested || copilotLoginRequested) {
                 onOpenEngineHub()
             }
         }
@@ -1428,13 +1477,16 @@ private fun MainTabContent(
                 onOpenCodeLoginHandled = { chatViewModel.consumeOpenCodeLoginRequest() },
                 openCodexLogin = codexLoginRequested,
                 onOpenCodexLoginHandled = { chatViewModel.consumeCodexLoginRequest() },
+                openCopilotLogin = copilotLoginRequested,
+                onOpenCopilotLoginHandled = { chatViewModel.consumeCopilotLoginRequest() },
                 onSwitchToChatWithPill = { pillMsg ->
                     chatViewModel.showEngineSwitchPill(pillMsg)
                     onCloseEngineHub()
                     onSelectTab(AppTab.CHAT)
                 },
                 onStartOpenCodeBrowserSignIn = onStartOpenCodeBrowserSignIn,
-                onStartCodexBrowserSignIn = onStartCodexBrowserSignIn
+                onStartCodexBrowserSignIn = onStartCodexBrowserSignIn,
+                onStartCopilotBrowserSignIn = onStartCopilotBrowserSignIn
             )
         }
 
