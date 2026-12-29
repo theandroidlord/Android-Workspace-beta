@@ -101,15 +101,16 @@ class CopilotAuthManager(private val context: Context) {
         }
         return runCatching {
             val startMs = System.currentTimeMillis()
-            val repaired = copilotInstall.ensureBinaryHealthy()
-            val guestBin = copilotInstall.getGuestBinaryPath()
             val alpineManager = AlpineManager.getInstance(context)
             alpineManager.ensureRootfsConfigured()
+            val glibcReady = copilotInstall.ensureGlibcRuntime()
+            val guestBin = copilotInstall.getGuestBinaryPath()
             val fullCmd = ProotRunner.buildProotArgs(
                 context = context,
                 alpineDir = alpineManager.alpineDir,
                 command = listOf(guestBin, "--version"),
-                workingDir = "/root"
+                workingDir = "/root",
+                extraBinds = ProotRunner.copilotExtraBinds(context, alpineManager.alpineDir)
             )
             val prootEnv = ProotRunner.getProotEnvironment(context, alpineManager.alpineDir)
             val pb = ProcessBuilder(fullCmd)
@@ -126,7 +127,7 @@ class CopilotAuthManager(private val context: Context) {
             }
             logger.logCopilot(
                 "Running Copilot CLI verification command",
-                "guestBin=$guestBin, gnuHashRepaired=$repaired, cmd=${fullCmd.joinToString(" ")}"
+                "guestBin=$guestBin, glibcReady=$glibcReady, cmd=${fullCmd.joinToString(" ")}"
             )
             pb.redirectErrorStream(true)
             val proc = pb.start()

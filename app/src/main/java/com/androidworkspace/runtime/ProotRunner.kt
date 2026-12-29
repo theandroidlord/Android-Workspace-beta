@@ -104,6 +104,46 @@ object ProotRunner {
         }
     }
 
+    private const val LDD_GLIBC_STUB_CONTENT = "#!/bin/sh\n# ldd (GNU C Library) 2.36\n"
+
+    internal fun ensureGuestFileMountPoint(alpineDir: File, guestRelativePath: String) {
+        val alpineCanonical = runCatching { alpineDir.canonicalPath }.getOrNull() ?: return
+        val relative = guestRelativePath.trimStart(File.separatorChar)
+        if (relative.isEmpty()) return
+        val target = File(alpineDir, relative)
+        val targetPath = target.toPath()
+        if (java.nio.file.Files.isSymbolicLink(targetPath) || target.exists()) return
+        val parent = target.parentFile ?: return
+        if (!parent.exists()) {
+            parent.mkdirs()
+        }
+        val parentCanonical = runCatching { parent.canonicalPath }.getOrNull() ?: return
+        if (parentCanonical != alpineCanonical && !parentCanonical.startsWith(alpineCanonical + File.separator)) {
+            return
+        }
+        runCatching {
+            target.createNewFile()
+        }
+    }
+
+    fun ensureCopilotLddStub(context: Context): File {
+        val stubDir = File(context.filesDir, "glibc-rt")
+        ensureSecureDir0700(stubDir)
+        val stubFile = File(stubDir, "ldd-glibc-stub")
+        if (!stubFile.exists() || runCatching { stubFile.readText(Charsets.UTF_8) }.getOrNull() != LDD_GLIBC_STUB_CONTENT) {
+            stubFile.writeText(LDD_GLIBC_STUB_CONTENT, Charsets.UTF_8)
+        }
+        stubFile.setReadable(true, false)
+        stubFile.setExecutable(true, false)
+        return stubFile
+    }
+
+    fun copilotExtraBinds(context: Context, alpineDir: File): List<String> {
+        val stub = ensureCopilotLddStub(context)
+        ensureGuestFileMountPoint(alpineDir, "usr/bin/ldd")
+        return listOf("${stub.absolutePath}:/usr/bin/ldd")
+    }
+
     private fun isSubpathOrEqual(childPath: String, parentPath: String): Boolean {
         val normalizedParent = parentPath.trimEnd(File.separatorChar)
         return childPath == normalizedParent || childPath.startsWith(normalizedParent + File.separatorChar)
@@ -319,6 +359,8 @@ object ProotRunner {
             args.add("${bootstrapper.tmpDir.absolutePath}:/tmp")
         }
 
+        appendGlibcLoaderBind(args, alpineDir)
+
         for (bind in extraBinds) {
             args.add("-b")
             args.add(bind)
@@ -326,6 +368,15 @@ object ProotRunner {
 
         args.addAll(command)
         return args
+    }
+
+    internal fun appendGlibcLoaderBind(args: MutableList<String>, alpineDir: File) {
+        val glibcLoader = File(alpineDir, "lib/aarch64-linux-gnu/ld-linux-aarch64.so.1")
+        if (glibcLoader.exists() && glibcLoader.isFile) {
+            ensureGuestFileMountPoint(alpineDir, "lib/ld-linux-aarch64.so.1")
+            args.add("-b")
+            args.add("${glibcLoader.absolutePath}:/lib/ld-linux-aarch64.so.1")
+        }
     }
 
     /**
