@@ -287,4 +287,34 @@ class ProotRunnerTest {
             cmd.takeLast(3)
         )
     }
+
+    @Test
+    fun testAppendGlibcLoaderBind_addsBindWhenLoaderPresent() {
+        val alpineDir = tempFolder.newFolder("alpine_loader")
+        val argsWithout = mutableListOf<String>()
+        ProotRunner.appendGlibcLoaderBind(argsWithout, alpineDir)
+        assertTrue(argsWithout.isEmpty())
+
+        val libGnu = File(alpineDir, "lib/aarch64-linux-gnu").apply { mkdirs() }
+        val loader = File(libGnu, "ld-linux-aarch64.so.1").apply { writeText("loader") }
+
+        val argsWith = mutableListOf<String>()
+        ProotRunner.appendGlibcLoaderBind(argsWith, alpineDir)
+        assertEquals(listOf("-b", "${loader.absolutePath}:/lib/ld-linux-aarch64.so.1"), argsWith)
+        assertTrue(File(alpineDir, "lib/ld-linux-aarch64.so.1").exists())
+    }
+
+    @Test
+    fun testEnsureGuestFileMountPoint_ignoresTraversalAndPreservesExisting() {
+        val alpineDir = tempFolder.newFolder("alpine_mount")
+        val existing = File(alpineDir, "usr/bin/ldd").apply {
+            parentFile?.mkdirs()
+            writeText("real-ldd")
+        }
+        ProotRunner.ensureGuestFileMountPoint(alpineDir, "usr/bin/ldd")
+        assertEquals("real-ldd", existing.readText())
+
+        ProotRunner.ensureGuestFileMountPoint(alpineDir, "../escape")
+        assertFalse(File(alpineDir.parentFile, "escape").exists())
+    }
 }

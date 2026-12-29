@@ -247,14 +247,19 @@ object TerminalSessionManager {
 
                         if (useAlpineForSession) {
                             alpineManager.ensureRootfsConfigured()
-                            if (selectedEngine == com.androidworkspace.service.EngineType.COPILOT ||
-                                startupShellCommand == AlpineQuickCommand.COPILOT_LOGIN.shellCommand
-                            ) {
-                                val repaired = com.androidworkspace.runtime.CopilotInstallManager.getInstance(appContext).ensureBinaryHealthy()
-                                com.androidworkspace.service.ChatLogger.getInstance(appContext).logCopilot(
-                                    "Terminal: Preparing Copilot session",
-                                    "startupCmd=${startupShellCommand ?: selectedEngine.id}, gnuHashRepaired=$repaired, workingDir=${resolvedHostDir ?: "/root"}"
-                                )
+                            val copilotMgr = com.androidworkspace.runtime.CopilotInstallManager.getInstance(appContext)
+                            val isCopilotLaunch = (effectiveType != TerminalSessionType.ALPINE_SHELL &&
+                                selectedEngine == com.androidworkspace.service.EngineType.COPILOT) ||
+                                startupShellCommand == AlpineQuickCommand.COPILOT_LOGIN.shellCommand ||
+                                (startupShellCommand?.trimStart()?.startsWith("copilot") == true)
+                            if (isCopilotLaunch || copilotMgr.isInstalled()) {
+                                val glibcReady = copilotMgr.ensureGlibcRuntime()
+                                if (isCopilotLaunch) {
+                                    com.androidworkspace.service.ChatLogger.getInstance(appContext).logCopilot(
+                                        "Terminal: Preparing Copilot session",
+                                        "startupCmd=${startupShellCommand ?: selectedEngine.id}, glibcReady=$glibcReady, workingDir=${resolvedHostDir ?: "/root"}"
+                                    )
+                                }
                             }
                             val resolvedWorkingDir = resolvedHostDir ?: "/root"
                             val hostWorkingDir = resolvedHostDir ?: alpineManager.alpineDir.absolutePath
@@ -281,11 +286,15 @@ object TerminalSessionManager {
                             } else {
                                 mutableListOf(shellExecutable, "-l").apply { addAll(extraArgs) }
                             }
+                            val copilotExtraBinds = if (isCopilotLaunch) {
+                                ProotRunner.copilotExtraBinds(appContext, alpineManager.alpineDir)
+                            } else emptyList()
                             val rawArgs = ProotRunner.buildProotArgs(
                                 context = appContext,
                                 alpineDir = alpineManager.alpineDir,
                                 command = prootCommand,
-                                workingDir = resolvedWorkingDir
+                                workingDir = resolvedWorkingDir,
+                                extraBinds = copilotExtraBinds
                             )
 
                             // termux.c passes argv[0] as args[0]. So args[0] must be "libproot.so"!

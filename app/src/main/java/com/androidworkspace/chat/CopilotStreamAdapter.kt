@@ -308,7 +308,7 @@ class CopilotStreamAdapter(private val context: Context) {
         model: String
     ): Process {
         alpineManager.ensureRootfsConfigured()
-        copilotInstall.ensureBinaryHealthy()
+        copilotInstall.ensureGlibcRuntime()
         val guestExe = copilotInstall.getGuestBinaryPath()
         val cmdArgs = buildExecArgs(
             prompt = prompt,
@@ -320,7 +320,8 @@ class CopilotStreamAdapter(private val context: Context) {
             context = appContext,
             alpineDir = alpineManager.alpineDir,
             command = cmdArgs,
-            workingDir = workingDir
+            workingDir = workingDir,
+            extraBinds = ProotRunner.copilotExtraBinds(appContext, alpineManager.alpineDir)
         )
         val pb = ProcessBuilder(fullCmd)
         pb.directory(ProotRunner.getProotTmpDir(appContext))

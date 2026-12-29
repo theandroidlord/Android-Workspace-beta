@@ -193,15 +193,20 @@ class CliAuthPtyManager(context: Context) {
                     if (!isActive || generationCounter.get() != generation) return@withLock
                     alpineManager.ensureRootfsConfigured()
                     bootstrapper.setupFilesystem().getOrThrow()
-                    val repaired = if (engine == EngineType.COPILOT) {
-                        CopilotInstallManager.getInstance(appContext).ensureBinaryHealthy()
+                    val glibcReady = if (engine == EngineType.COPILOT) {
+                        CopilotInstallManager.getInstance(appContext).ensureGlibcRuntime()
                     } else false
+
+                    val extraBinds = if (engine == EngineType.COPILOT) {
+                        ProotRunner.copilotExtraBinds(appContext, alpineManager.alpineDir)
+                    } else emptyList()
 
                     val fullCommand = ProotRunner.buildProotArgs(
                         context = appContext,
                         alpineDir = alpineManager.alpineDir,
                         command = command,
-                        workingDir = "/root"
+                        workingDir = "/root",
+                        extraBinds = extraBinds
                     )
                     val envMap = ProotRunner.getProotEnvironment(appContext, alpineManager.alpineDir).toMutableMap()
                     bootstrapper.clearedVars.forEach { envMap.remove(it) }
@@ -217,7 +222,7 @@ class CliAuthPtyManager(context: Context) {
                     logAuth(
                         engine,
                         "Launching PRoot PTY auth process",
-                        "cmd=${fullCommand.joinToString(" ")}\nrepaired=$repaired, baselineMtime=$copilotBaselineMtime, env=[HOME=${envMap["HOME"]}, COPILOT_HOME=${envMap["COPILOT_HOME"]}, TERM=${envMap["TERM"]}, NO_BROWSER=${envMap["NO_BROWSER"]}, BROWSER=${envMap["BROWSER"]}]"
+                        "cmd=${fullCommand.joinToString(" ")}\nglibcReady=$glibcReady, baselineMtime=$copilotBaselineMtime, env=[HOME=${envMap["HOME"]}, COPILOT_HOME=${envMap["COPILOT_HOME"]}, TERM=${envMap["TERM"]}, NO_BROWSER=${envMap["NO_BROWSER"]}, BROWSER=${envMap["BROWSER"]}]"
                     )
 
                     val argv = if (fullCommand.size > 1) fullCommand.drop(1).toTypedArray() else emptyArray()

@@ -63,7 +63,8 @@ object CopilotDiagnostics {
                     appendLine("prootBin=${prootBin.absolutePath} (exists=${prootBin.exists()}, len=${prootBin.length()})")
                     appendLine("prootLoader=${prootLoader.absolutePath} (exists=${prootLoader.exists()}, len=${prootLoader.length()})")
                     appendLine("installedVersion=${installManager.getInstalledVersion() ?: "(none)"}, guestBin=$guestBin")
-                    appendLine("elf=${CopilotGnuHashRepair.inspectElfSummary(hostBin)}")
+                    appendLine("elf=${CopilotElfInspector.inspectElfSummary(hostBin)}")
+                    appendLine("glibcRuntime=${CopilotInstallManager.hasGlibcRuntime(alpineDir)}")
                     appendLine("auth=${authManager.describeAuthStateForLog()}")
                 }.trim(),
                 LogLevel.INFO
@@ -77,18 +78,18 @@ object CopilotDiagnostics {
                 return@withContext
             }
 
-            // 2. Kernel VA bits, ASLR, page size, Alpine packages, and ldd output
+            // 2. Kernel VA bits, ASLR, page size, glibc libs, and ldd output
             val envProbeScript = """
                 echo "UNAME=${'$'}(uname -a 2>&1)"
                 echo "ALPINE=${'$'}(cat /etc/alpine-release 2>/dev/null || echo unknown)"
                 echo "PAGESIZE=${'$'}(getconf PAGESIZE 2>/dev/null || echo unknown)"
                 echo "ASLR=${'$'}(cat /proc/sys/kernel/randomize_va_space 2>/dev/null || echo unreadable)"
                 echo "NODE_BIN=${'$'}(command -v node 2>/dev/null || echo none) ${'$'}(node --version 2>/dev/null || true)"
-                echo "APK_LIBS=${'$'}(apk info -e libstdc++ libgcc libssl3 libcrypto3 gcompat libucontext 2>&1 | tr '\n' ' ')"
+                echo "GLIBC_LIBS=${'$'}(ls -1 /lib/aarch64-linux-gnu 2>/dev/null | tr '\n' ' ')"
                 echo "--- MAPS_TAIL ---"
                 tail -n 6 /proc/self/maps 2>/dev/null || true
                 echo "--- LDD ---"
-                ldd "$guestBin" 2>&1 || true
+                /lib/ld-linux-aarch64.so.1 --list "$guestBin" 2>&1 || ldd "$guestBin" 2>&1 || true
             """.trimIndent()
 
             val envRes = runCatching {
@@ -112,11 +113,13 @@ object CopilotDiagnostics {
 
             // 3. Run copilot --version with PROOT_VERBOSE=9 to pinpoint the exact syscall/mmap before SIGSEGV
             if (hostBin.exists()) {
+                val copilotBinds = ProotRunner.copilotExtraBinds(appContext, alpineDir)
                 val traceRes = runCatching {
                     ProotRunner.execute(
                         context = appContext,
                         alpineDir = alpineDir,
                         command = listOf(guestBin, "--version"),
+                        extraBinds = copilotBinds,
                         timeoutMs = PROBE_TIMEOUT_MS,
                         extraEnv = mapOf(
                             "COPILOT_HOME" to "/root/.copilot",
@@ -140,7 +143,7 @@ object CopilotDiagnostics {
                     )
                 }
 
-                // 4. Quick A/B runtime probes (V8 --jitless, --max-old-space-size, direct ld-musl)
+                // 4. Quick A/B runtime probes (V8 --jitless, --max-old-space-size, direct ld-linux-aarch64)
                 val abProbes = listOf(
                     "jitless" to mapOf("NODE_OPTIONS" to "--jitless"),
                     "small_heap_no_uring" to mapOf("NODE_OPTIONS" to "--max-old-space-size=256", "UV_USE_IO_URING" to "0")
@@ -152,6 +155,7 @@ object CopilotDiagnostics {
                             context = appContext,
                             alpineDir = alpineDir,
                             command = listOf(guestBin, "--version"),
+                            extraBinds = copilotBinds,
                             timeoutMs = PROBE_TIMEOUT_MS,
                             extraEnv = mapOf(
                                 "COPILOT_HOME" to "/root/.copilot",
@@ -164,11 +168,12 @@ object CopilotDiagnostics {
                             (probeRes?.let { formatTailLines(it.stdout + "\n" + it.stderr, maxLines = 4).replace('\n', ' ') } ?: "failed")
                     )
                 }
-                val ldMuslRes = runCatching {
+                val ldLinuxRes = runCatching {
                     ProotRunner.execute(
                         context = appContext,
                         alpineDir = alpineDir,
-                        command = listOf("/lib/ld-musl-aarch64.so.1", guestBin, "--version"),
+                        command = listOf("/lib/ld-linux-aarch64.so.1", guestBin, "--version"),
+                        extraBinds = copilotBinds,
                         timeoutMs = PROBE_TIMEOUT_MS,
                         extraEnv = mapOf(
                             "COPILOT_HOME" to "/root/.copilot",
@@ -177,8 +182,8 @@ object CopilotDiagnostics {
                     )
                 }.getOrNull()
                 abSummary.appendLine(
-                    "direct_ld_musl: exit=${ldMuslRes?.exitCode ?: "err"} (${ldMuslRes?.durationMs ?: 0}ms) -> " +
-                        (ldMuslRes?.let { formatTailLines(it.stdout + "\n" + it.stderr, maxLines = 4).replace('\n', ' ') } ?: "failed")
+                    "direct_ld_linux: exit=${ldLinuxRes?.exitCode ?: "err"} (${ldLinuxRes?.durationMs ?: 0}ms) -> " +
+                        (ldLinuxRes?.let { formatTailLines(it.stdout + "\n" + it.stderr, maxLines = 4).replace('\n', ' ') } ?: "failed")
                 )
 
                 logger.logCopilot(

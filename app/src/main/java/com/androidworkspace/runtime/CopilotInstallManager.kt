@@ -1,6 +1,7 @@
 package com.androidworkspace.runtime
 
 import android.content.Context
+import android.system.Os
 import android.util.Log
 import com.androidworkspace.service.AppSettings
 import com.androidworkspace.service.ChatLogger
@@ -48,7 +49,8 @@ sealed class CopilotInstallState {
 
 /**
  * Manages on-demand installation and lifecycle of the GitHub Copilot CLI
- * (`copilot-linuxmusl-arm64.tar.gz`) inside the Alpine Linux PRoot rootfs.
+ * (`copilot-linux-arm64.tar.gz`) and its Debian bookworm arm64 glibc runtime
+ * inside the Alpine Linux PRoot rootfs.
  */
 class CopilotInstallManager private constructor(private val context: Context) {
 
@@ -56,14 +58,29 @@ class CopilotInstallManager private constructor(private val context: Context) {
         private const val TAG = "CopilotInstallManager"
         private const val RELEASES_LATEST_API_URL =
             "https://api.github.com/repos/github/copilot-cli/releases/latest"
-        private const val ASSET_NAME = "copilot-linuxmusl-arm64.tar.gz"
-        private const val FALLBACK_ASSET_NAME = "copilot-linux-arm64.tar.gz"
+        internal const val ASSET_NAME = "copilot-linux-arm64.tar.gz"
+        internal const val GLIBC_BUNDLE_ASSET = "glibc-bookworm-arm64.tar.gz"
         private const val VERSION_FILE_NAME = ".copilot-version"
         private const val CONNECT_TIMEOUT_MS = 20_000
         private const val READ_TIMEOUT_MS = 60_000
         private const val MAX_REDIRECTS = 5
         private const val MAX_DOWNLOAD_BYTES = 512L * 1024L * 1024L
         private const val MAX_CHECKSUMS_BYTES = 1L * 1024L * 1024L
+
+        internal val REQUIRED_GLIBC_LIBS = listOf(
+            "ld-linux-aarch64.so.1",
+            "libc.so.6",
+            "libm.so.6",
+            "libdl.so.2",
+            "libpthread.so.0",
+            "libutil.so.1",
+            "librt.so.1",
+            "libresolv.so.2",
+            "libnss_dns.so.2",
+            "libnss_files.so.2",
+            "libstdc++.so.6",
+            "libgcc_s.so.1"
+        )
 
         private val ALLOWED_DOWNLOAD_HOSTS = setOf(
             "api.github.com",
@@ -97,12 +114,72 @@ class CopilotInstallManager private constructor(private val context: Context) {
             if (!OpenCodeInstallManager.extractBinaryFromTarGz(
                     archive = archiveFile,
                     destination = destinationFile,
-                    allowedBinaryNames = setOf("copilot", "copilot-linuxmusl-arm64", "copilot-linux-arm64")
+                    allowedBinaryNames = setOf("copilot", "copilot-linux-arm64")
                 )
             ) {
                 return false
             }
             return OpenCodeInstallManager.validateElfBinary(destinationFile)
+        }
+
+        internal fun hasGlibcRuntime(alpineDir: File): Boolean {
+            val libDir = File(alpineDir, "lib/aarch64-linux-gnu")
+            if (!libDir.exists() || !libDir.isDirectory) return false
+            for (name in REQUIRED_GLIBC_LIBS) {
+                val f = File(libDir, name)
+                if (!f.exists() || !f.isFile || f.length() == 0L) return false
+            }
+            val loader = File(libDir, "ld-linux-aarch64.so.1")
+            return loader.canExecute()
+        }
+
+        internal fun deployGlibcRuntimeFromArchive(archiveFile: File, alpineDir: File): Boolean {
+            val targetDir = File(alpineDir, "lib/aarch64-linux-gnu")
+            val stagingDir = File(alpineDir, "lib/.aarch64-linux-gnu.staged.${System.nanoTime()}")
+            return try {
+                if (!stagingDir.exists() && !stagingDir.mkdirs()) return false
+                val res = TarExtractor.extract(archiveFile, stagingDir)
+                if (!res.isSuccess) {
+                    Log.w(TAG, "Errors extracting glibc runtime: ${res.errors.joinToString("; ")}")
+                    return false
+                }
+                for (name in REQUIRED_GLIBC_LIBS) {
+                    val stagedFile = File(stagingDir, name)
+                    if (!stagedFile.exists() || !stagedFile.isFile || stagedFile.length() == 0L) {
+                        Log.w(TAG, "Missing expected glibc library after extraction: $name")
+                        return false
+                    }
+                }
+                if (!targetDir.exists() && !targetDir.mkdirs()) return false
+                runCatching { Os.chmod(targetDir.absolutePath, 0x1ED) }
+                targetDir.setReadable(true, false)
+                targetDir.setExecutable(true, false)
+                for (name in REQUIRED_GLIBC_LIBS) {
+                    val src = File(stagingDir, name)
+                    val dst = File(targetDir, name)
+                    try {
+                        Files.move(
+                            src.toPath(),
+                            dst.toPath(),
+                            StandardCopyOption.ATOMIC_MOVE,
+                            StandardCopyOption.REPLACE_EXISTING
+                        )
+                    } catch (_: Exception) {
+                        Files.move(
+                            src.toPath(),
+                            dst.toPath(),
+                            StandardCopyOption.REPLACE_EXISTING
+                        )
+                    }
+                    runCatching { Os.chmod(dst.absolutePath, 0x1ED) }
+                    dst.setReadable(true, false)
+                    dst.setExecutable(true, false)
+                }
+                ProotRunner.ensureGuestFileMountPoint(alpineDir, "lib/ld-linux-aarch64.so.1")
+                true
+            } finally {
+                stagingDir.deleteRecursively()
+            }
         }
     }
 
@@ -117,7 +194,7 @@ class CopilotInstallManager private constructor(private val context: Context) {
     private val logger = ChatLogger.getInstance(context)
     private val alpineManager = AlpineManager.getInstance(context)
     private val installMutex = Mutex()
-    private val repairLock = Any()
+    private val glibcDeployLock = Any()
 
     private val _installState = MutableStateFlow<CopilotInstallState>(CopilotInstallState.NotInstalled)
     val installState: StateFlow<CopilotInstallState> = _installState.asStateFlow()
@@ -127,22 +204,36 @@ class CopilotInstallManager private constructor(private val context: Context) {
     }
 
     /**
-     * Checks the installed standalone Copilot binary and repairs its `.gnu.hash` table
-     * in-place if it matches the corrupted upstream `copilot-linuxmusl-arm64` layout.
+     * Ensures the Debian bookworm arm64 glibc runtime is deployed in `<alpineDir>/lib/aarch64-linux-gnu/`.
+     * Called during [install] and before Copilot launches.
      */
-    fun ensureBinaryHealthy(): Boolean = synchronized(repairLock) {
-        val bin = getHostBinaryFile()
-        if (!bin.exists() || !bin.isFile || bin.length() == 0L) return false
-        return runCatching {
-            val repaired = CopilotGnuHashRepair.repairIfNeeded(bin)
-            if (repaired) {
-                Log.i(TAG, "Repaired corrupted .gnu.hash in ${bin.absolutePath}")
-                logger.logProcess("COPILOT_INSTALL", "Repaired corrupted .gnu.hash symbol table in Copilot CLI")
+    fun ensureGlibcRuntime(): Boolean = synchronized(glibcDeployLock) {
+        val alpineDir = alpineManager.alpineDir
+        if (hasGlibcRuntime(alpineDir)) {
+            ProotRunner.ensureGuestFileMountPoint(alpineDir, "lib/ld-linux-aarch64.so.1")
+            return@synchronized true
+        }
+        if (!alpineDir.exists()) return@synchronized false
+
+        val tempArchive = File(context.cacheDir, "glibc_bookworm_${System.nanoTime()}.tar.gz")
+        return@synchronized try {
+            context.assets.open(GLIBC_BUNDLE_ASSET).use { input ->
+                FileOutputStream(tempArchive).use { output ->
+                    input.copyTo(output)
+                }
             }
-            repaired
-        }.onFailure { err ->
-            Log.w(TAG, "Failed checking/repairing Copilot binary: ${err.message}", err)
-        }.getOrDefault(false)
+            val deployed = deployGlibcRuntimeFromArchive(tempArchive, alpineDir)
+            if (deployed) {
+                Log.i(TAG, "Deployed Debian bookworm arm64 glibc runtime to ${alpineDir.absolutePath}/lib/aarch64-linux-gnu")
+            }
+            deployed
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed deploying Debian bookworm arm64 glibc runtime: ${e.message}", e)
+            logger.logError("COPILOT_INSTALL", "Failed deploying glibc runtime: ${e.message}", e)
+            false
+        } finally {
+            runCatching { tempArchive.delete() }
+        }
     }
 
     fun getGuestBinaryPath(): String {
@@ -165,9 +256,15 @@ class CopilotInstallManager private constructor(private val context: Context) {
 
     private fun getVersionFile(): File = File(alpineManager.alpineDir, "usr/local/bin/$VERSION_FILE_NAME")
 
+    /**
+     * Strictly read-only installation check.
+     * Any binary requesting `ld-musl` (legacy broken build) is treated as not installed.
+     */
     fun isInstalled(): Boolean {
         val bin = getHostBinaryFile()
-        if (bin.exists() && bin.isFile && bin.length() > 0L) return true
+        if (bin.exists() && bin.isFile && bin.length() > 0L) {
+            return CopilotElfInspector.isGlibcAarch64Binary(bin)
+        }
         val npmBin = File(alpineManager.alpineDir, "usr/local/lib/node_modules/@github/copilot/bin/copilot.js")
         if (npmBin.exists() && npmBin.isFile) return true
         val npmIndex = File(alpineManager.alpineDir, "usr/local/lib/node_modules/@github/copilot/index.js")
@@ -191,9 +288,6 @@ class CopilotInstallManager private constructor(private val context: Context) {
     }
 
     suspend fun refreshStatus() = withContext(Dispatchers.IO) {
-        if (isInstalled()) {
-            ensureBinaryHealthy()
-        }
         refreshStatusSync()
     }
 
@@ -222,15 +316,7 @@ class CopilotInstallManager private constructor(private val context: Context) {
                     phaseLabel = "Checking latest GitHub Copilot CLI release..."
                 )
                 runCatching {
-                    alpineManager.installPackages(
-                        "libstdc++",
-                        "ca-certificates",
-                        "libgcc",
-                        "libssl3",
-                        "libcrypto3",
-                        "gcompat",
-                        "libucontext"
-                    )
+                    alpineManager.installPackages("ca-certificates")
                 }
 
                 val spec = resolveLatestReleaseAsset()
@@ -261,19 +347,13 @@ class CopilotInstallManager private constructor(private val context: Context) {
                 if (!extracted || !staged.exists()) {
                     throw IllegalStateException("Failed to extract a valid ARM64 Copilot binary from archive")
                 }
+                if (!CopilotElfInspector.isGlibcAarch64Binary(staged)) {
+                    val interp = CopilotElfInspector.readElfInterpreter(staged) ?: "unknown"
+                    throw IllegalStateException("Unexpected Copilot ELF interpreter ($interp); expected glibc ARM64")
+                }
                 staged.setExecutable(true, false)
                 staged.setReadable(true, false)
                 staged.setWritable(true, true)
-
-                val repaired = runCatching { CopilotGnuHashRepair.repairIfNeeded(staged) }
-                    .onFailure { err ->
-                        Log.w(TAG, "Skipped .gnu.hash repair on staged Copilot binary: ${err.message}", err)
-                    }
-                    .getOrDefault(false)
-                if (repaired) {
-                    Log.i(TAG, "Repaired corrupted .gnu.hash in downloaded Copilot binary")
-                    logger.logProcess("COPILOT_INSTALL", "Repaired corrupted .gnu.hash symbol table in Copilot CLI")
-                }
 
                 try {
                     Files.move(
@@ -294,14 +374,24 @@ class CopilotInstallManager private constructor(private val context: Context) {
                 stagedBinary = null
 
                 _installState.value = CopilotInstallState.Extracting(
+                    progress = 0.85f,
+                    statusLabel = "Deploying glibc runtime..."
+                )
+                if (!ensureGlibcRuntime()) {
+                    throw IllegalStateException("Failed to deploy Debian bookworm arm64 glibc runtime")
+                }
+
+                _installState.value = CopilotInstallState.Extracting(
                     progress = 0.9f,
                     statusLabel = "Verifying Copilot CLI..."
                 )
+                val copilotBinds = ProotRunner.copilotExtraBinds(context, alpineManager.alpineDir)
                 val versionResult = runCatching {
                     ProotRunner.execute(
                         context = context,
                         alpineDir = alpineManager.alpineDir,
                         command = listOf("/usr/local/bin/copilot", "--version"),
+                        extraBinds = copilotBinds,
                         extraEnv = mapOf(
                             "COPILOT_HOME" to "/root/.copilot",
                             "COPILOT_AUTO_UPDATE" to "false"
@@ -311,7 +401,7 @@ class CopilotInstallManager private constructor(private val context: Context) {
                 val combinedOutput = ((versionResult?.stdout ?: "") + "\n" + (versionResult?.stderr ?: ""))
                 logger.logCopilot(
                     "Install verification: copilot --version exited with code=${versionResult?.exitCode}",
-                    "binarySize=${hostBinary.length()}, gnuHashRepaired=$repaired, stdout=${versionResult?.stdout?.trim().orEmpty().ifEmpty { "(empty)" }}, stderr=${versionResult?.stderr?.trim().orEmpty().ifEmpty { "(empty)" }}",
+                    "binarySize=${hostBinary.length()}, interp=${CopilotElfInspector.readElfInterpreter(hostBinary) ?: "unknown"}, stdout=${versionResult?.stdout?.trim().orEmpty().ifEmpty { "(empty)" }}, stderr=${versionResult?.stderr?.trim().orEmpty().ifEmpty { "(empty)" }}",
                     if (versionResult?.exitCode == 0) LogLevel.INFO else LogLevel.ERROR
                 )
                 if (combinedOutput.contains("Node-API symbol", ignoreCase = true) ||
@@ -438,13 +528,9 @@ class CopilotInstallManager private constructor(private val context: Context) {
             val assets = json.optJSONArray("assets")
                 ?: throw IllegalStateException("Copilot release response missing assets array")
 
-            var chosenName = ASSET_NAME
             var targetUrl: String? = null
             var targetSize = 0L
             var directDigest: String? = null
-            var fallbackUrl: String? = null
-            var fallbackSize = 0L
-            var fallbackDigest: String? = null
             var checksumsUrl: String? = null
 
             for (i in 0 until assets.length()) {
@@ -453,15 +539,9 @@ class CopilotInstallManager private constructor(private val context: Context) {
                 val dlUrl = asset.optString("browser_download_url", "").trim()
                 when {
                     name == ASSET_NAME -> {
-                        chosenName = name
                         targetUrl = dlUrl
                         targetSize = asset.optLong("size", 0L).coerceAtLeast(0L)
                         directDigest = OpenCodeInstallManager.parseSha256Digest(asset.optString("digest", ""))
-                    }
-                    name == FALLBACK_ASSET_NAME -> {
-                        fallbackUrl = dlUrl
-                        fallbackSize = asset.optLong("size", 0L).coerceAtLeast(0L)
-                        fallbackDigest = OpenCodeInstallManager.parseSha256Digest(asset.optString("digest", ""))
                     }
                     name.equals("SHA256SUMS", ignoreCase = true) ||
                         name.equals("SHA256SUMS.txt", ignoreCase = true) ||
@@ -473,21 +553,16 @@ class CopilotInstallManager private constructor(private val context: Context) {
                 }
             }
 
-            val resolvedUrl = (targetUrl ?: fallbackUrl)?.takeIf { isAllowedDownloadUrl(it) }
+            val resolvedUrl = targetUrl?.takeIf { isAllowedDownloadUrl(it) }
                 ?: throw SecurityException("Copilot release missing ARM64 Linux asset ($ASSET_NAME)")
-            if (targetUrl == null) {
-                chosenName = FALLBACK_ASSET_NAME
-            }
-            val resolvedSize = if (targetUrl != null) targetSize else fallbackSize
-            val resolvedDigest = (if (targetUrl != null) directDigest else fallbackDigest)
-                ?: checksumsUrl?.let { fetchChecksumsSha256(it, chosenName) }
+            val resolvedDigest = directDigest ?: checksumsUrl?.let { fetchChecksumsSha256(it, ASSET_NAME) }
 
             return ReleaseAssetSpec(
                 tag = tag,
-                assetName = chosenName,
+                assetName = ASSET_NAME,
                 downloadUrl = resolvedUrl,
                 expectedSha256 = resolvedDigest,
-                expectedSize = resolvedSize
+                expectedSize = targetSize
             )
         } finally {
             conn.disconnect()
