@@ -179,7 +179,7 @@ class CodeHighlighterTest {
 
     @Test
     fun highlightCodeLine_highlightsHtmlAndXmlTagNamesAndPreservesNonTagLessThan() {
-        val htmlLine = "<div class=\"card\"><ns:item-row>42</ns:item-row></div>"
+        val htmlLine = "<div id=\"card\"><ns:item-row>42</ns:item-row></div>"
         val res = highlightCodeLine(htmlLine, "html", testColors)
         assertEquals(htmlLine, res.text)
 
