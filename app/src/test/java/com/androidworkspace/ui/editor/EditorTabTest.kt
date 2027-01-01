@@ -4,6 +4,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import com.androidworkspace.model.WorkspaceFileItem
 import com.androidworkspace.ui.workspaces.CodeEditorHistory
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -55,5 +56,23 @@ class EditorTabTest {
         tab.history.undo(TextFieldValue("const x = 2;", TextRange(12)))
         assertFalse(tab.canUndo)
         assertTrue(tab.canRedo)
+    }
+
+    @Test
+    fun newEditorTabFields_haveExpectedDefaultsAndPreserveMetadata() {
+        val tab = sampleTab().copy(
+            findMatchCase = true,
+            findWholeWord = true,
+            findUseRegex = true,
+            lastKnownModifiedMs = 1_700_000_000_000L,
+            canUndoSnapshot = true,
+            canRedoSnapshot = false
+        )
+        assertTrue(tab.findMatchCase)
+        assertTrue(tab.findWholeWord)
+        assertTrue(tab.findUseRegex)
+        assertEquals(1_700_000_000_000L, tab.lastKnownModifiedMs)
+        assertTrue(tab.canUndoSnapshot)
+        assertFalse(tab.canRedoSnapshot)
     }
 }

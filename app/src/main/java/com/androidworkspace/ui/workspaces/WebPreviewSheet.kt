@@ -140,6 +140,8 @@ import com.androidworkspace.ui.theme.AgyMotion
 import com.androidworkspace.ui.theme.LocalIsDarkTheme
 import com.androidworkspace.ui.theme.LocalReducedMotion
 import com.androidworkspace.ui.theme.MonospaceFontFamily
+import com.androidworkspace.ui.theme.semanticSuccessColor
+import com.androidworkspace.ui.theme.semanticSuccessContainerColor
 import java.io.ByteArrayInputStream
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -698,8 +700,8 @@ private fun ServerStatusPill(
     reducedMotion: Boolean,
     isDarkTheme: Boolean
 ) {
-    val liveGreen = if (isDarkTheme) Color(0xFF81C995) else Color(0xFF1E8E3E)
-    val liveBg = if (isDarkTheme) Color(0xFF1E3A28) else Color(0xFFE6F4EA)
+    val liveGreen = semanticSuccessColor(isDarkTheme)
+    val liveBg = semanticSuccessContainerColor(isDarkTheme)
 
     val containerColor by animateColorAsState(
         targetValue = when (status) {

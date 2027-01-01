@@ -5,6 +5,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -138,5 +139,61 @@ class CodeHighlighterTest {
             assertEquals("Mismatch text for $lang", expected.text, viaCharSeq.text)
             assertEquals("Mismatch spans for $lang", expected.spanStyles, viaCharSeq.spanStyles)
         }
+    }
+
+    @Test
+    fun resolveHighlightLanguageConfig_providesExpectedLineCommentPrefixes() {
+        assertEquals("//", resolveHighlightLanguageConfig("kt").lineCommentPrefix)
+        assertEquals("//", resolveHighlightLanguageConfig("tsx").lineCommentPrefix)
+        assertEquals("//", resolveHighlightLanguageConfig("scss").lineCommentPrefix)
+        assertEquals("#", resolveHighlightLanguageConfig("py").lineCommentPrefix)
+        assertEquals("#", resolveHighlightLanguageConfig("sh").lineCommentPrefix)
+        assertEquals("--", resolveHighlightLanguageConfig("sql").lineCommentPrefix)
+        assertEquals("--", resolveHighlightLanguageConfig("lua").lineCommentPrefix)
+        assertNull(resolveHighlightLanguageConfig("css").lineCommentPrefix)
+        assertNull(resolveHighlightLanguageConfig("html").lineCommentPrefix)
+        assertNull(resolveHighlightLanguageConfig("md").lineCommentPrefix)
+    }
+
+    @Test
+    fun highlightCodeLine_highlightsAnnotationsInSupportedLanguages() {
+        val ktLine = "@Composable fun Screen() {}"
+        val ktRes = highlightCodeLine(ktLine, "kt", testColors)
+        assertEquals(ktLine, ktRes.text)
+        val ktAnnotations = ktRes.spanStyles
+            .filter { it.item.color == testColors.number && it.item.fontWeight == FontWeight.Medium }
+            .map { ktLine.substring(it.start, it.end) }
+        assertEquals(listOf("@Composable"), ktAnnotations)
+
+        val pyLine = "@dataclass class User:"
+        val pyRes = highlightCodeLine(pyLine, "py", testColors)
+        val pyAnnotations = pyRes.spanStyles
+            .filter { it.item.color == testColors.number && it.item.fontWeight == FontWeight.Medium }
+            .map { pyLine.substring(it.start, it.end) }
+        assertEquals(listOf("@dataclass"), pyAnnotations)
+
+        val sqlLine = "SELECT @var FROM dual"
+        val sqlRes = highlightCodeLine(sqlLine, "sql", testColors)
+        assertTrue(sqlRes.spanStyles.none { it.item.fontWeight == FontWeight.Medium })
+    }
+
+    @Test
+    fun highlightCodeLine_highlightsHtmlAndXmlTagNamesAndPreservesNonTagLessThan() {
+        val htmlLine = "<div class=\"card\"><ns:item-row>42</ns:item-row></div>"
+        val res = highlightCodeLine(htmlLine, "html", testColors)
+        assertEquals(htmlLine, res.text)
+
+        val tagSpans = res.spanStyles
+            .filter { it.item.color == testColors.keyword && it.item.fontWeight == FontWeight.SemiBold }
+            .map { htmlLine.substring(it.start, it.end) }
+        assertEquals(listOf("div", "ns:item-row", "ns:item-row", "div"), tagSpans)
+
+        val nonTagLine = "1 < 2"
+        val nonTagRes = highlightCodeLine(nonTagLine, "xml", testColors)
+        assertEquals(nonTagLine, nonTagRes.text)
+        val numbers = nonTagRes.spanStyles
+            .filter { it.item.color == testColors.number }
+            .map { nonTagLine.substring(it.start, it.end) }
+        assertEquals(listOf("1", "2"), numbers)
     }
 }

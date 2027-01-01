@@ -468,4 +468,239 @@ class VisualCodeEditorTest {
         assertEquals(5, CodeEditorTextOps.findSegmentIndexForOffset(segments, 119))
         assertEquals(5, CodeEditorTextOps.findSegmentIndexForOffset(segments, 999))
     }
+
+    // ---- CodeEditorTextOps.findMatchRanges (matchCase / wholeWord / useRegex) ----
+
+    @Test
+    fun findMatchRanges_respectsMatchCaseAndWholeWord() {
+        val text = "Foo foo foobar _foo foo_bar"
+
+        val caseSensitive = CodeEditorTextOps.findMatchRanges(text, "Foo", matchCase = true)
+        assertEquals(listOf(0..2), caseSensitive)
+
+        val wholeWordCaseInsensitive = CodeEditorTextOps.findMatchRanges(text, "foo", wholeWord = true)
+        assertEquals(listOf(0..2, 4..6), wholeWordCaseInsensitive)
+
+        val wholeWordCaseSensitive = CodeEditorTextOps.findMatchRanges(
+            text,
+            "foo",
+            matchCase = true,
+            wholeWord = true
+        )
+        assertEquals(listOf(4..6), wholeWordCaseSensitive)
+    }
+
+    @Test
+    fun findMatchRanges_supportsRegexWholeWordAndHandlesInvalidOrZeroLengthRegexSafely() {
+        val text = "item1 item22 myitem1"
+
+        val regexMatches = CodeEditorTextOps.findMatchRanges(
+            text,
+            "item\\d+",
+            matchCase = true,
+            wholeWord = false,
+            useRegex = true
+        )
+        assertEquals(listOf(0..4, 6..11, 15..19), regexMatches)
+
+        val regexWholeWord = CodeEditorTextOps.findMatchRanges(
+            text,
+            "item\\d+",
+            matchCase = true,
+            wholeWord = true,
+            useRegex = true
+        )
+        assertEquals(listOf(0..4, 6..11), regexWholeWord)
+
+        // Invalid regex must safely return empty list without throwing
+        assertTrue(
+            CodeEditorTextOps.findMatchRanges(text, "(unclosed[", useRegex = true).isEmpty()
+        )
+
+        // Zero-length regex match must terminate without infinite loop
+        val zeroLenMatches = CodeEditorTextOps.findMatchRanges("ab", "a*", useRegex = true)
+        assertEquals(listOf(0..0), zeroLenMatches)
+    }
+
+    // ---- CodeEditorTextOps.replaceAllOccurrences (matchCase / wholeWord / useRegex) ----
+
+    @Test
+    fun replaceAllOccurrences_respectsMatchCaseWholeWordAndUseRegex() {
+        val text = "Foo foo foobar val1 val22"
+
+        val (caseRes, caseCount) = CodeEditorTextOps.replaceAllOccurrences(
+            value = TextFieldValue(text, TextRange(0)),
+            query = "foo",
+            replacement = "baz",
+            matchCase = true
+        )
+        assertEquals(2, caseCount)
+        assertEquals("Foo baz bazbar val1 val22", caseRes.text)
+
+        val (wordRes, wordCount) = CodeEditorTextOps.replaceAllOccurrences(
+            value = TextFieldValue(text, TextRange(0)),
+            query = "foo",
+            replacement = "baz",
+            matchCase = false,
+            wholeWord = true
+        )
+        assertEquals(2, wordCount)
+        assertEquals("baz baz foobar val1 val22", wordRes.text)
+
+        val (regexRes, regexCount) = CodeEditorTextOps.replaceAllOccurrences(
+            value = TextFieldValue(text, TextRange(0)),
+            query = "val\\d+",
+            replacement = "num",
+            useRegex = true
+        )
+        assertEquals(2, regexCount)
+        assertEquals("Foo foo foobar num num", regexRes.text)
+    }
+
+    // ---- CodeEditorTextOps.applySmartInputTransform ----
+
+    @Test
+    fun applySmartInputTransform_autoIndentsOnNewlineAndExpandsBracePair() {
+        // Basic indentation preservation
+        val prevBasic = TextFieldValue("  val x = 1", TextRange(11))
+        val enterBasic = TextFieldValue("  val x = 1\n", TextRange(12))
+        val resBasic = CodeEditorTextOps.applySmartInputTransform(prevBasic, enterBasic)
+        assertEquals("  val x = 1\n  ", resBasic.text)
+        assertEquals(TextRange(14), resBasic.selection)
+
+        // Extra indent after opening brace
+        val prevOpen = TextFieldValue("  fun test() {", TextRange(14))
+        val enterOpen = TextFieldValue("  fun test() {\n", TextRange(15))
+        val resOpen = CodeEditorTextOps.applySmartInputTransform(prevOpen, enterOpen)
+        assertEquals("  fun test() {\n    ", resOpen.text)
+        assertEquals(TextRange(19), resOpen.selection)
+
+        // {|} brace expansion on Enter between { and }
+        val prevBraces = TextFieldValue("  {}", TextRange(3))
+        val enterBraces = TextFieldValue("  {\n}", TextRange(4))
+        val resBraces = CodeEditorTextOps.applySmartInputTransform(prevBraces, enterBraces)
+        assertEquals("  {\n    \n  }", resBraces.text)
+        assertEquals(TextRange(8), resBraces.selection)
+    }
+
+    @Test
+    fun applySmartInputTransform_autoPairsSkipsClosersAndSmartBackspaces() {
+        // Auto-pair '('
+        val prevParen = TextFieldValue("fn", TextRange(2))
+        val typedParen = TextFieldValue("fn(", TextRange(3))
+        val paired = CodeEditorTextOps.applySmartInputTransform(prevParen, typedParen)
+        assertEquals("fn()", paired.text)
+        assertEquals(TextRange(3), paired.selection)
+
+        // Skip-over closing ')'
+        val skipped = CodeEditorTextOps.applySmartInputTransform(
+            paired,
+            TextFieldValue("fn())", TextRange(4))
+        )
+        assertEquals("fn()", skipped.text)
+        assertEquals(TextRange(4), skipped.selection)
+
+        // Smart backspace on empty pair
+        val afterBackspace = CodeEditorTextOps.applySmartInputTransform(
+            paired,
+            TextFieldValue("fn)", TextRange(2))
+        )
+        assertEquals("fn", afterBackspace.text)
+        assertEquals(TextRange(2), afterBackspace.selection)
+
+        // Opening quote auto-pairs, while closing quote or apostrophe in word does not double
+        val openQuote = CodeEditorTextOps.applySmartInputTransform(
+            TextFieldValue("val s = ", TextRange(8)),
+            TextFieldValue("val s = \"", TextRange(9))
+        )
+        assertEquals("val s = \"\"", openQuote.text)
+        assertEquals(TextRange(9), openQuote.selection)
+
+        val closingQuote = CodeEditorTextOps.applySmartInputTransform(
+            TextFieldValue("\"hello", TextRange(6)),
+            TextFieldValue("\"hello\"", TextRange(7))
+        )
+        assertEquals("\"hello\"", closingQuote.text)
+        assertEquals(TextRange(7), closingQuote.selection)
+    }
+
+    @Test
+    fun applySmartInputTransform_bypassesAllTransformsDuringImeComposition() {
+        val prev = TextFieldValue("fun a() {", TextRange(9))
+        val composing = TextFieldValue(
+            text = "fun a() {\n",
+            selection = TextRange(10),
+            composition = TextRange(9, 10)
+        )
+        val result = CodeEditorTextOps.applySmartInputTransform(prev, composing)
+        assertEquals(composing, result)
+    }
+
+    // ---- CodeEditorTextOps.findMatchingBracketPair ----
+
+    @Test
+    fun findMatchingBracketPair_matchesNestedAndAdjacentBrackets() {
+        val code = "fun f(a: List<Int>) { return (a[0]) }"
+        // Cursor right after outer ')' at index 19 (18 is ')')
+        assertEquals(5 to 18, CodeEditorTextOps.findMatchingBracketPair(code, 19))
+        // Cursor right before '{' at index 20
+        assertEquals(20 to 36, CodeEditorTextOps.findMatchingBracketPair(code, 20))
+        // Cursor right after inner ']' at index 34 (33 is ']')
+        assertEquals(31 to 33, CodeEditorTextOps.findMatchingBracketPair(code, 34))
+
+        assertNull(CodeEditorTextOps.findMatchingBracketPair("(unclosed", 1))
+        assertNull(CodeEditorTextOps.findMatchingBracketPair("", 0))
+    }
+
+    // ---- CodeEditorTextOps.toggleLineComment ----
+
+    @Test
+    fun toggleLineComment_commentsAndUncommentsSingleAndMultiLine() {
+        val single = TextFieldValue("  val x = 1", TextRange(6))
+        val commentedSingle = CodeEditorTextOps.toggleLineComment(single, "//")
+        assertEquals("  // val x = 1", commentedSingle.text)
+        assertEquals(TextRange(9), commentedSingle.selection)
+
+        val uncommentedSingle = CodeEditorTextOps.toggleLineComment(commentedSingle, "//")
+        assertEquals("  val x = 1", uncommentedSingle.text)
+        assertEquals(TextRange(6), uncommentedSingle.selection)
+
+        val multi = TextFieldValue("  val a = 1\n  val b = 2\n  val c = 3", TextRange(2, 20))
+        val commentedMulti = CodeEditorTextOps.toggleLineComment(multi, "//")
+        assertEquals("  // val a = 1\n  // val b = 2\n  val c = 3", commentedMulti.text)
+
+        val uncommentedMulti = CodeEditorTextOps.toggleLineComment(commentedMulti, "//")
+        assertEquals("  val a = 1\n  val b = 2\n  val c = 3", uncommentedMulti.text)
+
+        // Preserves CRLF
+        val crlf = TextFieldValue("a\r\nb", TextRange(0, 4))
+        val commentedCrlf = CodeEditorTextOps.toggleLineComment(crlf, "#")
+        assertEquals("# a\r\n# b", commentedCrlf.text)
+        assertEquals("a\r\nb", CodeEditorTextOps.toggleLineComment(commentedCrlf, "#").text)
+    }
+
+    // ---- CodeEditorTextOps.moveCursorHorizontal / detectLineEnding / convertLineEnding ----
+
+    @Test
+    fun moveCursorHorizontal_clampsBoundsAndCollapsesSelection() {
+        val collapsed = TextFieldValue("abcd", TextRange(2))
+        assertEquals(TextRange(1), CodeEditorTextOps.moveCursorHorizontal(collapsed, -1).selection)
+        assertEquals(TextRange(3), CodeEditorTextOps.moveCursorHorizontal(collapsed, 1).selection)
+        assertEquals(TextRange(0), CodeEditorTextOps.moveCursorHorizontal(collapsed, -10).selection)
+        assertEquals(TextRange(4), CodeEditorTextOps.moveCursorHorizontal(collapsed, 10).selection)
+
+        val selected = TextFieldValue("abcd", TextRange(1, 3))
+        assertEquals(TextRange(1), CodeEditorTextOps.moveCursorHorizontal(selected, -1).selection)
+        assertEquals(TextRange(3), CodeEditorTextOps.moveCursorHorizontal(selected, 1).selection)
+    }
+
+    @Test
+    fun detectAndConvertLineEnding_handlesLfCrlfAndMixedInputs() {
+        assertEquals("LF", CodeEditorTextOps.detectLineEnding("a\nb\nc"))
+        assertEquals("CRLF", CodeEditorTextOps.detectLineEnding("a\r\nb\r\nc"))
+
+        assertEquals("a\r\nb\r\nc", CodeEditorTextOps.convertLineEnding("a\nb\nc", targetCrlf = true))
+        assertEquals("a\r\nb\r\nc", CodeEditorTextOps.convertLineEnding("a\r\nb\nc", targetCrlf = true))
+        assertEquals("a\nb\nc", CodeEditorTextOps.convertLineEnding("a\r\nb\r\nc", targetCrlf = false))
+    }
 }

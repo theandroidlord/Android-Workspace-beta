@@ -7,6 +7,7 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -21,12 +22,14 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,7 +52,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -57,43 +59,45 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.automirrored.filled.Redo
-import androidx.compose.material.icons.automirrored.filled.Undo
-import androidx.compose.material.icons.filled.Apps
-import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.BugReport
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Code
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.CreateNewFolder
-import androidx.compose.material.icons.filled.DataObject
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.DriveFileRenameOutline
-import androidx.compose.material.icons.filled.FindReplace
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.FormatListNumbered
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.NoteAdd
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Terminal
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material.icons.filled.WrapText
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.automirrored.rounded.FormatIndentIncrease
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.AccountTree
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.DataObject
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.DriveFileRenameOutline
+import androidx.compose.material.icons.rounded.FindReplace
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.FormatListNumbered
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.NoteAdd
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Preview
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.WrapText
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -107,6 +111,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -120,6 +125,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -134,6 +140,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.androidworkspace.model.WorkspaceFileItem
@@ -141,6 +148,7 @@ import com.androidworkspace.model.WorkspaceFolder
 import com.androidworkspace.service.FileOpener
 import com.androidworkspace.service.WebServerStatus
 import com.androidworkspace.ui.chat.TwoLineMenuIcon
+import com.androidworkspace.ui.components.LoadingMorphIndicator
 import com.androidworkspace.ui.theme.AgyMotion
 import com.androidworkspace.ui.theme.MonospaceFontFamily
 import com.androidworkspace.ui.theme.onSemanticSuccessContainerColor
@@ -160,6 +168,7 @@ private val TOOLBAR_ICON_SHAPE = RoundedCornerShape(14.dp)
 private val OPEN_TAB_ROW_SHAPE = RoundedCornerShape(14.dp)
 private val EDITOR_OPTION_PILL_SHAPE = RoundedCornerShape(14.dp)
 private val BREADCRUMB_SEG_SHAPE = RoundedCornerShape(10.dp)
+private val FILTER_PILL_SHAPE = RoundedCornerShape(16.dp)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -172,6 +181,9 @@ internal fun CodeEditorTopBar(
     isExplorerOpen: Boolean,
     isActiveTabEditable: Boolean,
     isActiveTabReadable: Boolean,
+    isMarkdownFile: Boolean,
+    autoIndent: Boolean,
+    autoPair: Boolean,
     webPreviewStatus: WebServerStatus,
     fontSizeSp: Float,
     reducedMotion: Boolean,
@@ -180,14 +192,16 @@ internal fun CodeEditorTopBar(
     onOpenDrawer: (() -> Unit)?,
     onToggleExplorer: () -> Unit,
     onSelectTab: (EditorTab) -> Unit,
-    onUndo: () -> Unit,
-    onRedo: () -> Unit,
     onSave: () -> Unit,
     onRun: () -> Unit,
     onOverflowExpandedChange: (Boolean) -> Unit,
     onOpenFindReplace: () -> Unit,
     onOpenGoToLine: () -> Unit,
+    onOpenOutline: () -> Unit,
+    onOpenMarkdownPreview: () -> Unit,
     onToggleWordWrap: () -> Unit,
+    onToggleAutoIndent: () -> Unit,
+    onToggleAutoPair: () -> Unit,
     onAdjustFontSize: (Float) -> Unit,
     onOpenExternally: () -> Unit,
     onShareFile: () -> Unit,
@@ -202,8 +216,6 @@ internal fun CodeEditorTopBar(
     val colorScheme = MaterialTheme.colorScheme
     var quickSwitcherExpanded by remember { mutableStateOf(false) }
 
-    val canUndo = activeTab != null && (activeTab.canUndoSnapshot || activeTab.canUndo)
-    val canRedo = activeTab != null && (activeTab.canRedoSnapshot || activeTab.canRedo)
     val anyNonActiveDirty = remember(openTabs, activeTab?.id) {
         openTabs.any { it.id != activeTab?.id && it.isDirty }
     }
@@ -313,6 +325,7 @@ internal fun CodeEditorTopBar(
                                 onClick = onToggleExplorer,
                                 modifier = Modifier
                                     .size(40.dp)
+                                    .minimumInteractiveComponentSize()
                                     .semantics {
                                         role = Role.Button
                                         contentDescription = if (isExplorerOpen) {
@@ -323,7 +336,7 @@ internal fun CodeEditorTopBar(
                                     }
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.FolderOpen,
+                                    imageVector = Icons.Rounded.FolderOpen,
                                     contentDescription = null,
                                     tint = if (isExplorerOpen) {
                                         colorScheme.primary
@@ -356,10 +369,12 @@ internal fun CodeEditorTopBar(
                         Box {
                             IconButton(
                                 onClick = { onOverflowExpandedChange(true) },
-                                modifier = Modifier.size(40.dp)
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .minimumInteractiveComponentSize()
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.MoreVert,
+                                    imageVector = Icons.Rounded.MoreVert,
                                     contentDescription = "Editor actions"
                                 )
                             }
@@ -369,6 +384,9 @@ internal fun CodeEditorTopBar(
                                 openTabCount = openTabs.size,
                                 selectedWorkspace = selectedWorkspace,
                                 isActiveTabReadable = isActiveTabReadable,
+                                isMarkdownFile = isMarkdownFile,
+                                autoIndent = autoIndent,
+                                autoPair = autoPair,
                                 fontSizeSp = fontSizeSp,
                                 hasAppDrawer = onOpenDrawer != null,
                                 onDismiss = { onOverflowExpandedChange(false) },
@@ -380,9 +398,25 @@ internal fun CodeEditorTopBar(
                                     onOverflowExpandedChange(false)
                                     onOpenGoToLine()
                                 },
+                                onOpenOutline = {
+                                    onOverflowExpandedChange(false)
+                                    onOpenOutline()
+                                },
+                                onOpenMarkdownPreview = {
+                                    onOverflowExpandedChange(false)
+                                    onOpenMarkdownPreview()
+                                },
                                 onToggleWordWrap = {
                                     onOverflowExpandedChange(false)
                                     onToggleWordWrap()
+                                },
+                                onToggleAutoIndent = {
+                                    onOverflowExpandedChange(false)
+                                    onToggleAutoIndent()
+                                },
+                                onToggleAutoPair = {
+                                    onOverflowExpandedChange(false)
+                                    onToggleAutoPair()
                                 },
                                 onAdjustFontSize = onAdjustFontSize,
                                 onRun = {
@@ -474,6 +508,7 @@ private fun EditorHamburgerButton(
             contentColor = contentColor,
             modifier = Modifier
                 .size(40.dp)
+                .minimumInteractiveComponentSize()
                 .semantics {
                     role = Role.Button
                     contentDescription = if (isExplorerOpen) {
@@ -485,7 +520,7 @@ private fun EditorHamburgerButton(
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
-                    imageVector = Icons.Default.Menu,
+                    imageVector = Icons.Rounded.Menu,
                     contentDescription = null,
                     modifier = Modifier.size(22.dp)
                 )
@@ -634,7 +669,7 @@ private fun FileIdentityTitlePill(
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     Icon(
-                        imageVector = Icons.Default.KeyboardArrowDown,
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
                         contentDescription = null,
                         tint = colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(14.dp)
@@ -724,7 +759,7 @@ private fun OpenFilesQuickSwitcherMenu(
                     trailingIcon = if (isSelected) {
                         {
                             Icon(
-                                imageVector = Icons.Default.Check,
+                                imageVector = Icons.Rounded.Check,
                                 contentDescription = "Active file",
                                 tint = colorScheme.primary,
                                 modifier = Modifier.size(18.dp)
@@ -745,7 +780,7 @@ private fun OpenFilesQuickSwitcherMenu(
             },
             leadingIcon = {
                 Icon(
-                    imageVector = Icons.Default.FolderOpen,
+                    imageVector = Icons.Rounded.FolderOpen,
                     contentDescription = null,
                     tint = colorScheme.primary
                 )
@@ -793,6 +828,7 @@ private fun SaveStatusButton(
         contentColor = contentColor,
         modifier = Modifier
             .size(40.dp)
+            .minimumInteractiveComponentSize()
             .semantics {
                 role = Role.Button
                 contentDescription = when {
@@ -825,18 +861,18 @@ private fun SaveStatusButton(
                 label = "saveBtnMorph"
             ) { state ->
                 when (state) {
-                    1 -> CircularProgressIndicator(
-                        strokeWidth = 2.dp,
+                    1 -> LoadingMorphIndicator(
+                        size = 16.dp,
                         color = contentColor,
-                        modifier = Modifier.size(16.dp)
+                        contentDescription = null
                     )
                     2 -> Icon(
-                        imageVector = Icons.Default.Check,
+                        imageVector = Icons.Rounded.Check,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )
                     else -> Icon(
-                        imageVector = Icons.Default.Save,
+                        imageVector = Icons.Rounded.Save,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )
@@ -891,14 +927,15 @@ private fun RunPreviewPill(
         color = containerColor,
         contentColor = contentColor,
         modifier = Modifier
-            .defaultMinSize(minHeight = 34.dp)
+            .defaultMinSize(minHeight = 36.dp)
+            .minimumInteractiveComponentSize()
             .semantics {
                 role = Role.Button
                 contentDescription = if (isRunning) "Live web preview running" else "Run web preview"
             }
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -912,7 +949,7 @@ private fun RunPreviewPill(
                 )
             }
             Icon(
-                imageVector = Icons.Default.PlayArrow,
+                imageVector = Icons.Rounded.PlayArrow,
                 contentDescription = null,
                 modifier = Modifier.size(16.dp)
             )
@@ -933,12 +970,19 @@ private fun EditorOverflowMenu(
     openTabCount: Int,
     selectedWorkspace: WorkspaceFolder?,
     isActiveTabReadable: Boolean,
+    isMarkdownFile: Boolean,
+    autoIndent: Boolean,
+    autoPair: Boolean,
     fontSizeSp: Float,
     hasAppDrawer: Boolean,
     onDismiss: () -> Unit,
     onOpenFindReplace: () -> Unit,
     onOpenGoToLine: () -> Unit,
+    onOpenOutline: () -> Unit,
+    onOpenMarkdownPreview: () -> Unit,
     onToggleWordWrap: () -> Unit,
+    onToggleAutoIndent: () -> Unit,
+    onToggleAutoPair: () -> Unit,
     onAdjustFontSize: (Float) -> Unit,
     onRun: () -> Unit,
     onOpenExternally: () -> Unit,
@@ -956,28 +1000,60 @@ private fun EditorOverflowMenu(
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
-        modifier = Modifier.widthIn(min = 230.dp)
+        modifier = Modifier.widthIn(min = 240.dp)
     ) {
         DropdownMenuItem(
             text = { Text("Find & Replace") },
-            leadingIcon = { Icon(Icons.Default.FindReplace, contentDescription = null) },
+            leadingIcon = { Icon(Icons.Rounded.FindReplace, contentDescription = null) },
             enabled = isActiveTabReadable,
             onClick = onOpenFindReplace
         )
         DropdownMenuItem(
             text = { Text("Go to Line") },
-            leadingIcon = { Icon(Icons.Default.FormatListNumbered, contentDescription = null) },
+            leadingIcon = { Icon(Icons.Rounded.FormatListNumbered, contentDescription = null) },
             enabled = isActiveTabReadable,
             onClick = onOpenGoToLine
         )
         DropdownMenuItem(
+            text = { Text("Code Outline") },
+            leadingIcon = { Icon(Icons.Rounded.AccountTree, contentDescription = null) },
+            enabled = isActiveTabReadable,
+            onClick = onOpenOutline
+        )
+        if (isMarkdownFile) {
+            DropdownMenuItem(
+                text = { Text("Markdown Preview") },
+                leadingIcon = { Icon(Icons.Rounded.Preview, contentDescription = null) },
+                enabled = isActiveTabReadable,
+                onClick = onOpenMarkdownPreview
+            )
+        }
+        DropdownMenuItem(
             text = { Text("Word Wrap") },
-            leadingIcon = { Icon(Icons.Default.WrapText, contentDescription = null) },
+            leadingIcon = { Icon(Icons.Rounded.WrapText, contentDescription = null) },
             trailingIcon = if (activeTab?.wordWrap == true) {
-                { Icon(Icons.Default.Check, contentDescription = null, tint = colorScheme.primary) }
+                { Icon(Icons.Rounded.Check, contentDescription = null, tint = colorScheme.primary) }
             } else null,
             enabled = isActiveTabReadable,
             onClick = onToggleWordWrap
+        )
+        DropdownMenuItem(
+            text = { Text("Auto-Indent") },
+            leadingIcon = {
+                Icon(Icons.AutoMirrored.Rounded.FormatIndentIncrease, contentDescription = null)
+            },
+            trailingIcon = if (autoIndent) {
+                { Icon(Icons.Rounded.Check, contentDescription = null, tint = colorScheme.primary) }
+            } else null,
+            onClick = onToggleAutoIndent
+        )
+        DropdownMenuItem(
+            text = { Text("Auto-Pair Brackets") },
+            leadingIcon = { Icon(Icons.Rounded.DataObject, contentDescription = null) },
+            trailingIcon = if (autoPair) {
+                { Icon(Icons.Rounded.Check, contentDescription = null, tint = colorScheme.primary) }
+            } else null,
+            onClick = onToggleAutoPair
         )
         // Inline Font Size stepper row
         Row(
@@ -1000,13 +1076,14 @@ private fun EditorOverflowMenu(
                     onClick = { onAdjustFontSize(-1f) },
                     enabled = fontSizeSp > 10f,
                     shape = BREADCRUMB_SEG_SHAPE,
-                    color = colorScheme.surfaceContainerHigh
+                    color = colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.minimumInteractiveComponentSize()
                 ) {
                     Text(
                         text = "A-",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                     )
                 }
                 Text(
@@ -1020,13 +1097,14 @@ private fun EditorOverflowMenu(
                     onClick = { onAdjustFontSize(1f) },
                     enabled = fontSizeSp < 22f,
                     shape = BREADCRUMB_SEG_SHAPE,
-                    color = colorScheme.surfaceContainerHigh
+                    color = colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.minimumInteractiveComponentSize()
                 ) {
                     Text(
                         text = "A+",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                     )
                 }
             }
@@ -1035,24 +1113,24 @@ private fun EditorOverflowMenu(
         HorizontalDivider()
         DropdownMenuItem(
             text = { Text("Run Live Preview") },
-            leadingIcon = { Icon(Icons.Default.PlayArrow, contentDescription = null) },
+            leadingIcon = { Icon(Icons.Rounded.PlayArrow, contentDescription = null) },
             onClick = onRun
         )
         DropdownMenuItem(
             text = { Text("Open Externally") },
-            leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null) },
+            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null) },
             enabled = activeTab != null,
             onClick = onOpenExternally
         )
         DropdownMenuItem(
             text = { Text("Share File") },
-            leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
+            leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
             enabled = activeTab != null,
             onClick = onShareFile
         )
         DropdownMenuItem(
             text = { Text("Reload from Disk") },
-            leadingIcon = { Icon(Icons.Default.Refresh, contentDescription = null) },
+            leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
             enabled = activeTab != null,
             onClick = onReload
         )
@@ -1060,13 +1138,13 @@ private fun EditorOverflowMenu(
         HorizontalDivider()
         DropdownMenuItem(
             text = { Text("New File") },
-            leadingIcon = { Icon(Icons.Default.NoteAdd, contentDescription = null) },
+            leadingIcon = { Icon(Icons.Rounded.NoteAdd, contentDescription = null) },
             enabled = selectedWorkspace != null,
             onClick = onNewFile
         )
         DropdownMenuItem(
             text = { Text("New Folder") },
-            leadingIcon = { Icon(Icons.Default.CreateNewFolder, contentDescription = null) },
+            leadingIcon = { Icon(Icons.Rounded.CreateNewFolder, contentDescription = null) },
             enabled = selectedWorkspace != null,
             onClick = onNewFolder
         )
@@ -1075,19 +1153,19 @@ private fun EditorOverflowMenu(
             HorizontalDivider()
             DropdownMenuItem(
                 text = { Text("Close Tab") },
-                leadingIcon = { Icon(Icons.Default.Close, contentDescription = null) },
+                leadingIcon = { Icon(Icons.Rounded.Close, contentDescription = null) },
                 onClick = onCloseTab
             )
             if (openTabCount > 1) {
                 DropdownMenuItem(
                     text = { Text("Close Other Tabs") },
-                    leadingIcon = { Icon(Icons.Default.Close, contentDescription = null) },
+                    leadingIcon = { Icon(Icons.Rounded.Close, contentDescription = null) },
                     onClick = onCloseOtherTabs
                 )
             }
             DropdownMenuItem(
                 text = { Text("Close All Tabs") },
-                leadingIcon = { Icon(Icons.Default.Close, contentDescription = null) },
+                leadingIcon = { Icon(Icons.Rounded.Close, contentDescription = null) },
                 onClick = onCloseAllTabs
             )
         }
@@ -1095,7 +1173,7 @@ private fun EditorOverflowMenu(
         HorizontalDivider()
         DropdownMenuItem(
             text = { Text("Performance Logs") },
-            leadingIcon = { Icon(Icons.Default.BugReport, contentDescription = null) },
+            leadingIcon = { Icon(Icons.Rounded.BugReport, contentDescription = null) },
             onClick = onOpenPerfLogs
         )
 
@@ -1103,7 +1181,7 @@ private fun EditorOverflowMenu(
             HorizontalDivider()
             DropdownMenuItem(
                 text = { Text("App Menu (Chat, Workspaces…)") },
-                leadingIcon = { Icon(Icons.Default.Apps, contentDescription = null) },
+                leadingIcon = { Icon(Icons.Rounded.Apps, contentDescription = null) },
                 onClick = onOpenAppDrawer
             )
         }
@@ -1203,6 +1281,9 @@ internal fun CodeEditorSidebar(
     activeTabId: String?,
     activeTab: EditorTab?,
     isActiveTabReadable: Boolean,
+    isMarkdownFile: Boolean,
+    autoIndent: Boolean,
+    autoPair: Boolean,
     fontSizeSp: Float,
     showCloseButton: Boolean,
     reducedMotion: Boolean,
@@ -1226,7 +1307,11 @@ internal fun CodeEditorSidebar(
     onCopyPathFeedback: (String) -> Unit,
     onOpenFindReplace: () -> Unit,
     onOpenGoToLine: () -> Unit,
+    onOpenOutline: () -> Unit,
+    onOpenMarkdownPreview: () -> Unit,
     onToggleWordWrap: () -> Unit,
+    onToggleAutoIndent: () -> Unit,
+    onToggleAutoPair: () -> Unit,
     onRun: () -> Unit,
     onAdjustFontSize: (Float) -> Unit,
     onOpenPerfLogs: () -> Unit = {},
@@ -1237,6 +1322,7 @@ internal fun CodeEditorSidebar(
     val clipboardManager = LocalClipboardManager.current
     var workspaceMenuExpanded by remember { mutableStateOf(false) }
     var openFilesExpanded by rememberSaveable { mutableStateOf(true) }
+    var fileFilterQuery by rememberSaveable { mutableStateOf("") }
     // Single hoisted menu target for the explorer LazyColumn — zero per-row menu state.
     var menuTargetEntry by remember { mutableStateOf<WorkspaceFileItem?>(null) }
 
@@ -1248,6 +1334,14 @@ internal fun CodeEditorSidebar(
             counts[tab.fileItem.name] = (counts[tab.fileItem.name] ?: 0) + 1
         }
         counts.filterValues { it > 1 }.keys
+    }
+    val filteredEntries = remember(explorerEntries, fileFilterQuery) {
+        val q = fileFilterQuery.trim()
+        if (q.isEmpty()) {
+            explorerEntries
+        } else {
+            explorerEntries.filter { it.name.contains(q, ignoreCase = true) }
+        }
     }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -1264,7 +1358,8 @@ internal fun CodeEditorSidebar(
                     onClick = { workspaceMenuExpanded = true },
                     shape = CircleShape,
                     color = colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.45f))
+                    border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                    modifier = Modifier.defaultMinSize(minHeight = 36.dp)
                 ) {
                     Row(
                         modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
@@ -1272,7 +1367,7 @@ internal fun CodeEditorSidebar(
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Folder,
+                            imageVector = Icons.Rounded.Folder,
                             contentDescription = null,
                             tint = colorScheme.primary,
                             modifier = Modifier.size(16.dp)
@@ -1286,7 +1381,7 @@ internal fun CodeEditorSidebar(
                             modifier = Modifier.weight(1f, fill = false)
                         )
                         Icon(
-                            imageVector = Icons.Default.ArrowDropDown,
+                            imageVector = Icons.Rounded.ArrowDropDown,
                             contentDescription = "Switch workspace",
                             modifier = Modifier.size(18.dp)
                         )
@@ -1320,13 +1415,13 @@ internal fun CodeEditorSidebar(
                                 },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Default.Folder,
+                                        imageVector = Icons.Rounded.Folder,
                                         contentDescription = null,
                                         tint = if (isCurrent) colorScheme.primary else colorScheme.onSurfaceVariant
                                     )
                                 },
                                 trailingIcon = if (isCurrent) {
-                                    { Icon(Icons.Default.Check, contentDescription = null) }
+                                    { Icon(Icons.Rounded.Check, contentDescription = null) }
                                 } else null,
                                 onClick = {
                                     workspaceMenuExpanded = false
@@ -1347,10 +1442,12 @@ internal fun CodeEditorSidebar(
                     shape = CircleShape,
                     color = colorScheme.secondaryContainer,
                     contentColor = colorScheme.onSecondaryContainer,
-                    modifier = Modifier.semantics {
-                        role = Role.Button
-                        contentDescription = "Open app menu"
-                    }
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 36.dp)
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = "Open app menu"
+                        }
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -1358,7 +1455,7 @@ internal fun CodeEditorSidebar(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Apps,
+                            imageVector = Icons.Rounded.Apps,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
@@ -1374,10 +1471,12 @@ internal fun CodeEditorSidebar(
             if (showCloseButton) {
                 IconButton(
                     onClick = onCloseSidebar,
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier
+                        .size(36.dp)
+                        .minimumInteractiveComponentSize()
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Close,
+                        imageVector = Icons.Rounded.Close,
                         contentDescription = "Close drawer",
                         modifier = Modifier.size(18.dp)
                     )
@@ -1395,7 +1494,7 @@ internal fun CodeEditorSidebar(
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             ExplorerToolbarActionButton(
-                icon = Icons.Default.NoteAdd,
+                icon = Icons.Rounded.NoteAdd,
                 contentDescription = "New File",
                 enabled = selectedWorkspace != null,
                 isActive = false,
@@ -1403,7 +1502,7 @@ internal fun CodeEditorSidebar(
                 modifier = Modifier.weight(1f)
             )
             ExplorerToolbarActionButton(
-                icon = Icons.Default.CreateNewFolder,
+                icon = Icons.Rounded.CreateNewFolder,
                 contentDescription = "New Folder",
                 enabled = selectedWorkspace != null,
                 isActive = false,
@@ -1411,7 +1510,7 @@ internal fun CodeEditorSidebar(
                 modifier = Modifier.weight(1f)
             )
             ExplorerToolbarActionButton(
-                icon = if (showHiddenFiles) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                icon = if (showHiddenFiles) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
                 contentDescription = if (showHiddenFiles) "Hide hidden files" else "Show hidden files",
                 enabled = true,
                 isActive = showHiddenFiles,
@@ -1419,7 +1518,7 @@ internal fun CodeEditorSidebar(
                 modifier = Modifier.weight(1f)
             )
             ExplorerToolbarActionButton(
-                icon = Icons.Default.Refresh,
+                icon = Icons.Rounded.Refresh,
                 contentDescription = "Refresh Explorer",
                 enabled = true,
                 isActive = false,
@@ -1443,9 +1542,9 @@ internal fun CodeEditorSidebar(
                 ) {
                     Icon(
                         imageVector = if (openFilesExpanded) {
-                            Icons.Default.KeyboardArrowDown
+                            Icons.Rounded.KeyboardArrowDown
                         } else {
-                            Icons.AutoMirrored.Filled.KeyboardArrowRight
+                            Icons.AutoMirrored.Rounded.KeyboardArrowRight
                         },
                         contentDescription = null,
                         tint = colorScheme.onSurfaceVariant,
@@ -1474,7 +1573,7 @@ internal fun CodeEditorSidebar(
                         TextButton(
                             onClick = onSaveAllDirtyTabs,
                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                            modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 26.dp)
+                            modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 28.dp)
                         ) {
                             Text(
                                 text = "Save All",
@@ -1486,7 +1585,7 @@ internal fun CodeEditorSidebar(
                     TextButton(
                         onClick = onCloseAllTabs,
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                        modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 26.dp)
+                        modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 28.dp)
                     ) {
                         Text(
                             text = "Close All",
@@ -1528,6 +1627,7 @@ internal fun CodeEditorSidebar(
                                 tab = tab,
                                 isSelected = isSelected,
                                 dirSubtitle = dirSubtitle,
+                                reducedMotion = reducedMotion,
                                 onSelect = { onSelectTab(tab) },
                                 onSave = { onSaveTabById(tab.id) },
                                 onClose = { onCloseTab(tab) }
@@ -1560,6 +1660,73 @@ internal fun CodeEditorSidebar(
                 onNavigateSubpath = onNavigateSubpath
             )
 
+            // Quick M3E pill file filter input
+            if (selectedWorkspace != null && explorerEntries.isNotEmpty()) {
+                Surface(
+                    shape = FILTER_PILL_SHAPE,
+                    color = colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 36.dp)
+                            .padding(horizontal = 10.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        BasicTextField(
+                            value = fileFilterQuery,
+                            onValueChange = { fileFilterQuery = it },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            textStyle = MaterialTheme.typography.bodySmall.copy(
+                                color = colorScheme.onSurface
+                            ),
+                            cursorBrush = SolidColor(colorScheme.primary),
+                            decorationBox = { innerTextField ->
+                                Box(contentAlignment = Alignment.CenterStart) {
+                                    if (fileFilterQuery.isEmpty()) {
+                                        Text(
+                                            text = "Filter files…",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                                        )
+                                    }
+                                    innerTextField()
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(vertical = 4.dp)
+                        )
+                        if (fileFilterQuery.isNotEmpty()) {
+                            IconButton(
+                                onClick = { fileFilterQuery = "" },
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .minimumInteractiveComponentSize()
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Clear file filter",
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.35f))
 
             when {
@@ -1586,7 +1753,10 @@ internal fun CodeEditorSidebar(
                             .weight(1f),
                         contentAlignment = Alignment.Center
                     ) {
-                        CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                        LoadingMorphIndicator(
+                            size = 28.dp,
+                            contentDescription = "Loading workspace files"
+                        )
                     }
                 }
 
@@ -1607,8 +1777,38 @@ internal fun CodeEditorSidebar(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = colorScheme.onSurfaceVariant
                             )
-                            FilledTonalButton(onClick = onRequestNewFile) {
+                            FilledTonalButton(
+                                onClick = onRequestNewFile,
+                                shape = CircleShape
+                            ) {
                                 Text("Create File")
+                            }
+                        }
+                    }
+                }
+
+                filteredEntries.isEmpty() -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "No files matching \"$fileFilterQuery\"",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colorScheme.onSurfaceVariant
+                            )
+                            FilledTonalButton(
+                                onClick = { fileFilterQuery = "" },
+                                shape = CircleShape
+                            ) {
+                                Text("Clear Filter")
                             }
                         }
                     }
@@ -1621,7 +1821,7 @@ internal fun CodeEditorSidebar(
                             .weight(1f),
                         contentPadding = PaddingValues(vertical = 4.dp)
                     ) {
-                        items(explorerEntries, key = { it.path }) { entry ->
+                        items(filteredEntries, key = { it.path }) { entry ->
                             val isActiveFile = !entry.isDirectory &&
                                 normalizedActiveTabId != null &&
                                 normalizePathQuick(entry.path) == normalizedActiveTabId
@@ -1631,6 +1831,7 @@ internal fun CodeEditorSidebar(
                                 item = entry,
                                 isActive = isActiveFile,
                                 isMenuOpen = isMenuOpen,
+                                reducedMotion = reducedMotion,
                                 onClick = {
                                     if (entry.isDirectory) {
                                         val nextSub = if (explorerSubpath.isEmpty()) {
@@ -1698,35 +1899,65 @@ internal fun CodeEditorSidebar(
                 ) {
                     EditorOptionPill(
                         label = "Find",
-                        icon = Icons.Default.Search,
+                        icon = Icons.Rounded.Search,
                         enabled = isActiveTabReadable,
                         selected = false,
                         onClick = onOpenFindReplace
                     )
                     EditorOptionPill(
                         label = "Go to Line",
-                        icon = Icons.Default.FormatListNumbered,
+                        icon = Icons.Rounded.FormatListNumbered,
                         enabled = isActiveTabReadable,
                         selected = false,
                         onClick = onOpenGoToLine
                     )
                     EditorOptionPill(
+                        label = "Outline",
+                        icon = Icons.Rounded.AccountTree,
+                        enabled = isActiveTabReadable,
+                        selected = false,
+                        onClick = onOpenOutline
+                    )
+                    if (isMarkdownFile) {
+                        EditorOptionPill(
+                            label = "Preview",
+                            icon = Icons.Rounded.Preview,
+                            enabled = isActiveTabReadable,
+                            selected = false,
+                            onClick = onOpenMarkdownPreview
+                        )
+                    }
+                    EditorOptionPill(
                         label = "Wrap",
-                        icon = Icons.Default.WrapText,
+                        icon = Icons.Rounded.WrapText,
                         enabled = isActiveTabReadable,
                         selected = activeTab?.wordWrap == true,
                         onClick = onToggleWordWrap
                     )
                     EditorOptionPill(
+                        label = "Indent",
+                        icon = Icons.AutoMirrored.Rounded.FormatIndentIncrease,
+                        enabled = true,
+                        selected = autoIndent,
+                        onClick = onToggleAutoIndent
+                    )
+                    EditorOptionPill(
+                        label = "Pairs",
+                        icon = Icons.Rounded.DataObject,
+                        enabled = true,
+                        selected = autoPair,
+                        onClick = onToggleAutoPair
+                    )
+                    EditorOptionPill(
                         label = "Run",
-                        icon = Icons.Default.PlayArrow,
+                        icon = Icons.Rounded.PlayArrow,
                         enabled = true,
                         selected = false,
                         onClick = onRun
                     )
                     EditorOptionPill(
                         label = "Logs",
-                        icon = Icons.Default.BugReport,
+                        icon = Icons.Rounded.BugReport,
                         enabled = true,
                         selected = false,
                         onClick = onOpenPerfLogs
@@ -1740,14 +1971,19 @@ internal fun CodeEditorSidebar(
                             enabled = fontSizeSp > 10f,
                             shape = EDITOR_OPTION_PILL_SHAPE,
                             color = colorScheme.surfaceContainerHigh,
-                            contentColor = colorScheme.onSurface
+                            contentColor = colorScheme.onSurface,
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 36.dp)
+                                .minimumInteractiveComponentSize()
                         ) {
-                            Text(
-                                text = "A-",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-                            )
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "A-",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                )
+                            }
                         }
                         Text(
                             text = "${fontSizeSp.toInt()}sp",
@@ -1760,14 +1996,19 @@ internal fun CodeEditorSidebar(
                             enabled = fontSizeSp < 22f,
                             shape = EDITOR_OPTION_PILL_SHAPE,
                             color = colorScheme.surfaceContainerHigh,
-                            contentColor = colorScheme.onSurface
+                            contentColor = colorScheme.onSurface,
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 36.dp)
+                                .minimumInteractiveComponentSize()
                         ) {
-                            Text(
-                                text = "A+",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-                            )
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "A+",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -1786,22 +2027,34 @@ private fun ExplorerToolbarActionButton(
     modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        shape = TOOLBAR_ICON_SHAPE,
-        color = when {
+    val containerColor by animateColorAsState(
+        targetValue = when {
             isActive -> colorScheme.primaryContainer
             enabled -> colorScheme.surfaceContainerHigh
             else -> colorScheme.surfaceContainerHigh.copy(alpha = 0.5f)
         },
-        contentColor = when {
+        animationSpec = AgyMotion.effectsFast(),
+        label = "explorerActionBg"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = when {
             isActive -> colorScheme.onPrimaryContainer
             enabled -> colorScheme.onSurface
             else -> colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
         },
+        animationSpec = AgyMotion.effectsFast(),
+        label = "explorerActionFg"
+    )
+
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = TOOLBAR_ICON_SHAPE,
+        color = containerColor,
+        contentColor = contentColor,
         modifier = modifier
-            .defaultMinSize(minHeight = 34.dp)
+            .defaultMinSize(minHeight = 36.dp)
+            .minimumInteractiveComponentSize()
             .semantics {
                 role = Role.Button
                 this.contentDescription = contentDescription
@@ -1809,7 +2062,7 @@ private fun ExplorerToolbarActionButton(
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(vertical = 6.dp)
+            modifier = Modifier.padding(vertical = 7.dp)
         ) {
             Icon(
                 imageVector = icon,
@@ -1825,6 +2078,7 @@ private fun OpenFileSidebarRow(
     tab: EditorTab,
     isSelected: Boolean,
     dirSubtitle: String,
+    reducedMotion: Boolean,
     onSelect: () -> Unit,
     onSave: () -> Unit,
     onClose: () -> Unit
@@ -1833,16 +2087,41 @@ private fun OpenFileSidebarRow(
     val ext = tab.fileItem.extension.ifBlank { tab.fileItem.name.substringAfterLast('.', "") }
     val (icon, tint) = semanticFileIconAndTint(ext)
 
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed && !reducedMotion) 0.985f else 1f,
+        animationSpec = AgyMotion.buttonSquish(),
+        label = "openTabRowScale"
+    )
+    val containerColor by animateColorAsState(
+        targetValue = if (isSelected) colorScheme.primaryContainer else Color.Transparent,
+        animationSpec = AgyMotion.effectsFastSpec(reducedMotion),
+        label = "openTabRowBg"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (isSelected) colorScheme.onPrimaryContainer else colorScheme.onSurface,
+        animationSpec = AgyMotion.effectsFastSpec(reducedMotion),
+        label = "openTabRowFg"
+    )
+
     Surface(
         onClick = onSelect,
+        interactionSource = interactionSource,
         shape = OPEN_TAB_ROW_SHAPE,
-        color = if (isSelected) colorScheme.primaryContainer else Color.Transparent,
-        contentColor = if (isSelected) colorScheme.onPrimaryContainer else colorScheme.onSurface
+        color = containerColor,
+        contentColor = contentColor,
+        modifier = Modifier
+            .defaultMinSize(minHeight = 44.dp)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 8.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
+                .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -1850,7 +2129,7 @@ private fun OpenFileSidebarRow(
                 imageVector = icon,
                 contentDescription = null,
                 tint = if (isSelected) colorScheme.onPrimaryContainer else tint,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(17.dp)
             )
             Column(
                 modifier = Modifier.weight(1f),
@@ -1869,9 +2148,10 @@ private fun OpenFileSidebarRow(
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     if (tab.isSaving) {
-                        CircularProgressIndicator(
-                            strokeWidth = 1.6.dp,
-                            modifier = Modifier.size(10.dp)
+                        LoadingMorphIndicator(
+                            size = 12.dp,
+                            color = contentColor,
+                            contentDescription = "Saving"
                         )
                     } else if (tab.isDirty) {
                         Box(
@@ -1899,24 +2179,28 @@ private fun OpenFileSidebarRow(
             if (tab.isDirty && !tab.isSaving) {
                 IconButton(
                     onClick = onSave,
-                    modifier = Modifier.size(26.dp)
+                    modifier = Modifier
+                        .size(32.dp)
+                        .minimumInteractiveComponentSize()
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Save,
+                        imageVector = Icons.Rounded.Save,
                         contentDescription = "Save ${tab.fileItem.name}",
                         tint = if (isSelected) colorScheme.onPrimaryContainer else colorScheme.primary,
-                        modifier = Modifier.size(15.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }
             IconButton(
                 onClick = onClose,
-                modifier = Modifier.size(26.dp)
+                modifier = Modifier
+                    .size(32.dp)
+                    .minimumInteractiveComponentSize()
             ) {
                 Icon(
-                    imageVector = Icons.Default.Close,
+                    imageVector = Icons.Rounded.Close,
                     contentDescription = "Close ${tab.fileItem.name}",
-                    modifier = Modifier.size(14.dp)
+                    modifier = Modifier.size(15.dp)
                 )
             }
         }
@@ -1945,10 +2229,12 @@ private fun ExplorerBreadcrumbBar(
         IconButton(
             onClick = onNavigateUp,
             enabled = explorerSubpath.isNotEmpty(),
-            modifier = Modifier.size(28.dp)
+            modifier = Modifier
+                .size(32.dp)
+                .minimumInteractiveComponentSize()
         ) {
             Icon(
-                imageVector = Icons.Default.ArrowUpward,
+                imageVector = Icons.Rounded.ArrowUpward,
                 contentDescription = "Up one folder",
                 modifier = Modifier.size(16.dp)
             )
@@ -1971,7 +2257,7 @@ private fun ExplorerBreadcrumbBar(
                     style = MaterialTheme.typography.labelSmall,
                     fontFamily = MonospaceFontFamily,
                     fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
                 )
             }
             segments.forEachIndexed { index, part ->
@@ -1994,7 +2280,7 @@ private fun ExplorerBreadcrumbBar(
                         fontFamily = MonospaceFontFamily,
                         fontWeight = if (isLast) FontWeight.SemiBold else FontWeight.Normal,
                         maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
                     )
                 }
             }
@@ -2008,6 +2294,7 @@ private fun ExplorerEntryRow(
     item: WorkspaceFileItem,
     isActive: Boolean,
     isMenuOpen: Boolean,
+    reducedMotion: Boolean,
     onClick: () -> Unit,
     onOpenMenu: () -> Unit,
     onDismissMenu: () -> Unit,
@@ -2018,23 +2305,42 @@ private fun ExplorerEntryRow(
 ) {
     val haptic = LocalHapticFeedback.current
     val colorScheme = MaterialTheme.colorScheme
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed && !reducedMotion) 0.985f else 1f,
+        animationSpec = AgyMotion.buttonSquish(),
+        label = "explorerRowScale"
+    )
+    val containerColor by animateColorAsState(
+        targetValue = if (isActive) {
+            colorScheme.primaryContainer.copy(alpha = 0.45f)
+        } else {
+            Color.Transparent
+        },
+        animationSpec = AgyMotion.effectsFastSpec(reducedMotion),
+        label = "explorerRowBg"
+    )
 
     val (icon, tint) = if (item.isDirectory) {
-        Icons.Default.Folder to colorScheme.primary
+        Icons.Rounded.Folder to colorScheme.primary
     } else {
         val ext = item.extension.ifBlank { item.name.substringAfterLast('.', "") }
         semanticFileIconAndTint(ext)
     }
 
     Surface(
-        color = if (isActive) {
-            colorScheme.primaryContainer.copy(alpha = 0.45f)
-        } else {
-            Color.Transparent
-        },
+        color = containerColor,
         modifier = Modifier
             .fillMaxWidth()
+            .defaultMinSize(minHeight = 44.dp)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
             .combinedClickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
                 onClick = onClick,
                 onLongClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -2082,7 +2388,7 @@ private fun ExplorerEntryRow(
                     )
                 }
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                     contentDescription = null,
                     tint = colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(16.dp)
@@ -2099,10 +2405,12 @@ private fun ExplorerEntryRow(
             Box {
                 IconButton(
                     onClick = onOpenMenu,
-                    modifier = Modifier.size(30.dp)
+                    modifier = Modifier
+                        .size(34.dp)
+                        .minimumInteractiveComponentSize()
                 ) {
                     Icon(
-                        imageVector = Icons.Default.MoreVert,
+                        imageVector = Icons.Rounded.MoreVert,
                         contentDescription = "Actions for ${item.name}",
                         modifier = Modifier.size(16.dp)
                     )
@@ -2116,7 +2424,7 @@ private fun ExplorerEntryRow(
                             text = { Text(if (item.isDirectory) "Open Folder" else "Open in Editor") },
                             leadingIcon = {
                                 Icon(
-                                    imageVector = if (item.isDirectory) Icons.Default.FolderOpen else Icons.Default.Code,
+                                    imageVector = if (item.isDirectory) Icons.Rounded.FolderOpen else Icons.Rounded.Code,
                                     contentDescription = null
                                 )
                             },
@@ -2129,7 +2437,7 @@ private fun ExplorerEntryRow(
                             text = { Text("Rename") },
                             leadingIcon = {
                                 Icon(
-                                    imageVector = Icons.Default.DriveFileRenameOutline,
+                                    imageVector = Icons.Rounded.DriveFileRenameOutline,
                                     contentDescription = null
                                 )
                             },
@@ -2139,7 +2447,7 @@ private fun ExplorerEntryRow(
                             text = { Text("Copy Path") },
                             leadingIcon = {
                                 Icon(
-                                    imageVector = Icons.Default.ContentCopy,
+                                    imageVector = Icons.Rounded.ContentCopy,
                                     contentDescription = null
                                 )
                             },
@@ -2150,7 +2458,7 @@ private fun ExplorerEntryRow(
                                 text = { Text("Share") },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Default.Share,
+                                        imageVector = Icons.Rounded.Share,
                                         contentDescription = null
                                     )
                                 },
@@ -2167,7 +2475,7 @@ private fun ExplorerEntryRow(
                             },
                             leadingIcon = {
                                 Icon(
-                                    imageVector = Icons.Default.Delete,
+                                    imageVector = Icons.Rounded.Delete,
                                     contentDescription = null,
                                     tint = colorScheme.error
                                 )
@@ -2190,23 +2498,37 @@ private fun EditorOptionPill(
     onClick: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        shape = EDITOR_OPTION_PILL_SHAPE,
-        color = when {
+    val containerColor by animateColorAsState(
+        targetValue = when {
             selected -> colorScheme.primaryContainer
             enabled -> colorScheme.surfaceContainerHigh
             else -> colorScheme.surfaceContainerHigh.copy(alpha = 0.5f)
         },
-        contentColor = when {
+        animationSpec = AgyMotion.effectsFast(),
+        label = "optionPillBg"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = when {
             selected -> colorScheme.onPrimaryContainer
             enabled -> colorScheme.onSurface
             else -> colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
         },
+        animationSpec = AgyMotion.effectsFast(),
+        label = "optionPillFg"
+    )
+
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = EDITOR_OPTION_PILL_SHAPE,
+        color = containerColor,
+        contentColor = contentColor,
         border = if (selected) {
             BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.35f))
-        } else null
+        } else null,
+        modifier = Modifier
+            .defaultMinSize(minHeight = 36.dp)
+            .minimumInteractiveComponentSize()
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
@@ -2234,17 +2556,17 @@ internal fun semanticFileIconAndTint(extension: String): Pair<ImageVector, Color
         "kt", "kts", "java", "py", "c", "cpp", "cc", "cxx", "h", "hpp",
         "cs", "rs", "go", "swift", "dart", "rb", "php", "scala", "lua",
         "r", "sql", "gradle", "groovy", "proto" ->
-            Icons.Default.Code to MaterialTheme.colorScheme.primary
+            Icons.Rounded.Code to MaterialTheme.colorScheme.primary
         "js", "jsx", "ts", "tsx", "mjs", "html", "htm", "css", "scss", "sass", "less" ->
-            Icons.Default.Code to MaterialTheme.colorScheme.tertiary
+            Icons.Rounded.Code to MaterialTheme.colorScheme.tertiary
         "json", "json5", "xml", "yaml", "yml", "toml", "ini", "conf", "cfg", "properties" ->
-            Icons.Default.DataObject to MaterialTheme.colorScheme.secondary
+            Icons.Rounded.DataObject to MaterialTheme.colorScheme.secondary
         "png", "jpg", "jpeg", "webp", "gif", "bmp", "ico", "svg" ->
-            Icons.Default.Image to MaterialTheme.colorScheme.tertiary
+            Icons.Rounded.Image to MaterialTheme.colorScheme.tertiary
         "sh", "bash", "zsh", "fish", "ps1", "bat", "cmd" ->
-            Icons.Default.Terminal to MaterialTheme.colorScheme.secondary
+            Icons.Rounded.Terminal to MaterialTheme.colorScheme.secondary
         else ->
-            Icons.Default.Description to MaterialTheme.colorScheme.onSurfaceVariant
+            Icons.Rounded.Description to MaterialTheme.colorScheme.onSurfaceVariant
     }
 }
 
@@ -2252,6 +2574,12 @@ internal fun isHtmlExtension(item: WorkspaceFileItem): Boolean {
     val ext = item.extension.ifBlank { item.name.substringAfterLast('.', "") }
         .lowercase(Locale.ROOT)
     return ext == "html" || ext == "htm"
+}
+
+internal fun isMarkdownExtension(item: WorkspaceFileItem): Boolean {
+    val ext = item.extension.ifBlank { item.name.substringAfterLast('.', "") }
+        .lowercase(Locale.ROOT)
+    return ext == "md" || ext == "markdown"
 }
 
 internal fun normalizePathQuick(path: String): String {

@@ -11,6 +11,7 @@ import com.androidworkspace.model.FileContentResult
 import com.androidworkspace.model.WorkspaceFileItem
 import com.androidworkspace.model.WorkspaceFolder
 import com.androidworkspace.service.AppSettings
+import com.androidworkspace.service.CodeSymbol
 import com.androidworkspace.service.DetectedWebProject
 import com.androidworkspace.service.WebDevServerManager
 import com.androidworkspace.service.WebDevServerState
@@ -63,6 +64,10 @@ data class EditorTab(
     val wordWrap: Boolean = true,
     val findQuery: String = "",
     val activeFindMatchIndex: Int = 0,
+    val findMatchCase: Boolean = false,
+    val findWholeWord: Boolean = false,
+    val findUseRegex: Boolean = false,
+    val lastKnownModifiedMs: Long = 0L,
     val canUndoSnapshot: Boolean = false,
     val canRedoSnapshot: Boolean = false
 ) {
@@ -82,7 +87,6 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
         private const val TAG = "CodeEditorViewModel"
         private const val JUST_SAVED_RESET_MS = 2000L
         private const val DEFAULT_STATIC_PORT = 8080
-        private const val DEFAULT_EDITOR_FONT_SIZE_SP = 13f
         private const val MIN_EDITOR_FONT_SIZE_SP = 10f
         private const val MAX_EDITOR_FONT_SIZE_SP = 22f
     }
@@ -118,9 +122,20 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
     val activeEditorValue: StateFlow<TextFieldValue> = _activeEditorValue.asStateFlow()
 
     val showHiddenFiles: StateFlow<Boolean> = appSettings.workspaceShowHiddenFiles
+    val editorAutoIndent: StateFlow<Boolean> = appSettings.editorAutoIndent
+    val editorAutoPair: StateFlow<Boolean> = appSettings.editorAutoPair
 
-    private val _editorFontSizeSp = MutableStateFlow(DEFAULT_EDITOR_FONT_SIZE_SP)
+    private val _editorFontSizeSp = MutableStateFlow(appSettings.editorFontSizeSp.value)
     val editorFontSizeSp: StateFlow<Float> = _editorFontSizeSp.asStateFlow()
+
+    private val _outlineSymbols = MutableStateFlow<List<CodeSymbol>>(emptyList())
+    val outlineSymbols: StateFlow<List<CodeSymbol>> = _outlineSymbols.asStateFlow()
+
+    private val _isOutlineLoading = MutableStateFlow(false)
+    val isOutlineLoading: StateFlow<Boolean> = _isOutlineLoading.asStateFlow()
+
+    private val _externalChangeTabId = MutableStateFlow<String?>(null)
+    val externalChangeTabId: StateFlow<String?> = _externalChangeTabId.asStateFlow()
 
     private val _detectedProjects = MutableStateFlow<List<DetectedWebProject>>(emptyList())
     val detectedProjects: StateFlow<List<DetectedWebProject>> = _detectedProjects.asStateFlow()
@@ -156,6 +171,8 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
     private var workspacesJob: Job? = null
     private var explorerJob: Job? = null
     private var projectsScanJob: Job? = null
+    private var outlineJob: Job? = null
+    private var externalCheckJob: Job? = null
     private val tabLoadJobs = mutableMapOf<String, Job>()
     private val justSavedJobs = mutableMapOf<String, Job>()
 
@@ -293,9 +310,17 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun adjustFontSize(deltaSp: Float) {
-        _editorFontSizeSp.update { current ->
-            (current + deltaSp).coerceIn(MIN_EDITOR_FONT_SIZE_SP, MAX_EDITOR_FONT_SIZE_SP)
-        }
+        val next = (_editorFontSizeSp.value + deltaSp).coerceIn(MIN_EDITOR_FONT_SIZE_SP, MAX_EDITOR_FONT_SIZE_SP)
+        _editorFontSizeSp.value = next
+        appSettings.setEditorFontSizeSp(next)
+    }
+
+    fun toggleEditorAutoIndent() {
+        appSettings.setEditorAutoIndent(!appSettings.editorAutoIndent.value)
+    }
+
+    fun toggleEditorAutoPair() {
+        appSettings.setEditorAutoPair(!appSettings.editorAutoPair.value)
     }
 
     fun openFile(fileItem: WorkspaceFileItem) {
@@ -422,10 +447,13 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
                     filePath = tabId,
                     workspacePath = workspacePath
                 )
+                val diskModifiedMs = withContext(Dispatchers.IO) {
+                    runCatching { File(tabId).lastModified() }.getOrDefault(0L)
+                }
                 val ioMs = (System.nanoTime() - ioStartNs) / 1_000_000.0
                 ensureActive()
                 val applyStartNs = System.nanoTime()
-                applyReadResultToTab(tabId, result)
+                applyReadResultToTab(tabId, result, diskModifiedMs)
                 val applyMs = (System.nanoTime() - applyStartNs) / 1_000_000.0
                 val totalMs = (System.nanoTime() - openStartNs) / 1_000_000.0
                 val tab = _openTabs.value.firstOrNull { it.id == tabId }
@@ -487,7 +515,11 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
         tabLoadJobs[tabId] = loadJob
     }
 
-    private fun applyReadResultToTab(tabId: String, result: FileContentResult) {
+    private fun applyReadResultToTab(
+        tabId: String,
+        result: FileContentResult,
+        diskModifiedMs: Long = 0L
+    ) {
         val loadedValue = when {
             result.error != null || result.isBinary -> TextFieldValue()
             else -> TextFieldValue(result.content, TextRange(0))
@@ -496,8 +528,16 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
         if (_activeTabId.value == tabId) {
             _activeEditorValue.value = loadedValue
         }
+        if (_externalChangeTabId.value == tabId) {
+            _externalChangeTabId.value = null
+        }
 
         updateTabById(tabId) { tab ->
+            val updatedFileItem = if (diskModifiedMs > 0L) {
+                tab.fileItem.copy(lastModified = diskModifiedMs)
+            } else {
+                tab.fileItem
+            }
             when {
                 result.error != null -> tab.copy(
                     isLoading = false,
@@ -506,6 +546,7 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
                     error = result.error
                 )
                 result.isBinary -> tab.copy(
+                    fileItem = updatedFileItem,
                     isLoading = false,
                     isBinary = true,
                     isTruncated = false,
@@ -513,10 +554,12 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
                     savedContent = "",
                     value = loadedValue,
                     history = CodeEditorHistory(""),
+                    lastKnownModifiedMs = diskModifiedMs,
                     canUndoSnapshot = false,
                     canRedoSnapshot = false
                 )
                 result.isTruncated -> tab.copy(
+                    fileItem = updatedFileItem,
                     isLoading = false,
                     isBinary = false,
                     isTruncated = true,
@@ -524,10 +567,12 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
                     savedContent = result.content,
                     value = loadedValue,
                     history = CodeEditorHistory(result.content, initialSelection = TextRange(0)),
+                    lastKnownModifiedMs = diskModifiedMs,
                     canUndoSnapshot = false,
                     canRedoSnapshot = false
                 )
                 else -> tab.copy(
+                    fileItem = updatedFileItem,
                     isLoading = false,
                     isBinary = false,
                     isTruncated = false,
@@ -539,6 +584,7 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
                         initialSelection = TextRange(0)
                     ),
                     historyRevision = tab.historyRevision + 1,
+                    lastKnownModifiedMs = diskModifiedMs,
                     canUndoSnapshot = false,
                     canRedoSnapshot = false
                 )
@@ -554,6 +600,12 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
         if (prevId != tabId) {
             flushTabBuffer(prevId)
             _activeTabId.value = tabId
+            outlineJob?.cancel()
+            _outlineSymbols.value = emptyList()
+            _isOutlineLoading.value = false
+            if (_externalChangeTabId.value != tabId) {
+                _externalChangeTabId.value = null
+            }
         }
         val flushMs = (System.nanoTime() - flushStartNs) / 1_000_000.0
         val buf = tabBuffers[tabId] ?: targetTab.value
@@ -583,6 +635,10 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
         flushTabBuffer(_activeTabId.value)
         _activeTabId.value = null
         _activeEditorValue.value = TextFieldValue()
+        outlineJob?.cancel()
+        _outlineSymbols.value = emptyList()
+        _isOutlineLoading.value = false
+        _externalChangeTabId.value = null
         perfLogger.updateActiveContext(null, 0, 0, true, _openTabs.value.size)
     }
 
@@ -591,6 +647,9 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
         tabLoadJobs.remove(tabId)?.cancel()
         justSavedJobs.remove(tabId)?.cancel()
         tabBuffers.remove(tabId)
+        if (_externalChangeTabId.value == tabId) {
+            _externalChangeTabId.value = null
+        }
 
         val currentTabs = _openTabs.value
         val index = currentTabs.indexOfFirst { it.id == tabId }
@@ -607,6 +666,9 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
             _activeTabId.value = nextTab?.id
             val nextBuf = nextTab?.let { tabBuffers[it.id] ?: it.value } ?: TextFieldValue()
             _activeEditorValue.value = nextBuf
+            outlineJob?.cancel()
+            _outlineSymbols.value = emptyList()
+            _isOutlineLoading.value = false
             perfLogger.updateActiveContext(
                 fileName = nextTab?.fileItem?.name,
                 chars = nextBuf.text.length,
@@ -631,9 +693,15 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
         _openTabs.value = listOf(kept)
+        if (_externalChangeTabId.value != null && _externalChangeTabId.value != keepTabId) {
+            _externalChangeTabId.value = null
+        }
         if (_activeTabId.value != keepTabId) {
             _activeTabId.value = keepTabId
             _activeEditorValue.value = tabBuffers[keepTabId] ?: kept.value
+            outlineJob?.cancel()
+            _outlineSymbols.value = emptyList()
+            _isOutlineLoading.value = false
         }
     }
 
@@ -647,6 +715,10 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
         _openTabs.value = emptyList()
         _activeTabId.value = null
         _activeEditorValue.value = TextFieldValue()
+        outlineJob?.cancel()
+        _outlineSymbols.value = emptyList()
+        _isOutlineLoading.value = false
+        _externalChangeTabId.value = null
     }
 
     fun closeSavedTabs() {
@@ -673,6 +745,10 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
 
         if (remaining.size == currentTabs.size) return
         _openTabs.value = remaining
+        val extTabId = _externalChangeTabId.value
+        if (extTabId != null && remaining.none { it.id == extTabId }) {
+            _externalChangeTabId.value = null
+        }
         if (activeId != null && remaining.none { it.id == activeId }) {
             val nextTab = if (remaining.isEmpty()) {
                 null
@@ -681,6 +757,9 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
             }
             _activeTabId.value = nextTab?.id
             _activeEditorValue.value = nextTab?.let { tabBuffers[it.id] ?: it.value } ?: TextFieldValue()
+            outlineJob?.cancel()
+            _outlineSymbols.value = emptyList()
+            _isOutlineLoading.value = false
         }
     }
 
@@ -792,10 +871,21 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
         if (query.isEmpty()) return
 
         val currentValue = tabBuffers[tab.id] ?: tab.value
-        val matches = CodeEditorTextOps.findMatchRanges(currentValue.text, query)
+        val matches = CodeEditorTextOps.findMatchRanges(
+            text = currentValue.text,
+            query = query,
+            matchCase = tab.findMatchCase,
+            wholeWord = tab.findWholeWord,
+            useRegex = tab.findUseRegex
+        )
         if (matches.isEmpty()) return
 
-        val targetIdx = if (tab.findQuery.equals(query, ignoreCase = true) && tab.activeFindMatchIndex in matches.indices) {
+        val queryMatches = if (tab.findMatchCase) {
+            tab.findQuery == query
+        } else {
+            tab.findQuery.equals(query, ignoreCase = true)
+        }
+        val targetIdx = if (queryMatches && tab.activeFindMatchIndex in matches.indices) {
             tab.activeFindMatchIndex
         } else {
             val cursor = minOf(currentValue.selection.start, currentValue.selection.end)
@@ -809,7 +899,13 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
         tabBuffers[tab.id] = updated
         _activeEditorValue.value = updated
 
-        val remainingCount = CodeEditorTextOps.findMatchRanges(updated.text, query).size
+        val remainingCount = CodeEditorTextOps.findMatchRanges(
+            text = updated.text,
+            query = query,
+            matchCase = tab.findMatchCase,
+            wholeWord = tab.findWholeWord,
+            useRegex = tab.findUseRegex
+        ).size
         val nextMatchIndex = if (remainingCount <= 0) 0 else targetIdx.coerceAtMost(remainingCount - 1)
 
         updateTabById(tab.id) { current ->
@@ -830,7 +926,14 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
         if (query.isEmpty()) return
 
         val currentValue = tabBuffers[tab.id] ?: tab.value
-        val (updated, count) = CodeEditorTextOps.replaceAllOccurrences(currentValue, query, replacement)
+        val (updated, count) = CodeEditorTextOps.replaceAllOccurrences(
+            value = currentValue,
+            query = query,
+            replacement = replacement,
+            matchCase = tab.findMatchCase,
+            wholeWord = tab.findWholeWord,
+            useRegex = tab.findUseRegex
+        )
         if (count <= 0 || updated.text == currentValue.text) return
         tab.history.record(updated, forceSnapshot = true)
         justSavedJobs.remove(tab.id)?.cancel()
@@ -912,9 +1015,13 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
                             value = bufferAfterSave,
                             isSaving = false,
                             justSaved = bufferAfterSave.text == contentToSave,
+                            lastKnownModifiedMs = updatedItem.lastModified,
                             canUndoSnapshot = current.history.canUndo,
                             canRedoSnapshot = current.history.canRedo
                         )
+                    }
+                    if (_externalChangeTabId.value == tabId) {
+                        _externalChangeTabId.value = null
                     }
 
                     scheduleJustSavedReset(tabId)
@@ -1017,9 +1124,13 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
                                 value = bufferAfterSave,
                                 isSaving = false,
                                 justSaved = bufferAfterSave.text == contentToSave,
+                                lastKnownModifiedMs = updatedItem.lastModified,
                                 canUndoSnapshot = current.history.canUndo,
                                 canRedoSnapshot = current.history.canRedo
                             )
+                        }
+                        if (_externalChangeTabId.value == tabId) {
+                            _externalChangeTabId.value = null
                         }
                         scheduleJustSavedReset(tabId)
                         if (!updateExplorerEntryInPlace(tabId, updatedItem)) {
@@ -1070,6 +1181,139 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
         updateTabById(tab.id) { current ->
             current.copy(findQuery = query, activeFindMatchIndex = 0)
         }
+    }
+
+    fun toggleActiveTabFindMatchCase() {
+        val tab = activeTab() ?: return
+        updateTabById(tab.id) { current ->
+            current.copy(findMatchCase = !current.findMatchCase, activeFindMatchIndex = 0)
+        }
+    }
+
+    fun toggleActiveTabFindWholeWord() {
+        val tab = activeTab() ?: return
+        updateTabById(tab.id) { current ->
+            current.copy(findWholeWord = !current.findWholeWord, activeFindMatchIndex = 0)
+        }
+    }
+
+    fun toggleActiveTabFindUseRegex() {
+        val tab = activeTab() ?: return
+        updateTabById(tab.id) { current ->
+            current.copy(findUseRegex = !current.findUseRegex, activeFindMatchIndex = 0)
+        }
+    }
+
+    fun convertActiveTabLineEnding() {
+        val tab = activeTab() ?: return
+        if (tab.isLoading || tab.isBinary || tab.isTruncated || tab.error != null) return
+        val currentValue = tabBuffers[tab.id] ?: tab.value
+        val isCrlf = CodeEditorTextOps.detectLineEnding(currentValue.text) == "CRLF"
+        val targetCrlf = !isCrlf
+        val convertedText = CodeEditorTextOps.convertLineEnding(currentValue.text, targetCrlf = targetCrlf)
+        if (convertedText == currentValue.text) return
+        val updated = TextFieldValue(
+            text = convertedText,
+            selection = TextRange(currentValue.selection.start.coerceIn(0, convertedText.length))
+        )
+        tab.history.record(updated, forceSnapshot = true)
+        justSavedJobs.remove(tab.id)?.cancel()
+        tabBuffers[tab.id] = updated
+        _activeEditorValue.value = updated
+        updateTabById(tab.id) { current ->
+            current.copy(
+                value = updated,
+                justSaved = false,
+                historyRevision = current.historyRevision + 1,
+                canUndoSnapshot = current.history.canUndo,
+                canRedoSnapshot = current.history.canRedo
+            )
+        }
+        _statusMessage.value = if (targetCrlf) "Line endings converted to CRLF" else "Line endings converted to LF"
+    }
+
+    fun refreshActiveTabOutline() {
+        val tab = activeTab()
+        if (tab == null || tab.isBinary || tab.error != null) {
+            outlineJob?.cancel()
+            _outlineSymbols.value = emptyList()
+            _isOutlineLoading.value = false
+            return
+        }
+        val text = (tabBuffers[tab.id] ?: tab.value).text
+        val ext = tab.fileItem.extension.ifBlank {
+            tab.fileItem.name.substringAfterLast('.', "")
+        }
+        val targetTabId = tab.id
+        outlineJob?.cancel()
+        outlineJob = viewModelScope.launch {
+            _isOutlineLoading.value = true
+            try {
+                val symbols = workspaceManager.extractCodeStructure(text, ext)
+                ensureActive()
+                if (_activeTabId.value == targetTabId) {
+                    _outlineSymbols.value = symbols
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Error extracting outline for $targetTabId: ${e.message}", e)
+                if (_activeTabId.value == targetTabId) {
+                    _outlineSymbols.value = emptyList()
+                }
+            } finally {
+                if (outlineJob === coroutineContext[Job]) {
+                    _isOutlineLoading.value = false
+                }
+            }
+        }
+    }
+
+    fun checkActiveTabExternalChange() {
+        val tab = activeTab() ?: return
+        if (tab.isLoading || tab.isSaving || tab.lastKnownModifiedMs <= 0L) return
+        val targetTabId = tab.id
+        val knownModifiedMs = tab.lastKnownModifiedMs
+        externalCheckJob?.cancel()
+        externalCheckJob = viewModelScope.launch {
+            val currentModifiedMs = withContext(Dispatchers.IO) {
+                val file = File(targetTabId)
+                if (file.exists() && file.isFile) file.lastModified() else 0L
+            }
+            val latestTab = _openTabs.value.firstOrNull { it.id == targetTabId } ?: return@launch
+            if (!latestTab.isSaving &&
+                !latestTab.isLoading &&
+                latestTab.lastKnownModifiedMs == knownModifiedMs &&
+                currentModifiedMs > knownModifiedMs
+            ) {
+                _externalChangeTabId.value = targetTabId
+            }
+        }
+    }
+
+    fun dismissExternalChangeNotice() {
+        val dismissedTabId = _externalChangeTabId.value
+        _externalChangeTabId.value = null
+        if (dismissedTabId != null) {
+            viewModelScope.launch {
+                val currentModifiedMs = withContext(Dispatchers.IO) {
+                    val file = File(dismissedTabId)
+                    if (file.exists() && file.isFile) file.lastModified() else 0L
+                }
+                if (currentModifiedMs > 0L) {
+                    updateTabById(dismissedTabId) { current ->
+                        current.copy(lastKnownModifiedMs = maxOf(current.lastKnownModifiedMs, currentModifiedMs))
+                    }
+                }
+            }
+        }
+    }
+
+    fun reloadFromExternalChange(tabId: String) {
+        if (_externalChangeTabId.value == tabId) {
+            _externalChangeTabId.value = null
+        }
+        reloadTab(tabId)
     }
 
     fun stepActiveTabFindMatch(delta: Int, totalMatches: Int) {
@@ -1199,6 +1443,8 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
 
                     val activeBefore = _activeTabId.value
                     var newActiveId = activeBefore
+                    val extChangeBefore = _externalChangeTabId.value
+                    var newExtChangeId = extChangeBefore
                     val tabsToReload = mutableListOf<String>()
                     val tabsToResetJustSaved = mutableListOf<String>()
 
@@ -1222,6 +1468,9 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
                                     }
                                     if (activeBefore == oldCanonical) {
                                         newActiveId = newCanonical
+                                    }
+                                    if (extChangeBefore == oldCanonical) {
+                                        newExtChangeId = newCanonical
                                     }
                                     tab.copy(
                                         id = newCanonical,
@@ -1257,6 +1506,9 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
                                     if (activeBefore == oldTabId) {
                                         newActiveId = updatedTabId
                                     }
+                                    if (extChangeBefore == oldTabId) {
+                                        newExtChangeId = updatedTabId
+                                    }
                                     tab.copy(
                                         id = updatedTabId,
                                         fileItem = tab.fileItem.copy(path = updatedTabId)
@@ -1269,6 +1521,9 @@ class CodeEditorViewModel(application: Application) : AndroidViewModel(applicati
 
                     if (newActiveId != activeBefore) {
                         _activeTabId.value = newActiveId
+                    }
+                    if (newExtChangeId != extChangeBefore) {
+                        _externalChangeTabId.value = newExtChangeId
                     }
                     tabsToResetJustSaved.forEach { scheduleJustSavedReset(it) }
                     tabsToReload.forEach { reloadTab(it) }

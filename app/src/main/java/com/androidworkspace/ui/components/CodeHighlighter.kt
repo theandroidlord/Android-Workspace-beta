@@ -54,6 +54,13 @@ private val TEMPLATE_LITERAL_LANGUAGES = setOf(
     "js", "jsx", "javascript", "ts", "tsx", "typescript"
 )
 
+private val ANNOTATION_LANGUAGES = setOf(
+    "kt", "kts", "kotlin", "java", "py", "python",
+    "ts", "tsx", "typescript", "js", "jsx", "javascript",
+    "scala", "groovy", "gradle", "dart", "swift",
+    "cs", "csharp", "css", "scss", "sass", "less", "php"
+)
+
 private val CODE_KEYWORDS = setOf(
     // Kotlin / Java / Scala / Groovy
     "fun", "val", "var", "class", "interface", "object", "enum", "data", "sealed",
@@ -113,6 +120,7 @@ data class CodeHighlightColors(
     internal val stringSpanStyle: SpanStyle = SpanStyle(color = string)
     internal val numberSpanStyle: SpanStyle = SpanStyle(color = number)
     internal val keywordSpanStyle: SpanStyle = SpanStyle(color = keyword, fontWeight = FontWeight.SemiBold)
+    internal val annotationSpanStyle: SpanStyle = SpanStyle(color = number, fontWeight = FontWeight.Medium)
 }
 
 /**
@@ -127,7 +135,9 @@ data class HighlightLanguageConfig(
     val isLineSlashComment: Boolean,
     val isBlockSlashComment: Boolean,
     val isXmlComment: Boolean,
-    val isTemplateLiteral: Boolean
+    val isTemplateLiteral: Boolean,
+    val lineCommentPrefix: String? = null,
+    val isAnnotationSupported: Boolean = false
 )
 
 private val MIN_KEYWORD_LENGTH: Int = CODE_KEYWORDS.minOf { it.length }
@@ -169,7 +179,9 @@ fun resolveHighlightLanguageConfig(language: String): HighlightLanguageConfig {
             isLineSlashComment = false,
             isBlockSlashComment = false,
             isXmlComment = false,
-            isTemplateLiteral = false
+            isTemplateLiteral = false,
+            lineCommentPrefix = null,
+            isAnnotationSupported = false
         )
     }
     val isHashComment = normalizedLang in HASH_COMMENT_LANGUAGES
@@ -178,6 +190,13 @@ fun resolveHighlightLanguageConfig(language: String): HighlightLanguageConfig {
     val isBlockSlashComment = isLineSlashComment || normalizedLang == "css" || normalizedLang == "sql"
     val isXmlComment = normalizedLang in XML_COMMENT_LANGUAGES
     val isTemplateLiteral = normalizedLang in TEMPLATE_LITERAL_LANGUAGES
+    val lineCommentPrefix = when {
+        isLineSlashComment -> "//"
+        isHashComment -> "#"
+        isDashComment -> "--"
+        else -> null
+    }
+    val isAnnotationSupported = normalizedLang in ANNOTATION_LANGUAGES
     return HighlightLanguageConfig(
         normalizedLanguage = normalizedLang,
         shouldHighlight = true,
@@ -186,7 +205,9 @@ fun resolveHighlightLanguageConfig(language: String): HighlightLanguageConfig {
         isLineSlashComment = isLineSlashComment,
         isBlockSlashComment = isBlockSlashComment,
         isXmlComment = isXmlComment,
-        isTemplateLiteral = isTemplateLiteral
+        isTemplateLiteral = isTemplateLiteral,
+        lineCommentPrefix = lineCommentPrefix,
+        isAnnotationSupported = isAnnotationSupported
     )
 }
 
@@ -254,11 +275,13 @@ fun highlightCodeLine(
     val isBlockSlashComment = config.isBlockSlashComment
     val isXmlComment = config.isXmlComment
     val isTemplateLiteral = config.isTemplateLiteral
+    val isAnnotationSupported = config.isAnnotationSupported
 
     val commentStyle = colors.commentSpanStyle
     val stringStyle = colors.stringSpanStyle
     val numberStyle = colors.numberSpanStyle
     val keywordStyle = colors.keywordSpanStyle
+    val annotationStyle = colors.annotationSpanStyle
 
     return buildAnnotatedString {
         val len = line.length
@@ -299,6 +322,40 @@ fun highlightCodeLine(
                 val closeIndex = indexOfCloseXmlComment(line, i + 4)
                 val end = if (closeIndex >= 0) closeIndex + 3 else len
                 withStyle(commentStyle) {
+                    append(line, i, end)
+                }
+                spanCount++
+                i = end
+                continue
+            }
+
+            // XML/HTML tag name: <tagName or </tagName
+            if (isXmlComment && ch == '<') {
+                val nameStart = if (i + 1 < len && line[i + 1] == '/') i + 2 else i + 1
+                if (nameStart < len && (line[nameStart].isLetter() || line[nameStart] == '_')) {
+                    var nameEnd = nameStart + 1
+                    while (nameEnd < len &&
+                        (line[nameEnd].isLetterOrDigit() || line[nameEnd] == '_' || line[nameEnd] == '-' || line[nameEnd] == ':')
+                    ) {
+                        nameEnd++
+                    }
+                    append(line, i, nameStart)
+                    withStyle(keywordStyle) {
+                        append(line, nameStart, nameEnd)
+                    }
+                    spanCount++
+                    i = nameEnd
+                    continue
+                }
+            }
+
+            // Annotation / decorator: @Identifier
+            if (isAnnotationSupported && ch == '@' && i + 1 < len && (line[i + 1].isLetter() || line[i + 1] == '_')) {
+                var end = i + 2
+                while (end < len && (line[end].isLetterOrDigit() || line[end] == '_')) {
+                    end++
+                }
+                withStyle(annotationStyle) {
                     append(line, i, end)
                 }
                 spanCount++
@@ -359,7 +416,8 @@ fun highlightCodeLine(
                     (isBlockSlashComment && next == '/' && end + 1 < len && line[end + 1] == '*') ||
                     (isHashComment && next == '#') ||
                     (isDashComment && next == '-' && end + 1 < len && line[end + 1] == '-') ||
-                    (isXmlComment && next == '<' && startsWithXmlCommentOpen(line, end))
+                    (isXmlComment && next == '<') ||
+                    (isAnnotationSupported && next == '@')
                 ) {
                     break
                 }

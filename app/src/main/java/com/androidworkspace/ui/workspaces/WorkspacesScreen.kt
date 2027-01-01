@@ -3668,6 +3668,30 @@ fun FilePreviewDialog(
                                         onFindMatchesCountChanged = { count ->
                                             editFindMatchesCount = count
                                         },
+                                        canUndo = canUndoNow,
+                                        canRedo = canRedoNow,
+                                        onUndo = {
+                                            editorHistory.undo(editedValue)?.let { restored ->
+                                                editedValue = restored
+                                                editorVersion++
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                        },
+                                        onRedo = {
+                                            editorHistory.redo(editedValue)?.let { restored ->
+                                                editedValue = restored
+                                                editorVersion++
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                        },
+                                        onToggleWordWrap = { onToggleWordWrap(!wordWrap) },
+                                        onOpenFind = {
+                                            val next = !isFindOpen
+                                            isFindOpen = next
+                                            if (!next) {
+                                                findQuery = ""
+                                            }
+                                        },
                                         modifier = Modifier.fillMaxSize()
                                     )
                                 } else if (content.isBlank()) {

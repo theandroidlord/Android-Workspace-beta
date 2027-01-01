@@ -142,6 +142,21 @@ class AppSettings(private val context: Context) {
     private val _codePreviewWordWrap = MutableStateFlow(prefs.getBoolean(KEY_CODE_PREVIEW_WORD_WRAP, true))
     val codePreviewWordWrap: StateFlow<Boolean> = _codePreviewWordWrap.asStateFlow()
 
+    private val _editorFontSizeSp = MutableStateFlow(
+        prefs.getFloat(KEY_EDITOR_FONT_SIZE, DEFAULT_EDITOR_FONT_SIZE_SP).coerceIn(10f, 22f)
+    )
+    val editorFontSizeSp: StateFlow<Float> = _editorFontSizeSp.asStateFlow()
+
+    private val _editorAutoIndent = MutableStateFlow(
+        prefs.getBoolean(KEY_EDITOR_AUTO_INDENT, true)
+    )
+    val editorAutoIndent: StateFlow<Boolean> = _editorAutoIndent.asStateFlow()
+
+    private val _editorAutoPair = MutableStateFlow(
+        prefs.getBoolean(KEY_EDITOR_AUTO_PAIR, true)
+    )
+    val editorAutoPair: StateFlow<Boolean> = _editorAutoPair.asStateFlow()
+
     private val _selectedEngine = MutableStateFlow(
         EngineType.fromId(prefs.getString(KEY_SELECTED_ENGINE, EngineType.AGY.id))
     )
@@ -327,6 +342,22 @@ class AppSettings(private val context: Context) {
         _codePreviewWordWrap.value = enabled
     }
 
+    fun setEditorFontSizeSp(sizeSp: Float) {
+        val clamped = sizeSp.coerceIn(10f, 22f)
+        prefs.edit().putFloat(KEY_EDITOR_FONT_SIZE, clamped).apply()
+        _editorFontSizeSp.value = clamped
+    }
+
+    fun setEditorAutoIndent(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_EDITOR_AUTO_INDENT, enabled).apply()
+        _editorAutoIndent.value = enabled
+    }
+
+    fun setEditorAutoPair(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_EDITOR_AUTO_PAIR, enabled).apply()
+        _editorAutoPair.value = enabled
+    }
+
     fun setSelectedEngine(engine: EngineType) {
         val old = _selectedEngine.value
         prefs.edit().putString(KEY_SELECTED_ENGINE, engine.id).apply()
@@ -384,6 +415,9 @@ class AppSettings(private val context: Context) {
         private const val KEY_WORKSPACE_TREE_VIEW = "pref_workspace_tree_view"
         private const val KEY_WORKSPACE_SHOW_HIDDEN = "pref_workspace_show_hidden"
         private const val KEY_CODE_PREVIEW_WORD_WRAP = "pref_code_preview_word_wrap"
+        private const val KEY_EDITOR_FONT_SIZE = "pref_editor_font_size"
+        private const val KEY_EDITOR_AUTO_INDENT = "pref_editor_auto_indent"
+        private const val KEY_EDITOR_AUTO_PAIR = "pref_editor_auto_pair"
         private const val KEY_SELECTED_ENGINE = "selected_engine"
         private const val KEY_OPENCODE_MODEL = "opencode_model"
         private const val KEY_CODEX_MODEL = "codex_model"
@@ -394,6 +428,7 @@ class AppSettings(private val context: Context) {
         const val DEFAULT_EXECUTION_MODE = "auto"
         const val DEFAULT_QUEUED_MESSAGES_MODE = "queue"
         const val DEFAULT_TERMINAL_FONT_SIZE = 13
+        const val DEFAULT_EDITOR_FONT_SIZE_SP = 13f
         const val DEFAULT_VOICE_TTS_RATE = 1.05f
         const val DEFAULT_THEME_MODE = "system"
         const val DEFAULT_THEME_PALETTE = "pale_mist"

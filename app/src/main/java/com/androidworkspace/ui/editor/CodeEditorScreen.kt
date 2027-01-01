@@ -6,6 +6,7 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -16,10 +17,12 @@ import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -32,6 +35,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -53,31 +57,40 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.DoneAll
-import androidx.compose.material.icons.filled.FindReplace
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.NoteAdd
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.DriveFileRenameOutline
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.FindReplace
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.FormatListNumbered
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.InsertDriveFile
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.NoteAdd
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -98,6 +111,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -110,6 +124,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -117,19 +132,29 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.androidworkspace.model.WorkspaceFileItem
 import com.androidworkspace.model.WorkspaceFolder
 import com.androidworkspace.service.DetectedWebProject
@@ -137,6 +162,7 @@ import com.androidworkspace.service.FileOpener
 import com.androidworkspace.service.WebProjectKind
 import com.androidworkspace.service.WebServerStatus
 import com.androidworkspace.ui.chat.ChatLoggerSheet
+import com.androidworkspace.ui.components.LoadingMorphIndicator
 import com.androidworkspace.ui.components.rememberCodeHighlightColors
 import com.androidworkspace.ui.components.resolveHighlightLanguageConfig
 import com.androidworkspace.ui.theme.AgyMotion
@@ -147,6 +173,7 @@ import com.androidworkspace.ui.workspaces.VisualCodeEditor
 import com.androidworkspace.ui.workspaces.WebPreviewSheet
 import com.androidworkspace.ui.workspaces.createCodeHighlightLineCache
 import java.io.File
+import java.util.Locale
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
@@ -163,13 +190,17 @@ private data class TabScrollStates(
 // Pre-allocated shapes so animated composables never allocate RoundedCornerShape per frame.
 private val TAB_SELECTED_SHAPE = RoundedCornerShape(16.dp)
 private val TAB_UNSELECTED_SHAPE = RoundedCornerShape(10.dp)
-private val FIND_CARD_SHAPE = RoundedCornerShape(18.dp)
-private val FIND_INPUT_SHAPE = RoundedCornerShape(12.dp)
-private val REPLACE_ACTION_SHAPE = RoundedCornerShape(10.dp)
+private val FIND_CARD_SHAPE = RoundedCornerShape(20.dp)
+private val FIND_INPUT_SHAPE = RoundedCornerShape(16.dp)
+private val BANNER_SHAPE = RoundedCornerShape(16.dp)
 private val HERO_CARD_SHAPE = RoundedCornerShape(28.dp)
+private val DIALOG_SHAPE = RoundedCornerShape(28.dp)
 private val DIRECTORY_CARD_SHAPE = RoundedCornerShape(24.dp)
 private val STATUS_CARD_SHAPE = RoundedCornerShape(24.dp)
 private val PROJECT_ITEM_SHAPE = RoundedCornerShape(18.dp)
+private val WELCOME_ROW_SHAPE = RoundedCornerShape(14.dp)
+private val WELCOME_ICON_SEAT_SHAPE = RoundedCornerShape(10.dp)
+private val TYPE_BADGE_SHAPE = RoundedCornerShape(8.dp)
 
 private sealed interface CloseMultipleTabsRequest {
     data class CloseOthers(val keepTab: EditorTab) : CloseMultipleTabsRequest
@@ -202,6 +233,11 @@ fun CodeEditorScreen(
     val openTabs by viewModel.openTabs.collectAsState()
     val activeTabId by viewModel.activeTabId.collectAsState()
     val editorFontSizeSp by viewModel.editorFontSizeSp.collectAsState()
+    val editorAutoIndent by viewModel.editorAutoIndent.collectAsState()
+    val editorAutoPair by viewModel.editorAutoPair.collectAsState()
+    val outlineSymbols by viewModel.outlineSymbols.collectAsState()
+    val isOutlineLoading by viewModel.isOutlineLoading.collectAsState()
+    val externalChangeTabId by viewModel.externalChangeTabId.collectAsState()
     val detectedProjects by viewModel.detectedProjects.collectAsState()
     // Collect lightweight summary only — full webDevServerState is collected solely inside WebPreviewSheet.
     val webPreviewSummary by viewModel.webPreviewSummary.collectAsState()
@@ -215,6 +251,7 @@ fun CodeEditorScreen(
         !activeTab.isBinary &&
         activeTab.error == null
     val isActiveTabEditable = isActiveTabReadable && !activeTab!!.isTruncated
+    val isActiveTabMarkdown = activeTab != null && isMarkdownExtension(activeTab.fileItem)
 
     // Per-tab scroll state cache and LRU warm composition pool (cleaned up when tabs close).
     val tabScrollStates = remember { mutableMapOf<String, TabScrollStates>() }
@@ -264,6 +301,8 @@ fun CodeEditorScreen(
     var showNoWebProjectDialog by remember { mutableStateOf(false) }
     var previewProject by remember { mutableStateOf<DetectedWebProject?>(null) }
     var showWebPreviewSheet by remember { mutableStateOf(false) }
+    var showOutlineSheet by rememberSaveable { mutableStateOf(false) }
+    var showMarkdownPreviewSheet by rememberSaveable { mutableStateOf(false) }
     var showPerfLogsSheet by rememberSaveable { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -282,6 +321,26 @@ fun CodeEditorScreen(
         }
     }
 
+    // Check if the active file was modified externally when switching tabs or resuming the app.
+    LaunchedEffect(activeTab?.id) {
+        if (activeTab != null) {
+            viewModel.checkActiveTabExternalChange()
+        }
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val currentActiveTabId by rememberUpdatedState(activeTabId)
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && currentActiveTabId != null) {
+                viewModel.checkActiveTabExternalChange()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
     LaunchedEffect(statusMessage) {
         val message = statusMessage ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(message)
@@ -292,8 +351,15 @@ fun CodeEditorScreen(
         if (activeTab == null || activeTab.isBinary || activeTab.error != null) {
             isFindBarOpen = false
             isReplaceExpanded = false
+            showOutlineSheet = false
+            showMarkdownPreviewSheet = false
         }
         findMatchCount = 0
+    }
+
+    val openOutlineSheet: () -> Unit = {
+        viewModel.refreshActiveTabOutline()
+        showOutlineSheet = true
     }
 
     val hasActiveOverlayOrFile = overflowExpanded ||
@@ -307,6 +373,8 @@ fun CodeEditorScreen(
         showNewFolderDialog ||
         showProjectPickerSheet ||
         showWebPreviewSheet ||
+        showOutlineSheet ||
+        showMarkdownPreviewSheet ||
         showPerfLogsSheet ||
         isCompactExplorerOpen ||
         isFindBarOpen ||
@@ -325,6 +393,8 @@ fun CodeEditorScreen(
             showNewFolderDialog -> showNewFolderDialog = false
             showProjectPickerSheet -> showProjectPickerSheet = false
             showWebPreviewSheet -> showWebPreviewSheet = false
+            showOutlineSheet -> showOutlineSheet = false
+            showMarkdownPreviewSheet -> showMarkdownPreviewSheet = false
             showPerfLogsSheet -> showPerfLogsSheet = false
             isCompactExplorerOpen -> isCompactExplorerOpen = false
             isFindBarOpen -> {
@@ -440,6 +510,9 @@ fun CodeEditorScreen(
                     isExplorerOpen = isExplorerOpen,
                     isActiveTabEditable = isActiveTabEditable,
                     isActiveTabReadable = isActiveTabReadable,
+                    isMarkdownFile = isActiveTabMarkdown,
+                    autoIndent = editorAutoIndent,
+                    autoPair = editorAutoPair,
                     webPreviewStatus = webPreviewSummary.status,
                     fontSizeSp = editorFontSizeSp,
                     reducedMotion = reducedMotion,
@@ -448,32 +521,20 @@ fun CodeEditorScreen(
                     onOpenDrawer = onOpenDrawer,
                     onToggleExplorer = toggleExplorer,
                     onSelectTab = { viewModel.selectTab(it.id) },
-                    onUndo = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        viewModel.undoActiveTab()
-                    },
-                    onRedo = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        viewModel.redoActiveTab()
-                    },
                     onSave = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         viewModel.saveActiveTab()
                     },
                     onRun = { handleRunClick() },
                     onOverflowExpandedChange = { overflowExpanded = it },
-                    onOpenFindReplace = {
-                        isFindBarOpen = true
-                    },
-                    onOpenGoToLine = {
-                        showGoToLineDialog = true
-                    },
-                    onToggleWordWrap = {
-                        viewModel.toggleActiveTabWordWrap()
-                    },
-                    onAdjustFontSize = { delta ->
-                        viewModel.adjustFontSize(delta)
-                    },
+                    onOpenFindReplace = { isFindBarOpen = true },
+                    onOpenGoToLine = { showGoToLineDialog = true },
+                    onOpenOutline = openOutlineSheet,
+                    onOpenMarkdownPreview = { showMarkdownPreviewSheet = true },
+                    onToggleWordWrap = { viewModel.toggleActiveTabWordWrap() },
+                    onToggleAutoIndent = { viewModel.toggleEditorAutoIndent() },
+                    onToggleAutoPair = { viewModel.toggleEditorAutoPair() },
+                    onAdjustFontSize = { delta -> viewModel.adjustFontSize(delta) },
                     onOpenExternally = {
                         activeTab?.let { tab ->
                             FileOpener.openFile(
@@ -544,6 +605,9 @@ fun CodeEditorScreen(
                                     activeTabId = activeTabId,
                                     activeTab = activeTab,
                                     isActiveTabReadable = isActiveTabReadable,
+                                    isMarkdownFile = isActiveTabMarkdown,
+                                    autoIndent = editorAutoIndent,
+                                    autoPair = editorAutoPair,
                                     fontSizeSp = editorFontSizeSp,
                                     showCloseButton = false,
                                     reducedMotion = reducedMotion,
@@ -569,7 +633,11 @@ fun CodeEditorScreen(
                                     },
                                     onOpenFindReplace = { isFindBarOpen = true },
                                     onOpenGoToLine = { showGoToLineDialog = true },
+                                    onOpenOutline = openOutlineSheet,
+                                    onOpenMarkdownPreview = { showMarkdownPreviewSheet = true },
                                     onToggleWordWrap = { viewModel.toggleActiveTabWordWrap() },
+                                    onToggleAutoIndent = { viewModel.toggleEditorAutoIndent() },
+                                    onToggleAutoPair = { viewModel.toggleEditorAutoPair() },
                                     onRun = { handleRunClick() },
                                     onAdjustFontSize = { viewModel.adjustFontSize(it) },
                                     onOpenPerfLogs = { showPerfLogsSheet = true }
@@ -612,10 +680,14 @@ fun CodeEditorScreen(
 
                     if (activeTab == null) {
                         EmptyEditorWelcomeState(
+                            availableWorkspaces = availableWorkspaces,
                             selectedWorkspace = selectedWorkspace,
+                            hasDetectedProjects = detectedProjects.isNotEmpty(),
                             explorerSubpath = explorerSubpath,
                             explorerEntries = explorerEntries,
                             isExplorerLoading = isExplorerLoading,
+                            reducedMotion = reducedMotion,
+                            onSelectWorkspace = { viewModel.selectWorkspace(it) },
                             onBrowseExplorer = {
                                 if (isWideLayout) {
                                     isWideExplorerOpen = true
@@ -624,6 +696,7 @@ fun CodeEditorScreen(
                                 }
                             },
                             onNewFile = { showNewFileDialog = true },
+                            onRunPreview = { handleRunClick() },
                             onNavigateUp = { viewModel.navigateExplorerUp() },
                             onNavigateSubpath = { viewModel.navigateExplorer(it) },
                             onOpenFile = { viewModel.openFile(it) },
@@ -659,10 +732,13 @@ fun CodeEditorScreen(
                                         activeEditorValueFlow = viewModel.activeEditorValue,
                                         perfLogger = if (isActive) viewModel.perfLogger else null,
                                         fontSizeSp = editorFontSizeSp,
+                                        autoIndent = editorAutoIndent,
+                                        autoPair = editorAutoPair,
                                         isFindBarOpen = isActive && isFindBarOpen,
                                         isReplaceExpanded = isReplaceExpanded,
                                         replaceQuery = replaceQuery,
                                         findMatchCount = findMatchCount,
+                                        hasExternalChange = externalChangeTabId == pooledTab.id,
                                         reducedMotion = reducedMotion,
                                         verticalScrollState = scrollStates.vertical,
                                         horizontalScrollState = scrollStates.horizontal,
@@ -670,12 +746,15 @@ fun CodeEditorScreen(
                                         lineHighlightCacheByLang = lineHighlightCacheByLang,
                                         onFindQueryChange = { viewModel.setActiveTabFindQuery(it) },
                                         onReplaceQueryChange = { replaceQuery = it },
+                                        onToggleMatchCase = { viewModel.toggleActiveTabFindMatchCase() },
+                                        onToggleWholeWord = { viewModel.toggleActiveTabFindWholeWord() },
+                                        onToggleUseRegex = { viewModel.toggleActiveTabFindUseRegex() },
                                         onToggleReplaceExpanded = { isReplaceExpanded = !isReplaceExpanded },
                                         onReplaceNext = {
-                                            viewModel.replaceNextMatchInActiveTab(activeTab.findQuery, replaceQuery)
+                                            viewModel.replaceNextMatchInActiveTab(pooledTab.findQuery, replaceQuery)
                                         },
                                         onReplaceAll = {
-                                            viewModel.replaceAllMatchesInActiveTab(activeTab.findQuery, replaceQuery)
+                                            viewModel.replaceAllMatchesInActiveTab(pooledTab.findQuery, replaceQuery)
                                         },
                                         onStepFindMatch = { delta ->
                                             viewModel.stepActiveTabFindMatch(delta, findMatchCount)
@@ -685,6 +764,12 @@ fun CodeEditorScreen(
                                             isReplaceExpanded = false
                                             viewModel.setActiveTabFindQuery("")
                                         },
+                                        onReloadExternalChange = {
+                                            viewModel.reloadFromExternalChange(pooledTab.id)
+                                        },
+                                        onDismissExternalChange = {
+                                            viewModel.dismissExternalChangeNotice()
+                                        },
                                         onValueChange = { viewModel.updateActiveTabValue(it) },
                                         onFindMatchesCountChanged = { count ->
                                             if (isActive) {
@@ -692,6 +777,8 @@ fun CodeEditorScreen(
                                             }
                                         },
                                         onGoToLineClick = { showGoToLineDialog = true },
+                                        onOpenOutline = openOutlineSheet,
+                                        onToggleLineEnding = { viewModel.convertActiveTabLineEnding() },
                                         onUndo = {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             viewModel.undoActiveTab()
@@ -700,12 +787,8 @@ fun CodeEditorScreen(
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             viewModel.redoActiveTab()
                                         },
-                                        onToggleWordWrap = {
-                                            viewModel.toggleActiveTabWordWrap()
-                                        },
-                                        onOpenFind = {
-                                            isFindBarOpen = true
-                                        },
+                                        onToggleWordWrap = { viewModel.toggleActiveTabWordWrap() },
+                                        onOpenFind = { isFindBarOpen = true },
                                         onOpenExternally = {
                                             FileOpener.openFile(
                                                 context,
@@ -754,6 +837,9 @@ fun CodeEditorScreen(
                     activeTabId = activeTabId,
                     activeTab = activeTab,
                     isActiveTabReadable = isActiveTabReadable,
+                    isMarkdownFile = isActiveTabMarkdown,
+                    autoIndent = editorAutoIndent,
+                    autoPair = editorAutoPair,
                     fontSizeSp = editorFontSizeSp,
                     showCloseButton = true,
                     reducedMotion = reducedMotion,
@@ -791,7 +877,17 @@ fun CodeEditorScreen(
                         showGoToLineDialog = true
                         closeCompactExplorerIfNeeded()
                     },
+                    onOpenOutline = {
+                        closeCompactExplorerIfNeeded()
+                        openOutlineSheet()
+                    },
+                    onOpenMarkdownPreview = {
+                        closeCompactExplorerIfNeeded()
+                        showMarkdownPreviewSheet = true
+                    },
                     onToggleWordWrap = { viewModel.toggleActiveTabWordWrap() },
+                    onToggleAutoIndent = { viewModel.toggleEditorAutoIndent() },
+                    onToggleAutoPair = { viewModel.toggleEditorAutoPair() },
                     onRun = {
                         closeCompactExplorerIfNeeded()
                         handleRunClick()
@@ -803,6 +899,28 @@ fun CodeEditorScreen(
                     }
                 )
             }
+        }
+
+        if (showOutlineSheet && activeTab != null && isActiveTabReadable) {
+            CodeOutlineBottomSheet(
+                fileName = activeTab.fileItem.name,
+                symbols = outlineSymbols,
+                isLoading = isOutlineLoading,
+                onSelectSymbol = { symbol ->
+                    showOutlineSheet = false
+                    viewModel.goToLineInActiveTab(symbol.line)
+                },
+                onRefresh = { viewModel.refreshActiveTabOutline() },
+                onDismiss = { showOutlineSheet = false }
+            )
+        }
+
+        if (showMarkdownPreviewSheet && activeTab != null && isActiveTabReadable) {
+            MarkdownPreviewSheetHost(
+                fileName = activeTab.fileItem.name,
+                activeEditorValueFlow = viewModel.activeEditorValue,
+                onDismiss = { showMarkdownPreviewSheet = false }
+            )
         }
 
         if (showPerfLogsSheet) {
@@ -840,6 +958,7 @@ fun CodeEditorScreen(
 
         if (showNewFileDialog) {
             CreateEntryDialog(
+                icon = Icons.Rounded.NoteAdd,
                 title = "New File",
                 label = "File name",
                 placeholder = "e.g. index.html, app.js, styles.css",
@@ -859,6 +978,7 @@ fun CodeEditorScreen(
 
         if (showNewFolderDialog) {
             CreateEntryDialog(
+                icon = Icons.Rounded.CreateNewFolder,
                 title = "New Folder",
                 label = "Folder name",
                 placeholder = "e.g. src, components, styles",
@@ -982,6 +1102,20 @@ fun CodeEditorScreen(
     }
 }
 
+@Composable
+private fun MarkdownPreviewSheetHost(
+    fileName: String,
+    activeEditorValueFlow: StateFlow<TextFieldValue>,
+    onDismiss: () -> Unit
+) {
+    val editorValue by activeEditorValueFlow.collectAsState()
+    MarkdownPreviewBottomSheet(
+        fileName = fileName,
+        markdownText = editorValue.text,
+        onDismiss = onDismiss
+    )
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun EditorTabStrip(
@@ -1034,6 +1168,13 @@ private fun EditorTabStrip(
             ) {
                 items(tabs, key = { it.id }) { tab ->
                     val isSelected = tab.id == activeTabId
+                    val interactionSource = remember { MutableInteractionSource() }
+                    val isPressed by interactionSource.collectIsPressedAsState()
+                    val pressScale by animateFloatAsState(
+                        targetValue = if (isPressed && !reducedMotion) 0.96f else 1f,
+                        animationSpec = AgyMotion.buttonSquish(),
+                        label = "tabPressScale"
+                    )
                     val containerColor by animateColorAsState(
                         targetValue = if (isSelected) {
                             MaterialTheme.colorScheme.primaryContainer
@@ -1087,8 +1228,14 @@ private fun EditorTabStrip(
                                 null
                             },
                             modifier = Modifier
+                                .graphicsLayer {
+                                    scaleX = pressScale
+                                    scaleY = pressScale
+                                }
                                 .clip(shape)
                                 .combinedClickable(
+                                    interactionSource = interactionSource,
+                                    indication = LocalIndication.current,
                                     onClick = { onSelectTab(tab) },
                                     onLongClick = {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -1141,19 +1288,14 @@ private fun EditorTabStrip(
                                             .background(MaterialTheme.colorScheme.tertiary)
                                     )
                                 }
-                                Box(
+                                IconButton(
+                                    onClick = { onCloseTab(tab) },
                                     modifier = Modifier
                                         .size(26.dp)
-                                        .clip(CircleShape)
-                                        .clickable(
-                                            role = Role.Button,
-                                            onClickLabel = "Close ${tab.fileItem.name}",
-                                            onClick = { onCloseTab(tab) }
-                                        ),
-                                    contentAlignment = Alignment.Center
+                                        .minimumInteractiveComponentSize()
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Close,
+                                        imageVector = Icons.Rounded.Close,
                                         contentDescription = "Close ${tab.fileItem.name}",
                                         modifier = Modifier.size(14.dp)
                                     )
@@ -1168,7 +1310,7 @@ private fun EditorTabStrip(
                             ) {
                                 DropdownMenuItem(
                                     text = { Text("Save") },
-                                    leadingIcon = { Icon(Icons.Default.Save, contentDescription = null) },
+                                    leadingIcon = { Icon(Icons.Rounded.Save, contentDescription = null) },
                                     enabled = tab.isDirty && !tab.isSaving,
                                     onClick = {
                                         contextMenuTabId = null
@@ -1177,7 +1319,7 @@ private fun EditorTabStrip(
                                 )
                                 DropdownMenuItem(
                                     text = { Text("Reload") },
-                                    leadingIcon = { Icon(Icons.Default.Refresh, contentDescription = null) },
+                                    leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
                                     onClick = {
                                         contextMenuTabId = null
                                         onReloadTab(tab)
@@ -1186,7 +1328,7 @@ private fun EditorTabStrip(
                                 HorizontalDivider()
                                 DropdownMenuItem(
                                     text = { Text("Close") },
-                                    leadingIcon = { Icon(Icons.Default.Close, contentDescription = null) },
+                                    leadingIcon = { Icon(Icons.Rounded.Close, contentDescription = null) },
                                     onClick = {
                                         contextMenuTabId = null
                                         onCloseTab(tab)
@@ -1195,7 +1337,7 @@ private fun EditorTabStrip(
                                 if (tabs.size > 1) {
                                     DropdownMenuItem(
                                         text = { Text("Close Others") },
-                                        leadingIcon = { Icon(Icons.Default.Close, contentDescription = null) },
+                                        leadingIcon = { Icon(Icons.Rounded.Close, contentDescription = null) },
                                         onClick = {
                                             contextMenuTabId = null
                                             onCloseOtherTabs(tab)
@@ -1204,7 +1346,7 @@ private fun EditorTabStrip(
                                 }
                                 DropdownMenuItem(
                                     text = { Text("Close Saved") },
-                                    leadingIcon = { Icon(Icons.Default.DoneAll, contentDescription = null) },
+                                    leadingIcon = { Icon(Icons.Rounded.DoneAll, contentDescription = null) },
                                     onClick = {
                                         contextMenuTabId = null
                                         onCloseSavedTabs()
@@ -1212,7 +1354,7 @@ private fun EditorTabStrip(
                                 )
                                 DropdownMenuItem(
                                     text = { Text("Close All") },
-                                    leadingIcon = { Icon(Icons.Default.DeleteSweep, contentDescription = null) },
+                                    leadingIcon = { Icon(Icons.Rounded.DeleteSweep, contentDescription = null) },
                                     onClick = {
                                         contextMenuTabId = null
                                         onCloseAllTabs()
@@ -1236,10 +1378,13 @@ private fun ActiveTabCanvas(
     activeEditorValueFlow: StateFlow<TextFieldValue>,
     perfLogger: EditorPerfLogger?,
     fontSizeSp: Float,
+    autoIndent: Boolean,
+    autoPair: Boolean,
     isFindBarOpen: Boolean,
     isReplaceExpanded: Boolean,
     replaceQuery: String,
     findMatchCount: Int,
+    hasExternalChange: Boolean,
     reducedMotion: Boolean,
     verticalScrollState: ScrollState,
     horizontalScrollState: ScrollState,
@@ -1247,14 +1392,21 @@ private fun ActiveTabCanvas(
     lineHighlightCacheByLang: MutableMap<String, MutableMap<String, AnnotatedString>>,
     onFindQueryChange: (String) -> Unit,
     onReplaceQueryChange: (String) -> Unit,
+    onToggleMatchCase: () -> Unit,
+    onToggleWholeWord: () -> Unit,
+    onToggleUseRegex: () -> Unit,
     onToggleReplaceExpanded: () -> Unit,
     onReplaceNext: () -> Unit,
     onReplaceAll: () -> Unit,
     onStepFindMatch: (Int) -> Unit,
     onCloseFindBar: () -> Unit,
+    onReloadExternalChange: () -> Unit,
+    onDismissExternalChange: () -> Unit,
     onValueChange: (TextFieldValue) -> Unit,
     onFindMatchesCountChanged: (Int) -> Unit,
     onGoToLineClick: () -> Unit,
+    onOpenOutline: () -> Unit,
+    onToggleLineEnding: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onToggleWordWrap: () -> Unit,
@@ -1264,27 +1416,162 @@ private fun ActiveTabCanvas(
     onCloseTab: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     val isEditable = !tab.isLoading && !tab.isBinary && !tab.isTruncated && tab.error == null
 
     Column(modifier = modifier) {
         if (tab.isLoading || tab.isSaving) {
             LinearProgressIndicator(
                 modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.primary
+                color = colorScheme.primary
             )
         }
 
-        if (tab.isTruncated && tab.error == null && !tab.isBinary) {
+        // Expressive M3E Truncated Read-Only Banner
+        AnimatedVisibility(
+            visible = tab.isTruncated && tab.error == null && !tab.isBinary,
+            enter = if (reducedMotion) EnterTransition.None else {
+                expandVertically(AgyMotion.spatialDefaultSpec(reducedMotion)) +
+                    fadeIn(AgyMotion.effectsFastSpec(reducedMotion))
+            },
+            exit = if (reducedMotion) ExitTransition.None else {
+                shrinkVertically(AgyMotion.spatialDefaultSpec(reducedMotion)) +
+                    fadeOut(AgyMotion.effectsFastSpec(reducedMotion))
+            }
+        ) {
             Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.secondaryContainer
+                shape = BANNER_SHAPE,
+                color = colorScheme.secondaryContainer,
+                contentColor = colorScheme.onSecondaryContainer,
+                border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
             ) {
-                Text(
-                    text = "File truncated (${formatBytes(tab.fileItem.sizeBytes)}) — read-only preview.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Info,
+                        contentDescription = null,
+                        tint = colorScheme.onSecondaryContainer,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Read-only preview (file exceeds 256 KB: ${formatBytes(tab.fileItem.sizeBytes)})",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = colorScheme.onSecondaryContainer,
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilledTonalButton(
+                        onClick = onOpenExternally,
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = colorScheme.surfaceContainerLowest,
+                            contentColor = colorScheme.onSurface
+                        ),
+                        modifier = Modifier.defaultMinSize(minHeight = 32.dp)
+                    ) {
+                        Text(
+                            text = "Open Externally",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
+
+        // Expressive M3E External File Changed Banner
+        AnimatedVisibility(
+            visible = hasExternalChange && !tab.isLoading && tab.error == null && !tab.isBinary,
+            enter = if (reducedMotion) EnterTransition.None else {
+                expandVertically(AgyMotion.spatialDefaultSpec(reducedMotion)) +
+                    fadeIn(AgyMotion.effectsFastSpec(reducedMotion))
+            },
+            exit = if (reducedMotion) ExitTransition.None else {
+                shrinkVertically(AgyMotion.spatialDefaultSpec(reducedMotion)) +
+                    fadeOut(AgyMotion.effectsFastSpec(reducedMotion))
+            }
+        ) {
+            Surface(
+                shape = BANNER_SHAPE,
+                color = colorScheme.tertiaryContainer,
+                contentColor = colorScheme.onTertiaryContainer,
+                border = BorderStroke(1.dp, colorScheme.tertiary.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Sync,
+                        contentDescription = null,
+                        tint = colorScheme.onTertiaryContainer,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                    ) {
+                        Text(
+                            text = "File updated on disk",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colorScheme.onTertiaryContainer
+                        )
+                        if (tab.isDirty) {
+                            Text(
+                                text = "Reloading replaces your unsaved edits",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colorScheme.onTertiaryContainer.copy(alpha = 0.8f)
+                            )
+                        }
+                    }
+                    FilledTonalButton(
+                        onClick = onReloadExternalChange,
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = colorScheme.tertiary,
+                            contentColor = colorScheme.onTertiary
+                        ),
+                        modifier = Modifier.defaultMinSize(minHeight = 32.dp)
+                    ) {
+                        Text(
+                            text = "Reload",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    TextButton(
+                        onClick = onDismissExternalChange,
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        colors = ButtonDefaults.textButtonColors(
+                            contentColor = colorScheme.onTertiaryContainer
+                        ),
+                        modifier = Modifier.defaultMinSize(minHeight = 32.dp)
+                    ) {
+                        Text(
+                            text = "Keep Mine",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
             }
         }
 
@@ -1302,6 +1589,9 @@ private fun ActiveTabCanvas(
             FindAndReplaceBar(
                 query = tab.findQuery,
                 replaceQuery = replaceQuery,
+                matchCase = tab.findMatchCase,
+                wholeWord = tab.findWholeWord,
+                useRegex = tab.findUseRegex,
                 isReplaceExpanded = isReplaceExpanded,
                 isEditable = isEditable,
                 activeMatchIndex = tab.activeFindMatchIndex,
@@ -1309,6 +1599,9 @@ private fun ActiveTabCanvas(
                 reducedMotion = reducedMotion,
                 onQueryChange = onFindQueryChange,
                 onReplaceQueryChange = onReplaceQueryChange,
+                onToggleMatchCase = onToggleMatchCase,
+                onToggleWholeWord = onToggleWholeWord,
+                onToggleUseRegex = onToggleUseRegex,
                 onToggleReplaceExpanded = onToggleReplaceExpanded,
                 onReplaceNext = onReplaceNext,
                 onReplaceAll = onReplaceAll,
@@ -1330,18 +1623,14 @@ private fun ActiveTabCanvas(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        if (reducedMotion) {
-                            CircularProgressIndicator(
-                                progress = { 0.7f },
-                                modifier = Modifier.size(32.dp)
-                            )
-                        } else {
-                            CircularProgressIndicator(modifier = Modifier.size(32.dp))
-                        }
+                        LoadingMorphIndicator(
+                            size = 36.dp,
+                            contentDescription = "Opening ${tab.fileItem.name}"
+                        )
                         Text(
                             text = "Opening ${tab.fileItem.name}…",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -1357,24 +1646,47 @@ private fun ActiveTabCanvas(
                 ) {
                     Surface(
                         shape = STATUS_CARD_SHAPE,
-                        color = MaterialTheme.colorScheme.errorContainer
+                        color = colorScheme.errorContainer,
+                        border = BorderStroke(1.dp, colorScheme.error.copy(alpha = 0.3f))
                     ) {
                         Column(
-                            modifier = Modifier.padding(20.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            modifier = Modifier.padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = colorScheme.error.copy(alpha = 0.16f),
+                                contentColor = colorScheme.error,
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ErrorOutline,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                }
+                            }
                             Text(
                                 text = "Unable to Open File",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onErrorContainer
+                                color = colorScheme.onErrorContainer
                             )
                             Text(
                                 text = tab.error,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onErrorContainer
+                                color = colorScheme.onErrorContainer
                             )
-                            FilledTonalButton(onClick = onCloseTab) {
+                            FilledTonalButton(
+                                onClick = onCloseTab,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = colorScheme.surfaceContainerLowest,
+                                    contentColor = colorScheme.error
+                                )
+                            ) {
                                 Text("Close Tab")
                             }
                         }
@@ -1392,20 +1704,28 @@ private fun ActiveTabCanvas(
                 ) {
                     Surface(
                         shape = STATUS_CARD_SHAPE,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                        color = colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.55f))
                     ) {
                         Column(
                             modifier = Modifier.padding(24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Description,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(40.dp)
-                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = colorScheme.primaryContainer,
+                                contentColor = colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(52.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.InsertDriveFile,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                }
+                            }
                             Text(
                                 text = "Binary File",
                                 style = MaterialTheme.typography.titleMedium,
@@ -1414,16 +1734,22 @@ private fun ActiveTabCanvas(
                             Text(
                                 text = "${tab.fileItem.name} (${formatBytes(tab.fileItem.sizeBytes)}) cannot be edited as plain text.",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = colorScheme.onSurfaceVariant
                             )
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Button(onClick = onOpenExternally) {
+                                Button(
+                                    onClick = onOpenExternally,
+                                    shape = CircleShape
+                                ) {
                                     Text("Open Externally")
                                 }
-                                OutlinedButton(onClick = onShareFile) {
+                                OutlinedButton(
+                                    onClick = onShareFile,
+                                    shape = CircleShape
+                                ) {
                                     Text("Share")
                                 }
                             }
@@ -1454,9 +1780,16 @@ private fun ActiveTabCanvas(
                     enabled = isActive && !tab.isTruncated && !tab.isSaving,
                     findQuery = if (isFindBarOpen) tab.findQuery else "",
                     activeFindMatchIndex = tab.activeFindMatchIndex,
+                    findMatchCase = tab.findMatchCase,
+                    findWholeWord = tab.findWholeWord,
+                    findUseRegex = tab.findUseRegex,
+                    autoIndent = autoIndent,
+                    autoPair = autoPair,
                     onFindMatchesCountChanged = onFindMatchesCountChanged,
                     fontSizeSp = fontSizeSp,
                     onGoToLineClick = onGoToLineClick,
+                    onOpenOutline = onOpenOutline,
+                    onToggleLineEnding = onToggleLineEnding,
                     canUndo = tab.canUndoSnapshot || tab.canUndo,
                     canRedo = tab.canRedoSnapshot || tab.canRedo,
                     onUndo = onUndo,
@@ -1492,9 +1825,16 @@ private fun ActiveEditorSurface(
     enabled: Boolean,
     findQuery: String,
     activeFindMatchIndex: Int,
+    findMatchCase: Boolean,
+    findWholeWord: Boolean,
+    findUseRegex: Boolean,
+    autoIndent: Boolean,
+    autoPair: Boolean,
     onFindMatchesCountChanged: (Int) -> Unit,
     fontSizeSp: Float,
     onGoToLineClick: () -> Unit,
+    onOpenOutline: () -> Unit,
+    onToggleLineEnding: () -> Unit,
     canUndo: Boolean,
     canRedo: Boolean,
     onUndo: () -> Unit,
@@ -1557,6 +1897,13 @@ private fun ActiveEditorSurface(
         onRedo = onRedo,
         onToggleWordWrap = onToggleWordWrap,
         onOpenFind = onOpenFind,
+        findMatchCase = findMatchCase,
+        findWholeWord = findWholeWord,
+        findUseRegex = findUseRegex,
+        autoIndent = autoIndent,
+        autoPair = autoPair,
+        onOpenOutline = onOpenOutline,
+        onToggleLineEnding = onToggleLineEnding,
         modifier = modifier
     )
 }
@@ -1565,6 +1912,9 @@ private fun ActiveEditorSurface(
 private fun FindAndReplaceBar(
     query: String,
     replaceQuery: String,
+    matchCase: Boolean,
+    wholeWord: Boolean,
+    useRegex: Boolean,
     isReplaceExpanded: Boolean,
     isEditable: Boolean,
     activeMatchIndex: Int,
@@ -1572,6 +1922,9 @@ private fun FindAndReplaceBar(
     reducedMotion: Boolean,
     onQueryChange: (String) -> Unit,
     onReplaceQueryChange: (String) -> Unit,
+    onToggleMatchCase: () -> Unit,
+    onToggleWholeWord: () -> Unit,
+    onToggleUseRegex: () -> Unit,
     onToggleReplaceExpanded: () -> Unit,
     onReplaceNext: () -> Unit,
     onReplaceAll: () -> Unit,
@@ -1596,107 +1949,189 @@ private fun FindAndReplaceBar(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // Row 1: Find
+                    // Row 1: M3E Pill Search Input + Navigation + ReplaceToggle + Close
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = null,
-                            tint = colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        BasicTextField(
-                            value = query,
-                            onValueChange = onQueryChange,
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                color = colorScheme.onSurface
-                            ),
-                            cursorBrush = SolidColor(colorScheme.primary),
-                            decorationBox = { innerTextField ->
-                                Box(contentAlignment = Alignment.CenterStart) {
-                                    if (query.isEmpty()) {
+                        Surface(
+                            shape = FIND_INPUT_SHAPE,
+                            color = colorScheme.surfaceContainer,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 40.dp)
+                                    .padding(start = 10.dp, end = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    tint = colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                BasicTextField(
+                                    value = query,
+                                    onValueChange = onQueryChange,
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                    keyboardActions = KeyboardActions(
+                                        onSearch = {
+                                            if (totalMatches > 0) onNext()
+                                        }
+                                    ),
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                        color = colorScheme.onSurface
+                                    ),
+                                    cursorBrush = SolidColor(colorScheme.primary),
+                                    decorationBox = { innerTextField ->
+                                        Box(contentAlignment = Alignment.CenterStart) {
+                                            if (query.isEmpty()) {
+                                                Text(
+                                                    text = "Find in file…",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                                                )
+                                            }
+                                            innerTextField()
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(vertical = 8.dp)
+                                )
+                                if (query.isNotEmpty()) {
+                                    val displayIndex = if (totalMatches == 0) {
+                                        0
+                                    } else {
+                                        (activeMatchIndex + 1).coerceIn(1, totalMatches)
+                                    }
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (totalMatches == 0) {
+                                            colorScheme.errorContainer
+                                        } else {
+                                            colorScheme.secondaryContainer
+                                        },
+                                        contentColor = if (totalMatches == 0) {
+                                            colorScheme.onErrorContainer
+                                        } else {
+                                            colorScheme.onSecondaryContainer
+                                        }
+                                    ) {
                                         Text(
-                                            text = "Find in file…",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                                            text = "$displayIndex/$totalMatches",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontFamily = MonospaceFontFamily,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                         )
                                     }
-                                    innerTextField()
+                                    IconButton(
+                                        onClick = { onQueryChange("") },
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .minimumInteractiveComponentSize()
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Clear find query",
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
                                 }
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(horizontal = 4.dp, vertical = 5.dp)
-                        )
-                        if (query.isNotEmpty()) {
-                            val displayIndex = if (totalMatches == 0) {
-                                0
-                            } else {
-                                (activeMatchIndex + 1).coerceIn(1, totalMatches)
                             }
-                            Text(
-                                text = "$displayIndex/$totalMatches",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontFamily = MonospaceFontFamily,
-                                color = if (totalMatches == 0) colorScheme.error else colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 4.dp)
-                            )
                         }
+
                         IconButton(
                             onClick = onPrevious,
                             enabled = totalMatches > 0,
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier
+                                .size(40.dp)
+                                .minimumInteractiveComponentSize()
                         ) {
                             Icon(
-                                imageVector = Icons.Default.KeyboardArrowUp,
+                                imageVector = Icons.Rounded.KeyboardArrowUp,
                                 contentDescription = "Previous match",
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                         IconButton(
                             onClick = onNext,
                             enabled = totalMatches > 0,
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier
+                                .size(40.dp)
+                                .minimumInteractiveComponentSize()
                         ) {
                             Icon(
-                                imageVector = Icons.Default.KeyboardArrowDown,
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
                                 contentDescription = "Next match",
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                         if (isEditable) {
                             IconButton(
                                 onClick = onToggleReplaceExpanded,
-                                modifier = Modifier.size(32.dp)
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .minimumInteractiveComponentSize()
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.FindReplace,
+                                    imageVector = Icons.Rounded.FindReplace,
                                     contentDescription = if (isReplaceExpanded) "Hide replace" else "Show replace",
                                     tint = if (isReplaceExpanded) colorScheme.primary else colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
                         IconButton(
                             onClick = onClose,
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier
+                                .size(40.dp)
+                                .minimumInteractiveComponentSize()
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Close,
+                                imageVector = Icons.Rounded.Close,
                                 contentDescription = "Close find bar",
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
 
-                    // Row 2: Replace (when expanded & editable)
+                    // Row 2: M3E Filter Toggle Chips (Match Case, Whole Word, Regex)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FindFilterChip(
+                            label = "Aa",
+                            description = "Match case",
+                            selected = matchCase,
+                            onClick = onToggleMatchCase
+                        )
+                        FindFilterChip(
+                            label = "W",
+                            description = "Whole word",
+                            selected = wholeWord,
+                            onClick = onToggleWholeWord
+                        )
+                        FindFilterChip(
+                            label = ".*",
+                            description = "Regular expression",
+                            selected = useRegex,
+                            onClick = onToggleUseRegex
+                        )
+                    }
+
+                    // Row 3: Replace (when expanded & editable)
                     AnimatedVisibility(
                         visible = isReplaceExpanded && isEditable,
                         enter = if (reducedMotion) EnterTransition.None else {
@@ -1708,6 +2143,7 @@ private fun FindAndReplaceBar(
                                 fadeOut(AgyMotion.effectsFastSpec(reducedMotion))
                         }
                     ) {
+                        val canReplace = query.isNotEmpty() && totalMatches > 0
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1722,6 +2158,12 @@ private fun FindAndReplaceBar(
                                     value = replaceQuery,
                                     onValueChange = onReplaceQueryChange,
                                     singleLine = true,
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                    keyboardActions = KeyboardActions(
+                                        onDone = {
+                                            if (canReplace) onReplaceNext()
+                                        }
+                                    ),
                                     textStyle = MaterialTheme.typography.bodyMedium.copy(
                                         color = colorScheme.onSurface
                                     ),
@@ -1740,52 +2182,34 @@ private fun FindAndReplaceBar(
                                     },
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                                        .defaultMinSize(minHeight = 40.dp)
+                                        .padding(horizontal = 12.dp, vertical = 9.dp)
                                 )
                             }
-                            val canReplace = query.isNotEmpty() && totalMatches > 0
-                            Surface(
+                            FilledTonalButton(
                                 onClick = onReplaceNext,
                                 enabled = canReplace,
-                                shape = REPLACE_ACTION_SHAPE,
-                                color = if (canReplace) {
-                                    colorScheme.secondaryContainer
-                                } else {
-                                    colorScheme.surfaceContainer
-                                },
-                                contentColor = if (canReplace) {
-                                    colorScheme.onSecondaryContainer
-                                } else {
-                                    colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                                }
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.defaultMinSize(minHeight = 36.dp)
                             ) {
                                 Text(
                                     text = "Replace",
                                     style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                    fontWeight = FontWeight.SemiBold
                                 )
                             }
-                            Surface(
+                            Button(
                                 onClick = onReplaceAll,
                                 enabled = canReplace,
-                                shape = REPLACE_ACTION_SHAPE,
-                                color = if (canReplace) {
-                                    colorScheme.primaryContainer
-                                } else {
-                                    colorScheme.surfaceContainer
-                                },
-                                contentColor = if (canReplace) {
-                                    colorScheme.onPrimaryContainer
-                                } else {
-                                    colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                                }
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.defaultMinSize(minHeight = 36.dp)
                             ) {
                                 Text(
                                     text = "All",
                                     style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                    fontWeight = FontWeight.SemiBold
                                 )
                             }
                         }
@@ -1797,21 +2221,79 @@ private fun FindAndReplaceBar(
     }
 }
 
+@Composable
+private fun FindFilterChip(
+    label: String,
+    description: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val containerColor by animateColorAsState(
+        targetValue = if (selected) colorScheme.primaryContainer else colorScheme.surfaceContainer,
+        animationSpec = AgyMotion.effectsFast(),
+        label = "findChipBg"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant,
+        animationSpec = AgyMotion.effectsFast(),
+        label = "findChipFg"
+    )
+
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = containerColor,
+        contentColor = contentColor,
+        border = if (selected) {
+            BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.45f))
+        } else {
+            BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.35f))
+        },
+        modifier = Modifier
+            .defaultMinSize(minHeight = 32.dp)
+            .minimumInteractiveComponentSize()
+            .semantics {
+                role = Role.Checkbox
+                contentDescription = description
+            }
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontFamily = MonospaceFontFamily,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EmptyEditorWelcomeState(
+    availableWorkspaces: List<WorkspaceFolder>,
     selectedWorkspace: WorkspaceFolder?,
+    hasDetectedProjects: Boolean,
     explorerSubpath: String,
     explorerEntries: List<WorkspaceFileItem>,
     isExplorerLoading: Boolean,
+    reducedMotion: Boolean,
+    onSelectWorkspace: (WorkspaceFolder) -> Unit,
     onBrowseExplorer: () -> Unit,
     onNewFile: () -> Unit,
+    onRunPreview: () -> Unit,
     onNavigateUp: () -> Unit,
     onNavigateSubpath: (String) -> Unit,
     onOpenFile: (WorkspaceFileItem) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     val displayEntries = remember(explorerEntries) { explorerEntries.take(WELCOME_ENTRIES_LIMIT) }
+    var workspaceMenuExpanded by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -1821,81 +2303,203 @@ private fun EmptyEditorWelcomeState(
     ) {
         Surface(
             shape = HERO_CARD_SHAPE,
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+            color = colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.45f)),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(
-                modifier = Modifier.padding(22.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                colorScheme.primaryContainer.copy(alpha = 0.28f),
+                                colorScheme.secondaryContainer.copy(alpha = 0.12f),
+                                Color.Transparent
+                            )
+                        )
+                    )
             ) {
-                Surface(
-                    onClick = onBrowseExplorer,
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                Column(
+                    modifier = Modifier.padding(22.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Folder,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                        Box {
+                            Surface(
+                                onClick = {
+                                    if (availableWorkspaces.isNotEmpty()) {
+                                        workspaceMenuExpanded = true
+                                    } else {
+                                        onBrowseExplorer()
+                                    }
+                                },
+                                shape = CircleShape,
+                                color = colorScheme.secondaryContainer,
+                                contentColor = colorScheme.onSecondaryContainer,
+                                modifier = Modifier.defaultMinSize(minHeight = 36.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Folder,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = selectedWorkspace?.name ?: "No workspace",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (availableWorkspaces.isNotEmpty()) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ArrowDropDown,
+                                            contentDescription = "Switch workspace",
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            DropdownMenu(
+                                expanded = workspaceMenuExpanded,
+                                onDismissRequest = { workspaceMenuExpanded = false }
+                            ) {
+                                availableWorkspaces.forEach { ws ->
+                                    key(ws.path) {
+                                        val isCurrent = selectedWorkspace?.path == ws.path
+                                        DropdownMenuItem(
+                                            text = {
+                                                Column {
+                                                    Text(
+                                                        text = ws.name,
+                                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    if (ws.isExternal) {
+                                                        Text(
+                                                            text = "Device Storage",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                }
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Folder,
+                                                    contentDescription = null,
+                                                    tint = if (isCurrent) colorScheme.primary else colorScheme.onSurfaceVariant
+                                                )
+                                            },
+                                            trailingIcon = if (isCurrent) {
+                                                { Icon(Icons.Rounded.Check, contentDescription = null) }
+                                            } else null,
+                                            onClick = {
+                                                workspaceMenuExpanded = false
+                                                onSelectWorkspace(ws)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (hasDetectedProjects) {
+                            Surface(
+                                shape = CircleShape,
+                                color = colorScheme.tertiaryContainer,
+                                contentColor = colorScheme.onTertiaryContainer,
+                                modifier = Modifier.defaultMinSize(minHeight = 36.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Public,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = "Web Project Ready",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Code Editor",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = selectedWorkspace?.name ?: "No workspace",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            text = "Open a file from your workspace or create a new file to begin editing.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colorScheme.onSurfaceVariant
                         )
                     }
-                }
 
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "Code Editor",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Open a file from your workspace or create a new file to begin editing.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Button(
-                        onClick = onBrowseExplorer,
-                        shape = CircleShape
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.FolderOpen,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text("Browse Explorer")
-                    }
-                    FilledTonalButton(
-                        onClick = onNewFile,
-                        enabled = selectedWorkspace != null,
-                        shape = CircleShape
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.NoteAdd,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text("New File")
+                        Button(
+                            onClick = onBrowseExplorer,
+                            shape = CircleShape,
+                            modifier = Modifier.defaultMinSize(minHeight = 44.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FolderOpen,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Browse Explorer")
+                        }
+                        FilledTonalButton(
+                            onClick = onNewFile,
+                            enabled = selectedWorkspace != null,
+                            shape = CircleShape,
+                            modifier = Modifier.defaultMinSize(minHeight = 44.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.NoteAdd,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("New File")
+                        }
+                        if (hasDetectedProjects) {
+                            OutlinedButton(
+                                onClick = onRunPreview,
+                                shape = CircleShape,
+                                modifier = Modifier.defaultMinSize(minHeight = 44.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Live Preview")
+                            }
+                        }
                     }
                 }
             }
@@ -1904,11 +2508,11 @@ private fun EmptyEditorWelcomeState(
         if (selectedWorkspace != null) {
             Surface(
                 shape = DIRECTORY_CARD_SHAPE,
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                color = colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.4f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(vertical = 8.dp)) {
+                Column(modifier = Modifier.padding(vertical = 10.dp)) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1919,10 +2523,12 @@ private fun EmptyEditorWelcomeState(
                         if (explorerSubpath.isNotEmpty()) {
                             IconButton(
                                 onClick = onNavigateUp,
-                                modifier = Modifier.size(34.dp)
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .minimumInteractiveComponentSize()
                             ) {
                                 Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                                     contentDescription = "Parent folder",
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -1936,24 +2542,42 @@ private fun EmptyEditorWelcomeState(
                             },
                             style = MaterialTheme.typography.labelLarge,
                             fontFamily = MonospaceFontFamily,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
+                        if (explorerEntries.isNotEmpty()) {
+                            Surface(
+                                shape = CircleShape,
+                                color = colorScheme.surfaceContainerHigh,
+                                contentColor = colorScheme.onSurfaceVariant
+                            ) {
+                                Text(
+                                    text = "${explorerEntries.size}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = MonospaceFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
                     }
 
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                    HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.35f))
 
                     when {
                         isExplorerLoading && explorerEntries.isEmpty() -> {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(24.dp),
+                                    .padding(28.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                                LoadingMorphIndicator(
+                                    size = 28.dp,
+                                    contentDescription = "Loading folder contents"
+                                )
                             }
                         }
 
@@ -1961,26 +2585,24 @@ private fun EmptyEditorWelcomeState(
                             Text(
                                 text = "This folder is empty. Tap New File above to create one.",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(16.dp)
                             )
                         }
 
                         else -> {
-                            displayEntries.forEach { entry ->
-                                key(entry.path) {
-                                    val (entryIcon, entryTint) = if (entry.isDirectory) {
-                                        Icons.Default.Folder to MaterialTheme.colorScheme.primary
-                                    } else {
-                                        val ext = entry.extension.ifBlank {
-                                            entry.name.substringAfterLast('.', "")
-                                        }
-                                        semanticFileIconAndTint(ext)
-                                    }
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                displayEntries.forEach { entry ->
+                                    key(entry.path) {
+                                        WelcomeBrowserRow(
+                                            entry = entry,
+                                            reducedMotion = reducedMotion,
+                                            onClick = {
                                                 if (entry.isDirectory) {
                                                     val nextSub = if (explorerSubpath.isEmpty()) {
                                                         entry.name
@@ -1992,51 +2614,22 @@ private fun EmptyEditorWelcomeState(
                                                     onOpenFile(entry)
                                                 }
                                             }
-                                            .padding(horizontal = 16.dp, vertical = 11.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = entryIcon,
-                                            contentDescription = null,
-                                            tint = entryTint,
-                                            modifier = Modifier.size(20.dp)
                                         )
-                                        Text(
-                                            text = entry.name,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = if (entry.isDirectory) FontWeight.SemiBold else FontWeight.Normal,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        if (entry.isDirectory) {
-                                            Icon(
-                                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        } else {
-                                            Text(
-                                                text = formatBytes(entry.sizeBytes),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontFamily = MonospaceFontFamily,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
                                     }
                                 }
                             }
                             if (explorerEntries.size > WELCOME_ENTRIES_LIMIT) {
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                                HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.35f))
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 14.dp, vertical = 8.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    TextButton(onClick = onBrowseExplorer) {
+                                    TextButton(
+                                        onClick = onBrowseExplorer,
+                                        shape = CircleShape
+                                    ) {
                                         Text("View all in Explorer (${explorerEntries.size})")
                                     }
                                 }
@@ -2044,6 +2637,116 @@ private fun EmptyEditorWelcomeState(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WelcomeBrowserRow(
+    entry: WorkspaceFileItem,
+    reducedMotion: Boolean,
+    onClick: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed && !reducedMotion) 0.985f else 1f,
+        animationSpec = AgyMotion.buttonSquish(),
+        label = "welcomeRowScale"
+    )
+
+    val ext = entry.extension.ifBlank { entry.name.substringAfterLast('.', "") }
+    val (entryIcon, entryTint) = if (entry.isDirectory) {
+        Icons.Rounded.Folder to colorScheme.primary
+    } else {
+        semanticFileIconAndTint(ext)
+    }
+
+    Surface(
+        onClick = onClick,
+        interactionSource = interactionSource,
+        shape = WELCOME_ROW_SHAPE,
+        color = Color.Transparent,
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 48.dp)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                shape = WELCOME_ICON_SEAT_SHAPE,
+                color = colorScheme.surfaceContainerHigh,
+                modifier = Modifier.size(34.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = entryIcon,
+                        contentDescription = null,
+                        tint = entryTint,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+            Text(
+                text = entry.name,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (entry.isDirectory) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (entry.isDirectory) {
+                Surface(
+                    shape = TYPE_BADGE_SHAPE,
+                    color = colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                    contentColor = colorScheme.onSecondaryContainer
+                ) {
+                    Text(
+                        text = if (entry.childCount != null) "${entry.childCount} items" else "DIR",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = MonospaceFontFamily,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
+                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            } else {
+                if (ext.isNotBlank()) {
+                    Surface(
+                        shape = TYPE_BADGE_SHAPE,
+                        color = colorScheme.surfaceContainerHigh,
+                        contentColor = colorScheme.onSurfaceVariant
+                    ) {
+                        Text(
+                            text = ext.uppercase(Locale.ROOT),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = MonospaceFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = formatBytes(entry.sizeBytes),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = MonospaceFontFamily,
+                    color = colorScheme.onSurfaceVariant
+                )
             }
         }
     }
@@ -2151,7 +2854,7 @@ private fun ProjectPickerBottomSheet(
                                 )
                             }
                             Icon(
-                                imageVector = Icons.Default.PlayArrow,
+                                imageVector = Icons.Rounded.PlayArrow,
                                 contentDescription = "Run ${project.relativeLabel}",
                                 tint = MaterialTheme.colorScheme.primary
                             )
@@ -2165,6 +2868,7 @@ private fun ProjectPickerBottomSheet(
 
 @Composable
 private fun CreateEntryDialog(
+    icon: ImageVector,
     title: String,
     label: String,
     placeholder: String,
@@ -2186,6 +2890,14 @@ private fun CreateEntryDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = DIALOG_SHAPE,
+        icon = {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
         title = { Text(title) },
         text = {
             OutlinedTextField(
@@ -2194,6 +2906,12 @@ private fun CreateEntryDialog(
                 label = { Text(label) },
                 placeholder = { Text(placeholder) },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        if (canSubmit) onConfirm(trimmed)
+                    }
+                ),
                 isError = error != null,
                 supportingText = error?.let { msg -> { Text(msg) } },
                 modifier = Modifier.fillMaxWidth()
@@ -2202,13 +2920,17 @@ private fun CreateEntryDialog(
         confirmButton = {
             Button(
                 onClick = { onConfirm(trimmed) },
-                enabled = canSubmit
+                enabled = canSubmit,
+                shape = CircleShape
             ) {
                 Text(confirmLabel)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                shape = CircleShape
+            ) {
                 Text("Cancel")
             }
         }
@@ -2234,6 +2956,14 @@ private fun RenameEntryDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = DIALOG_SHAPE,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.DriveFileRenameOutline,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
         title = { Text("Rename ${if (entry.isDirectory) "Folder" else "File"}") },
         text = {
             OutlinedTextField(
@@ -2241,6 +2971,12 @@ private fun RenameEntryDialog(
                 onValueChange = { input = it },
                 label = { Text("New name") },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        if (canSubmit) onConfirm(trimmed)
+                    }
+                ),
                 isError = error != null,
                 supportingText = error?.let { msg -> { Text(msg) } },
                 modifier = Modifier.fillMaxWidth()
@@ -2249,13 +2985,17 @@ private fun RenameEntryDialog(
         confirmButton = {
             Button(
                 onClick = { onConfirm(trimmed) },
-                enabled = canSubmit
+                enabled = canSubmit,
+                shape = CircleShape
             ) {
                 Text("Rename")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                shape = CircleShape
+            ) {
                 Text("Cancel")
             }
         }
@@ -2280,6 +3020,14 @@ private fun GoToLineDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = DIALOG_SHAPE,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.FormatListNumbered,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
         title = { Text("Go to Line") },
         text = {
             OutlinedTextField(
@@ -2292,7 +3040,15 @@ private fun GoToLineDialog(
                 label = { Text("Line 1..$totalLines") },
                 placeholder = { Text("1") },
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Number,
+                    imeAction = ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        if (canSubmit) parsedLine?.let(onConfirm)
+                    }
+                ),
                 isError = error != null,
                 supportingText = error?.let { msg -> { Text(msg) } },
                 modifier = Modifier.fillMaxWidth()
@@ -2301,13 +3057,17 @@ private fun GoToLineDialog(
         confirmButton = {
             Button(
                 onClick = { parsedLine?.let(onConfirm) },
-                enabled = canSubmit
+                enabled = canSubmit,
+                shape = CircleShape
             ) {
                 Text("Jump")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                shape = CircleShape
+            ) {
                 Text("Cancel")
             }
         }
@@ -2323,6 +3083,14 @@ private fun PendingCloseTabDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = DIALOG_SHAPE,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.Save,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
         title = { Text("Save changes?") },
         text = {
             Text(
@@ -2334,19 +3102,26 @@ private fun PendingCloseTabDialog(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(
                     onClick = onDiscard,
+                    shape = CircleShape,
                     colors = ButtonDefaults.textButtonColors(
                         contentColor = MaterialTheme.colorScheme.error
                     )
                 ) {
                     Text("Discard")
                 }
-                Button(onClick = onSaveAndClose) {
+                Button(
+                    onClick = onSaveAndClose,
+                    shape = CircleShape
+                ) {
                     Text("Save")
                 }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                shape = CircleShape
+            ) {
                 Text("Cancel")
             }
         }
@@ -2365,6 +3140,14 @@ private fun PendingCloseMultipleTabsDialog(
     val filePhrase = if (dirtyCount == 1) "1 file has" else "$dirtyCount files have"
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = DIALOG_SHAPE,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.Save,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
         title = { Text(label) },
         text = {
             Text(
@@ -2376,19 +3159,26 @@ private fun PendingCloseMultipleTabsDialog(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(
                     onClick = onDiscard,
+                    shape = CircleShape,
                     colors = ButtonDefaults.textButtonColors(
                         contentColor = MaterialTheme.colorScheme.error
                     )
                 ) {
                     Text("Discard")
                 }
-                Button(onClick = onSaveAndClose) {
+                Button(
+                    onClick = onSaveAndClose,
+                    shape = CircleShape
+                ) {
                     Text("Save All")
                 }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                shape = CircleShape
+            ) {
                 Text("Cancel")
             }
         }
@@ -2403,6 +3193,14 @@ private fun PendingDeleteEntryDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = DIALOG_SHAPE,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.DeleteForever,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error
+            )
+        },
         title = { Text("Delete ${if (entry.isDirectory) "folder" else "file"}?") },
         text = {
             Text(
@@ -2417,6 +3215,7 @@ private fun PendingDeleteEntryDialog(
         confirmButton = {
             Button(
                 onClick = onConfirm,
+                shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.error,
                     contentColor = MaterialTheme.colorScheme.onError
@@ -2426,7 +3225,10 @@ private fun PendingDeleteEntryDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                shape = CircleShape
+            ) {
                 Text("Cancel")
             }
         }
@@ -2439,9 +3241,10 @@ private fun NoWebProjectDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = DIALOG_SHAPE,
         icon = {
             Icon(
-                imageVector = Icons.Default.Public,
+                imageVector = Icons.Rounded.Public,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary
             )
@@ -2454,7 +3257,10 @@ private fun NoWebProjectDialog(
             )
         },
         confirmButton = {
-            FilledTonalButton(onClick = onDismiss) {
+            FilledTonalButton(
+                onClick = onDismiss,
+                shape = CircleShape
+            ) {
                 Text("OK")
             }
         }
