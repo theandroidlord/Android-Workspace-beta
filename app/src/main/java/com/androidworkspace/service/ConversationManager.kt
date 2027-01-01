@@ -127,11 +127,6 @@ class ConversationManager(private val context: Context) {
         ) {
             return@withContext EngineType.CODEX
         }
-        if (!isTombstoned(tombstones, EngineType.COPILOT, trimmed) &&
-            resolveExternalTranscriptFile(externalHistoryDir, EngineType.COPILOT, trimmed)?.exists() == true
-        ) {
-            return@withContext EngineType.COPILOT
-        }
         if (trimmed.startsWith("ses_") && !isTombstoned(tombstones, EngineType.OPENCODE, trimmed)) {
             if (hasOpenCodeSessionOnDisk(trimmed)) {
                 return@withContext EngineType.OPENCODE
@@ -633,10 +628,6 @@ class ConversationManager(private val context: Context) {
                     nativeMessages.ifEmpty { mirrorMessages }
                 }
             }
-            EngineType.COPILOT -> {
-                val mirrorFile = resolveExternalTranscriptFile(externalHistoryDir, EngineType.COPILOT, conversationId)
-                if (mirrorFile?.exists() == true) parseExternalTranscriptMessages(mirrorFile) else emptyList()
-            }
         }
     }
 
@@ -713,15 +704,6 @@ class ConversationManager(private val context: Context) {
                 }
                 addTombstone(tombstonesFile, EngineType.CODEX, trimmed)
                 removed || hadRollout
-            }
-            EngineType.COPILOT -> {
-                var removed = false
-                val mirrorFile = resolveExternalTranscriptFile(externalHistoryDir, EngineType.COPILOT, trimmed)
-                if (mirrorFile?.exists() == true) {
-                    removed = mirrorFile.delete() || removed
-                }
-                addTombstone(tombstonesFile, EngineType.COPILOT, trimmed)
-                removed
             }
         }
     }

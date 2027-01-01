@@ -37,8 +37,7 @@ enum class AlpineQuickCommand(val shellCommand: String, val displayName: String)
     OPENCODE("opencode", "OpenCode"),
     OPENCODE_AUTH("opencode auth", "OpenCode Auth"),
     OPENCODE_AUTH_LOGIN("opencode auth login", "OpenCode Sign In"),
-    CODEX_LOGIN("codex login --device-auth", "Codex Sign In"),
-    COPILOT_LOGIN("copilot login", "GitHub Copilot Sign In")
+    CODEX_LOGIN("codex login --device-auth", "Codex Sign In")
 }
 
 object TerminalSessionManager {
@@ -247,15 +246,6 @@ object TerminalSessionManager {
 
                         if (useAlpineForSession) {
                             alpineManager.ensureRootfsConfigured()
-                            if (selectedEngine == com.androidworkspace.service.EngineType.COPILOT ||
-                                startupShellCommand == AlpineQuickCommand.COPILOT_LOGIN.shellCommand
-                            ) {
-                                val repaired = com.androidworkspace.runtime.CopilotInstallManager.getInstance(appContext).ensureBinaryHealthy()
-                                com.androidworkspace.service.ChatLogger.getInstance(appContext).logCopilot(
-                                    "Terminal: Preparing Copilot session",
-                                    "startupCmd=${startupShellCommand ?: selectedEngine.id}, gnuHashRepaired=$repaired, workingDir=${resolvedHostDir ?: "/root"}"
-                                )
-                            }
                             val resolvedWorkingDir = resolvedHostDir ?: "/root"
                             val hostWorkingDir = resolvedHostDir ?: alpineManager.alpineDir.absolutePath
                             val prootBin = ProotRunner.getProotBinary(appContext).absolutePath
@@ -304,8 +294,6 @@ object TerminalSessionManager {
                                 put("LOGNAME", "root")
                                 put("PROOT_NO_SECCOMP", "1")
                                 put("PROOT_L2S_DIR", File(alpineManager.alpineDir, ".l2s").absolutePath)
-                                put("COPILOT_HOME", "/root/.copilot")
-                                put("COPILOT_AUTO_UPDATE", "false")
                                 put("AGYA_START_DIR", resolvedWorkingDir)
                             }
                             val envList = envMap.map { (k, v) -> "$k=$v" }

@@ -79,12 +79,9 @@ fun MultiEngineScreen(
     onOpenCodeLoginHandled: () -> Unit = {},
     openCodexLogin: Boolean = false,
     onOpenCodexLoginHandled: () -> Unit = {},
-    openCopilotLogin: Boolean = false,
-    onOpenCopilotLoginHandled: () -> Unit = {},
     onSwitchToChatWithPill: (String) -> Unit = {},
     onStartOpenCodeBrowserSignIn: () -> Unit = {},
     onStartCodexBrowserSignIn: () -> Unit = {},
-    onStartCopilotBrowserSignIn: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val selectedEngine by settingsViewModel.selectedEngine.collectAsState()
@@ -100,9 +97,6 @@ fun MultiEngineScreen(
     val codexModel by settingsViewModel.codexModel.collectAsState()
     val codexInstallState by settingsViewModel.codexInstallState.collectAsState()
     val codexAuthPreview by settingsViewModel.codexAuthPreview.collectAsState()
-    val copilotModel by settingsViewModel.copilotModel.collectAsState()
-    val copilotInstallState by settingsViewModel.copilotInstallState.collectAsState()
-    val copilotAuthPreview by settingsViewModel.copilotAuthPreview.collectAsState()
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -123,7 +117,6 @@ fun MultiEngineScreen(
 
     var showOpenCodeLoginScreen by rememberSaveable { mutableStateOf(false) }
     var showCodexLoginScreen by rememberSaveable { mutableStateOf(false) }
-    var showCopilotLoginScreen by rememberSaveable { mutableStateOf(false) }
     var showPostInstallSheet by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(openOpenCodeLogin) {
@@ -138,42 +131,6 @@ fun MultiEngineScreen(
             showCodexLoginScreen = true
             onOpenCodexLoginHandled()
         }
-    }
-
-    LaunchedEffect(openCopilotLogin) {
-        if (openCopilotLogin) {
-            showCopilotLoginScreen = true
-            onOpenCopilotLoginHandled()
-        }
-    }
-
-    if (showCopilotLoginScreen) {
-        BackHandler(enabled = !isDrawerOpen) { showCopilotLoginScreen = false }
-        CopilotLoginScreen(
-            copilotInstallState = copilotInstallState,
-            authPreview = copilotAuthPreview,
-            copilotModel = copilotModel,
-            onBack = { showCopilotLoginScreen = false },
-            onRefresh = { settingsViewModel.refreshOpenCodeStatus() },
-            onInstallCopilot = { settingsViewModel.installCopilot() },
-            onStartBrowserSignIn = {
-                showCopilotLoginScreen = false
-                onStartCopilotBrowserSignIn()
-            },
-            onSaveToken = { token, onResult ->
-                settingsViewModel.saveCopilotToken(token, onResult)
-            },
-            onClearAuth = { onResult ->
-                settingsViewModel.clearCopilotAuth(onResult)
-            },
-            onAuthVerified = {
-                showCopilotLoginScreen = false
-                settingsViewModel.selectEngine(EngineType.COPILOT)
-                onSwitchToChatWithPill("Switched to GitHub Copilot")
-            },
-            modifier = modifier
-        )
-        return
     }
 
     if (showCodexLoginScreen) {
@@ -380,28 +337,7 @@ fun MultiEngineScreen(
                 },
                 onSaveCodexApiKey = { key, onResult -> settingsViewModel.saveCodexApiKey(key, onResult) },
                 onClearCodexAuth = { onResult -> settingsViewModel.clearCodexAuth(onResult) },
-                onOpenCodexLogin = { showCodexLoginScreen = true },
-                copilotModel = copilotModel,
-                copilotInstallState = copilotInstallState,
-                copilotAuthPreview = copilotAuthPreview,
-                onCopilotModelChange = { settingsViewModel.setCopilotModel(it) },
-                onInstallCopilot = {
-                    settingsViewModel.installCopilot { success ->
-                        scope.launch {
-                            snackbarHostState.showSnackbar(
-                                if (success) "GitHub Copilot CLI installed" else "GitHub Copilot installation failed"
-                            )
-                        }
-                    }
-                },
-                onUninstallCopilot = {
-                    settingsViewModel.uninstallCopilot {
-                        scope.launch { snackbarHostState.showSnackbar("GitHub Copilot CLI removed") }
-                    }
-                },
-                onSaveCopilotToken = { token, onResult -> settingsViewModel.saveCopilotToken(token, onResult) },
-                onClearCopilotAuth = { onResult -> settingsViewModel.clearCopilotAuth(onResult) },
-                onOpenCopilotLogin = { showCopilotLoginScreen = true }
+                onOpenCodexLogin = { showCodexLoginScreen = true }
             )
 
             Spacer(modifier = Modifier.height(16.dp))

@@ -169,7 +169,6 @@ fun SettingsScreen(
     val openCodeInstallState by settingsViewModel.openCodeInstallState.collectAsState()
     val openCodeAuthEntries by settingsViewModel.openCodeAuthEntries.collectAsState()
     val codexAuthPreview by settingsViewModel.codexAuthPreview.collectAsState()
-    val copilotAuthPreview by settingsViewModel.copilotAuthPreview.collectAsState()
 
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
@@ -325,11 +324,9 @@ fun SettingsScreen(
                 ) {
                     val isOpenCodeActive = selectedEngine == EngineType.OPENCODE
                     val isCodexActive = selectedEngine == EngineType.CODEX
-                    val isCopilotActive = selectedEngine == EngineType.COPILOT
                     val isSignedInForActiveEngine = when (selectedEngine) {
                         EngineType.OPENCODE -> openCodeAuthEntries.isNotEmpty()
                         EngineType.CODEX -> !codexAuthPreview.isNullOrBlank()
-                        EngineType.COPILOT -> !copilotAuthPreview.isNullOrBlank()
                         EngineType.AGY -> hasGoogleCredentials
                     }
                     Row(
@@ -362,10 +359,6 @@ fun SettingsScreen(
                                         "Codex connected ($codexAuthPreview)"
                                     isCodexActive ->
                                         "Configure your Codex sign-in or API key in the Engine Hub"
-                                    isCopilotActive && !copilotAuthPreview.isNullOrBlank() ->
-                                        "GitHub Copilot connected ($copilotAuthPreview)"
-                                    isCopilotActive ->
-                                        "Sign in with GitHub or save a Copilot token in the Engine Hub"
                                     hasGoogleCredentials ->
                                         "Google credentials are saved on this device"
                                     else ->
@@ -381,7 +374,7 @@ fun SettingsScreen(
                         onClick = {
                             when {
                                 isOpenCodeActive -> showOpenCodeLoginScreen = true
-                                isCodexActive || isCopilotActive -> onOpenEngineHub()
+                                isCodexActive -> onOpenEngineHub()
                                 else -> onOpenAuth()
                             }
                         },
@@ -393,7 +386,6 @@ fun SettingsScreen(
                             text = when {
                                 isOpenCodeActive -> "Manage OpenCode Sign In"
                                 isCodexActive -> "Manage Codex in Engine Hub"
-                                isCopilotActive -> "Manage Copilot in Engine Hub"
                                 else -> "Sign In / Re-authenticate"
                             },
                             maxLines = 1,
@@ -1415,7 +1407,7 @@ fun SettingsScreen(
                         },
                         supportingContent = {
                             Text(
-                                text = "Configure MCP servers for Antigravity, OpenCode, Codex, and Copilot",
+                                text = "Configure MCP servers for Antigravity, OpenCode, and Codex",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

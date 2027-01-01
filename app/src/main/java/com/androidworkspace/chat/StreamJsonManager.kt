@@ -320,11 +320,8 @@ class StreamJsonManager private constructor(
     @Volatile private var activeOpenCodeSessionId: String? = null
     @Volatile private var activeCodexThreadId: String? = null
     private val knownCodexThreadIds = java.util.Collections.synchronizedSet(HashSet<String>())
-    @Volatile private var activeCopilotSessionId: String? = null
-    private val knownCopilotSessionIds = java.util.Collections.synchronizedSet(HashSet<String>())
     private val openCodeAdapter by lazy { OpenCodeStreamAdapter(context) }
     private val codexAdapter by lazy { CodexStreamAdapter(context) }
-    private val copilotAdapter by lazy { CopilotStreamAdapter(context) }
     private var openCodeTurnJob: Job? = null
     private val openCodeCallIdSteps = ConcurrentHashMap<String, Int>()
 
@@ -739,20 +736,17 @@ class StreamJsonManager private constructor(
     private fun externalSessionIdFor(engine: EngineType): String? = when (engine) {
         EngineType.OPENCODE -> activeOpenCodeSessionId
         EngineType.CODEX -> activeCodexThreadId
-        EngineType.COPILOT -> activeCopilotSessionId
         EngineType.AGY -> null
     }
 
     private fun clearExternalSessionIdsLocked(keepEngine: EngineType? = null) {
         if (keepEngine != EngineType.OPENCODE) activeOpenCodeSessionId = null
         if (keepEngine != EngineType.CODEX) activeCodexThreadId = null
-        if (keepEngine != EngineType.COPILOT) activeCopilotSessionId = null
     }
 
     private fun isExternalCliInstalled(engine: EngineType): Boolean = when (engine) {
         EngineType.OPENCODE -> OpenCodeInstallManager.getInstance(context).isInstalled()
         EngineType.CODEX -> CodexInstallManager.getInstance(context).isInstalled()
-        EngineType.COPILOT -> com.androidworkspace.runtime.CopilotInstallManager.getInstance(context).isInstalled()
         EngineType.AGY -> GlibcSymlinkManager(context).isEngineInstalled()
     }
 
@@ -1566,15 +1560,6 @@ class StreamJsonManager private constructor(
                         model = modelSlug,
                         workingDir = workingDir.absolutePath
                     )
-                    EngineType.COPILOT -> copilotAdapter.runOneShot(
-                        prompt = prompt,
-                        model = modelSlug,
-                        workingDir = workingDir.absolutePath
-                    ).getOrElse { err ->
-                        val errText = err.message?.takeIf { it.isNotBlank() } ?: "Copilot one-shot prompt failed"
-                        addSystemNotice("⚠️ $errText", isError = true)
-                        throw IllegalStateException(errText, err)
-                    }
                     EngineType.AGY -> ""
                 }
                 addMessage(
@@ -3276,12 +3261,6 @@ class StreamJsonManager private constructor(
                             knownCodexThreadIds.add(trimmedId)
                         }
                     }
-                    EngineType.COPILOT -> {
-                        activeCopilotSessionId = trimmedId
-                        if (trimmedId != null) {
-                            knownCopilotSessionIds.add(trimmedId)
-                        }
-                    }
                     EngineType.AGY -> Unit
                 }
                 _conversationId.value = externalSessionIdFor(targetEngine)
@@ -3487,7 +3466,6 @@ class StreamJsonManager private constructor(
         openCodeTurnJob = null
         openCodeAdapter.stop()
         codexAdapter.stop()
-        copilotAdapter.stop()
         openCodeCallIdSteps.clear()
         deferredEngineSwitchPending = false
         if (clearSwitchOverlay) {
@@ -3989,61 +3967,6 @@ class StreamJsonManager private constructor(
                         turnFinalResponse = res.finalResponse
                         turnIsError = res.isError
                     }
-                    EngineType.COPILOT -> {
-                        val res = copilotAdapter.executeTurn(
-                            prompt = cliPrompt,
-                            workingDir = workingDir.absolutePath,
-                            sessionId = sessionIdAtStart,
-                            model = model,
-                            onSessionStarted = { sid ->
-                                if (sessionGeneration.get() == generation &&
-                                    activeEngineType == EngineType.COPILOT &&
-                                    ConversationManager.isValidConversationId(sid)
-                                ) {
-                                    knownCopilotSessionIds.add(sid)
-                                    activeCopilotSessionId = sid
-                                    _conversationId.value = sid
-                                }
-                            },
-                            onTextDelta = onText,
-                            onReasoningDelta = onReasoning,
-                            onToolUse = { event ->
-                                if (sessionGeneration.get() == generation) {
-                                    handleOpenCodeToolUse(
-                                        OpenCodeStreamEvent.ToolUse(
-                                            sessionId = event.sessionId,
-                                            callId = event.callId,
-                                            toolName = event.toolName,
-                                            status = event.status,
-                                            inputJson = event.inputJson,
-                                            output = event.output,
-                                            error = event.error
-                                        ),
-                                        turnId,
-                                        resolvedModelTier
-                                    )
-                                }
-                            },
-                            onUsage = { _ ->
-                                if (sessionGeneration.get() == generation) {
-                                    finalizeOpenCodeAgentBubble(modelTier = resolvedModelTier)
-                                }
-                            }
-                        )
-                        res.sessionId?.takeIf { ConversationManager.isValidConversationId(it) }?.let { sid ->
-                            knownCopilotSessionIds.add(sid)
-                            if (sessionGeneration.get() == generation && activeEngineType == EngineType.COPILOT) {
-                                activeCopilotSessionId = sid
-                                _conversationId.value = sid
-                            }
-                        }
-                        if (res.isError && !res.errorMessage.isNullOrBlank()) {
-                            onErr(res.errorMessage)
-                        }
-                        turnUsage = res.usage
-                        turnFinalResponse = res.finalResponse
-                        turnIsError = res.isError
-                    }
                     EngineType.AGY -> Unit
                 }
 
@@ -4098,7 +4021,6 @@ class StreamJsonManager private constructor(
                     val resolvedExtId = when (engine) {
                         EngineType.OPENCODE -> activeOpenCodeSessionId ?: sessionIdAtStart
                         EngineType.CODEX -> activeCodexThreadId ?: sessionIdAtStart
-                        EngineType.COPILOT -> activeCopilotSessionId ?: sessionIdAtStart
                         EngineType.AGY -> null
                     }?.takeIf { ConversationManager.isValidConversationId(it) }
                     if (resolvedExtId != null) {

@@ -107,7 +107,6 @@ import com.androidworkspace.runtime.CodexInstallState
 import com.androidworkspace.runtime.DynamicModelRepository
 import com.androidworkspace.runtime.OpenCodeInstallState
 import com.androidworkspace.runtime.OpenCodeModelInfo
-import com.androidworkspace.runtime.CopilotInstallState
 import com.androidworkspace.runtime.QuotaGroup
 import com.androidworkspace.runtime.QuotaInfo
 import com.androidworkspace.runtime.QuotaWindow
@@ -154,9 +153,6 @@ fun ModelPickerSheet(
     codexModel: String = "",
     onUpdateCodexModel: (String) -> Unit = {},
     codexInstallState: CodexInstallState = CodexInstallState.NotInstalled,
-    copilotModel: String = "",
-    onUpdateCopilotModel: (String) -> Unit = {},
-    copilotInstallState: CopilotInstallState = CopilotInstallState.NotInstalled,
     onOpenEngineHub: (() -> Unit)? = null,
     isRemoteAgentSession: Boolean = false,
     onStartRemoteSession: () -> Unit = {},
@@ -255,7 +251,6 @@ fun ModelPickerSheet(
                                 EngineType.AGY -> "Antigravity reasoning models & live quota balance"
                                 EngineType.OPENCODE -> "OpenCode models & custom provider/model"
                                 EngineType.CODEX -> "Codex CLI model configuration"
-                                EngineType.COPILOT -> "GitHub Copilot CLI model configuration"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -349,8 +344,7 @@ fun ModelPickerSheet(
                             }
 
                             val isSelectedNotReady = (selectedEngine == EngineType.OPENCODE && openCodeInstallState !is OpenCodeInstallState.Ready) ||
-                                (selectedEngine == EngineType.CODEX && codexInstallState !is CodexInstallState.Ready) ||
-                                (selectedEngine == EngineType.COPILOT && copilotInstallState !is CopilotInstallState.Ready)
+                                (selectedEngine == EngineType.CODEX && codexInstallState !is CodexInstallState.Ready)
                             if (isSelectedNotReady) {
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
@@ -367,10 +361,7 @@ fun ModelPickerSheet(
                                                 openCodeInstallState is OpenCodeInstallState.Extracting)) ||
                                             (selectedEngine == EngineType.CODEX &&
                                                 (codexInstallState is CodexInstallState.Downloading ||
-                                                    codexInstallState is CodexInstallState.Extracting)) ||
-                                            (selectedEngine == EngineType.COPILOT &&
-                                                (copilotInstallState is CopilotInstallState.Downloading ||
-                                                    copilotInstallState is CopilotInstallState.Extracting))
+                                                    codexInstallState is CodexInstallState.Extracting))
                                         if (isInstallingCurrent) {
                                             LoadingMorphIndicator(
                                                 size = 20.dp,
@@ -387,15 +378,6 @@ fun ModelPickerSheet(
                                                 is CodexInstallState.Error ->
                                                     "Codex setup needs attention in the Engine Hub."
                                                 else -> "Codex runtime is not installed yet."
-                                            }
-                                            EngineType.COPILOT -> when (copilotInstallState) {
-                                                is CopilotInstallState.Downloading ->
-                                                    copilotInstallState.phaseLabel.ifBlank { "Installing GitHub Copilot runtime..." }
-                                                is CopilotInstallState.Extracting ->
-                                                    copilotInstallState.statusLabel.ifBlank { "Extracting GitHub Copilot runtime..." }
-                                                is CopilotInstallState.Error ->
-                                                    "GitHub Copilot setup needs attention in the Engine Hub."
-                                                else -> "GitHub Copilot runtime is not installed yet."
                                             }
                                             EngineType.OPENCODE -> when (openCodeInstallState) {
                                                 is OpenCodeInstallState.Downloading ->
@@ -432,13 +414,11 @@ fun ModelPickerSheet(
                             val currentCliModel = when (selectedEngine) {
                                 EngineType.OPENCODE -> openCodeModel
                                 EngineType.CODEX -> codexModel
-                                EngineType.COPILOT -> copilotModel
                                 EngineType.AGY -> ""
                             }
                             val onUpdateCliModel: (String) -> Unit = when (selectedEngine) {
                                 EngineType.OPENCODE -> onUpdateOpenCodeModel
                                 EngineType.CODEX -> onUpdateCodexModel
-                                EngineType.COPILOT -> onUpdateCopilotModel
                                 EngineType.AGY -> ({})
                             }
                             val focusManager = LocalFocusManager.current
@@ -481,37 +461,6 @@ fun ModelPickerSheet(
                                 }
                             }
 
-                            if (selectedEngine == EngineType.COPILOT) {
-                                val quickModels = listOf(
-                                    "auto" to "Auto",
-                                    "claude-sonnet-4.5" to "Claude Sonnet 4.5",
-                                    "claude-haiku-4.5" to "Claude Haiku 4.5",
-                                    "gpt-5" to "GPT-5",
-                                    "gpt-5-codex" to "GPT-5 Codex",
-                                    "gemini-2.5-pro" to "Gemini 2.5 Pro"
-                                )
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    quickModels.forEach { (slug, label) ->
-                                        val isSelected = draftModel.trim().equals(slug, ignoreCase = true) ||
-                                            (slug == "auto" && draftModel.isBlank())
-                                        FilterChip(
-                                            selected = isSelected,
-                                            onClick = {
-                                                val nextVal = if (slug == "auto") "" else slug
-                                                draftModel = nextVal
-                                                lastSyncedModel = nextVal
-                                                currentOnUpdate(nextVal)
-                                            },
-                                            label = { Text(label, maxLines = 1) },
-                                            modifier = Modifier.defaultMinSize(minHeight = 40.dp)
-                                        )
-                                    }
-                                }
-                            }
-
                             OutlinedTextField(
                                 value = draftModel,
                                 onValueChange = { updated ->
@@ -523,7 +472,6 @@ fun ModelPickerSheet(
                                         when (selectedEngine) {
                                             EngineType.OPENCODE -> "e.g. anthropic/claude-sonnet-4"
                                             EngineType.CODEX -> "e.g. o3 or gpt-5"
-                                            EngineType.COPILOT -> "e.g. claude-sonnet-4.5 or gpt-5"
                                             EngineType.AGY -> ""
                                         }
                                     )

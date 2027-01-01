@@ -3,7 +3,6 @@ package com.androidworkspace.runtime
 import android.content.Context
 import com.androidworkspace.service.ChatLogger
 import com.androidworkspace.service.EngineType
-import com.androidworkspace.service.LogLevel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -49,13 +48,11 @@ class CliAuthPtyManager(context: Context) {
     private val bootstrapper = EnvironmentBootstrapper(appContext)
     private val codexAuthManager = CodexAuthManager(appContext)
     private val openCodeAuthManager = OpenCodeAuthManager(appContext)
-    private val copilotAuthManager = CopilotAuthManager(appContext)
 
     private val sessionMutex = Mutex()
     private val generationCounter = AtomicLong(0L)
     private val bufferLock = Any()
     private val outputBuffer = StringBuilder()
-    private var lastLoggedRawLength = 0
 
     @Volatile
     private var activeSession: PtySession? = null
@@ -79,19 +76,6 @@ class CliAuthPtyManager(context: Context) {
     @Volatile
     private var methodSelected = false
 
-    private fun logAuth(
-        engine: EngineType,
-        action: String,
-        details: String? = null,
-        level: LogLevel = LogLevel.INFO
-    ) {
-        if (engine == EngineType.COPILOT) {
-            logger.logCopilot("[PTY Auth] $action", details, level)
-        } else {
-            logger.log(level, "PROCESS", "[CLI_AUTH_PTY:${engine.name}] $action", details)
-        }
-    }
-
     fun resetToIdle() {
         terminate()
         _phase.value = CliAuthPhase.Idle
@@ -103,23 +87,6 @@ class CliAuthPtyManager(context: Context) {
             engine = EngineType.CODEX,
             command = listOf("/usr/local/bin/codex", "login", "--device-auth"),
             initialLabel = "Starting Codex device authentication...",
-            providerHint = ""
-        )
-    }
-
-    fun startCopilotDeviceAuth(scope: CoroutineScope) {
-        val installMgr = CopilotInstallManager.getInstance(appContext)
-        val guestExe = installMgr.getGuestBinaryPath()
-        logAuth(
-            EngineType.COPILOT,
-            "Initiating Copilot device auth",
-            "guestExe=$guestExe, installed=${installMgr.isInstalled()}, ${copilotAuthManager.describeAuthStateForLog()}"
-        )
-        startSession(
-            scope = scope,
-            engine = EngineType.COPILOT,
-            command = listOf(guestExe, "login"),
-            initialLabel = "Starting GitHub Copilot device sign-in...",
             providerHint = ""
         )
     }
@@ -137,7 +104,6 @@ class CliAuthPtyManager(context: Context) {
     fun submitInput(input: String) {
         val trimmed = input.trim()
         if (trimmed.isEmpty()) return
-        logAuth(activeEngine, "Submitting interactive input to PTY", "length=${trimmed.length}")
         activeSession?.write(trimmed + "\r")
     }
 
@@ -154,12 +120,10 @@ class CliAuthPtyManager(context: Context) {
         val sess = activeSession
         activeSession = null
         if (sess != null) {
-            logAuth(activeEngine, "Terminating PTY session", "sessionId=${sess.sessionId}")
             runCatching { sess.terminate(gracePeriodMs = 400L) }
         }
         synchronized(bufferLock) {
             outputBuffer.clear()
-            lastLoggedRawLength = 0
         }
         providerTyped = false
         methodSelected = false
@@ -185,7 +149,6 @@ class CliAuthPtyManager(context: Context) {
         val openCodeAuthFile = openCodeAuthManager.getAuthFile()
         val openCodeBaselineMtime = if (openCodeAuthFile.exists()) openCodeAuthFile.lastModified() else 0L
         val openCodeBaselineCount = openCodeAuthManager.listEntries().size
-        val copilotBaselineMtime = copilotAuthManager.getAuthSnapshotTimestamp()
 
         launchJob = scope.launch(Dispatchers.IO) {
             sessionMutex.withLock {
@@ -193,9 +156,6 @@ class CliAuthPtyManager(context: Context) {
                     if (!isActive || generationCounter.get() != generation) return@withLock
                     alpineManager.ensureRootfsConfigured()
                     bootstrapper.setupFilesystem().getOrThrow()
-                    val repaired = if (engine == EngineType.COPILOT) {
-                        CopilotInstallManager.getInstance(appContext).ensureBinaryHealthy()
-                    } else false
 
                     val fullCommand = ProotRunner.buildProotArgs(
                         context = appContext,
@@ -207,18 +167,10 @@ class CliAuthPtyManager(context: Context) {
                     bootstrapper.clearedVars.forEach { envMap.remove(it) }
                     envMap.remove("LD_LIBRARY_PATH")
                     envMap["HOME"] = "/root"
-                    envMap["COPILOT_HOME"] = "/root/.copilot"
-                    envMap["COPILOT_AUTO_UPDATE"] = "false"
                     envMap["TERM"] = "xterm-256color"
                     envMap["COLORTERM"] = "truecolor"
                     envMap["NO_BROWSER"] = "1"
                     envMap["BROWSER"] = "echo"
-
-                    logAuth(
-                        engine,
-                        "Launching PRoot PTY auth process",
-                        "cmd=${fullCommand.joinToString(" ")}\nrepaired=$repaired, baselineMtime=$copilotBaselineMtime, env=[HOME=${envMap["HOME"]}, COPILOT_HOME=${envMap["COPILOT_HOME"]}, TERM=${envMap["TERM"]}, NO_BROWSER=${envMap["NO_BROWSER"]}, BROWSER=${envMap["BROWSER"]}]"
-                    )
 
                     val argv = if (fullCommand.size > 1) fullCommand.drop(1).toTypedArray() else emptyArray()
                     val envp = envMap.map { "${it.key}=${it.value}" }.toTypedArray()
@@ -232,15 +184,8 @@ class CliAuthPtyManager(context: Context) {
                         cwd = ProotRunner.getProotTmpDir(appContext).absolutePath
                     ) ?: throw IllegalStateException("Failed to allocate PTY for CLI sign-in")
 
-                    val sessionId = UUID.randomUUID().toString()
-                    logAuth(
-                        engine,
-                        "PTY allocated successfully",
-                        "sessionId=$sessionId, masterFd=${pty[0]}, pid=${pty[1]}"
-                    )
-
                     val session = PtySession(
-                        sessionId = sessionId,
+                        sessionId = UUID.randomUUID().toString(),
                         masterFd = pty[0],
                         pid = pty[1],
                         scope = scope,
@@ -250,42 +195,15 @@ class CliAuthPtyManager(context: Context) {
                                 engine = engine,
                                 codexBaselineMtime = codexBaselineMtime,
                                 openCodeBaselineMtime = openCodeBaselineMtime,
-                                openCodeBaselineCount = openCodeBaselineCount,
-                                copilotBaselineMtime = copilotBaselineMtime
-                            )
-                            val outputTail = synchronized(bufferLock) {
-                                cleanAnsi(outputBuffer.toString()).trim().takeLast(1200)
-                            }
-                            val authDiag = if (engine == EngineType.COPILOT) {
-                                "hasCreds=${copilotAuthManager.hasCredentials()}, mtime=${copilotAuthManager.getAuthSnapshotTimestamp()} (baseline=$copilotBaselineMtime), ${copilotAuthManager.describeAuthStateForLog()}"
-                            } else {
-                                "succeeded=$succeeded"
-                            }
-                            logAuth(
-                                engine,
-                                "PTY auth process exited (code=$code, succeeded=$succeeded)",
-                                "$authDiag\n--- PTY output tail ---\n${outputTail.ifEmpty { "(empty)" }}",
-                                if (succeeded) LogLevel.INFO else LogLevel.WARN
+                                openCodeBaselineCount = openCodeBaselineCount
                             )
                             if (succeeded) {
                                 _phase.value = CliAuthPhase.Completed("${engine.displayName} signed in successfully.")
                             } else if (_phase.value !is CliAuthPhase.Completed) {
-                                watcherJob?.cancel()
-                                watcherJob = null
                                 val tail = extractLastMeaningfulLine()
                                 _phase.value = CliAuthPhase.Error(
                                     tail ?: "Sign-in exited (code $code) before credentials were saved. Try again or use Terminal login."
                                 )
-                                if (engine == EngineType.COPILOT) {
-                                    kotlinx.coroutines.CoroutineScope(Dispatchers.IO + kotlinx.coroutines.SupervisorJob()).launch {
-                                        CopilotDiagnostics.logCrashDiagnostics(
-                                            context = appContext,
-                                            trigger = "CliAuthPtyManager.onExit",
-                                            exitCode = code,
-                                            extraContext = outputTail
-                                        )
-                                    }
-                                }
                             }
                         }
                     )
@@ -319,36 +237,25 @@ class CliAuthPtyManager(context: Context) {
 
                     // Watch credential files on disk so we auto-complete immediately on OAuth callback
                     watcherJob = scope.launch(Dispatchers.IO) {
-                        var pollCount = 0
                         while (isActive && generationCounter.get() == generation) {
                             delay(900L)
-                            pollCount++
                             val updated = checkCredentialsUpdated(
                                 engine = engine,
                                 codexBaselineMtime = codexBaselineMtime,
                                 openCodeBaselineMtime = openCodeBaselineMtime,
-                                openCodeBaselineCount = openCodeBaselineCount,
-                                copilotBaselineMtime = copilotBaselineMtime
+                                openCodeBaselineCount = openCodeBaselineCount
                             )
                             if (updated) {
-                                val diag = if (engine == EngineType.COPILOT) copilotAuthManager.describeAuthStateForLog() else null
-                                logAuth(engine, "${engine.displayName} credentials detected on disk", diag)
+                                logger.logProcess("CLI_AUTH_PTY", "${engine.displayName} credentials detected on disk.")
                                 _phase.value = CliAuthPhase.Completed("${engine.displayName} connected successfully.")
                                 session.terminate(gracePeriodMs = 400L)
                                 break
-                            } else if (engine == EngineType.COPILOT && pollCount % 10 == 0) {
-                                logAuth(
-                                    engine,
-                                    "Still waiting for Copilot credentials (poll #$pollCount)",
-                                    "hasCreds=${copilotAuthManager.hasCredentials()}, mtime=${copilotAuthManager.getAuthSnapshotTimestamp()} (baseline=$copilotBaselineMtime), ${copilotAuthManager.describeAuthStateForLog()}",
-                                    LogLevel.DEBUG
-                                )
                             }
                         }
                     }
                 } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
-                    logAuth(engine, "Failed starting headless sign-in: ${e.message}", e.stackTraceToString(), LogLevel.ERROR)
+                    logger.logError("CLI_AUTH_PTY", "Failed starting headless sign-in: ${e.message}", e)
                     if (generationCounter.get() == generation) {
                         _phase.value = CliAuthPhase.Error(e.message ?: "Failed to launch sign-in session.")
                     }
@@ -361,8 +268,7 @@ class CliAuthPtyManager(context: Context) {
         engine: EngineType,
         codexBaselineMtime: Long,
         openCodeBaselineMtime: Long,
-        openCodeBaselineCount: Int,
-        copilotBaselineMtime: Long
+        openCodeBaselineCount: Int
     ): Boolean {
         return when (engine) {
             EngineType.CODEX -> {
@@ -376,10 +282,6 @@ class CliAuthPtyManager(context: Context) {
                 val entries = openCodeAuthManager.listEntries()
                 entries.isNotEmpty() && (mtime > openCodeBaselineMtime || entries.size > openCodeBaselineCount)
             }
-            EngineType.COPILOT -> {
-                val mtime = copilotAuthManager.getAuthSnapshotTimestamp()
-                copilotAuthManager.hasCredentials() && mtime > copilotBaselineMtime
-            }
             EngineType.AGY -> false
         }
     }
@@ -387,37 +289,13 @@ class CliAuthPtyManager(context: Context) {
     private fun processChunk(chunk: String, generation: Long) {
         if (generationCounter.get() != generation) return
         val raw: String
-        val newSlice: String
         synchronized(bufferLock) {
             if (generationCounter.get() != generation) return
             outputBuffer.append(chunk)
             if (outputBuffer.length > 32_768) {
-                val dropCount = 16_384
-                outputBuffer.delete(0, dropCount)
-                lastLoggedRawLength = (lastLoggedRawLength - dropCount).coerceAtLeast(0)
+                outputBuffer.delete(0, 16_384)
             }
             raw = outputBuffer.toString()
-            newSlice = if (lastLoggedRawLength < raw.length) {
-                raw.substring(lastLoggedRawLength).also { lastLoggedRawLength = raw.length }
-            } else ""
-        }
-
-        val cleanedChunk = cleanAnsi(newSlice).trim()
-        if (cleanedChunk.isNotEmpty()) {
-            val lowerChunk = cleanedChunk.lowercase()
-            val chunkLevel = when {
-                lowerChunk.contains("error") ||
-                    lowerChunk.contains("node-api") ||
-                    lowerChunk.contains("has not been loaded") ||
-                    lowerChunk.contains("failed") ||
-                    lowerChunk.contains("exception") ||
-                    lowerChunk.contains("denied") ||
-                    lowerChunk.contains("unauthorized") ||
-                    lowerChunk.contains("econn") ||
-                    lowerChunk.contains("enotfound") -> LogLevel.WARN
-                else -> LogLevel.DEBUG
-            }
-            logAuth(activeEngine, "PTY output", cleanedChunk, chunkLevel)
         }
 
         val cleaned = cleanAnsi(raw)
@@ -452,11 +330,6 @@ class CliAuthPtyManager(context: Context) {
                     deviceCode != null -> "Copy code $deviceCode, then open the link in your browser to finish sign-in."
                     else -> "Complete verification in your browser. Android Workspace will detect sign-in automatically."
                 }
-                logAuth(
-                    activeEngine,
-                    "Extracted auth URL from PTY output",
-                    "url=$url, deviceCode=${deviceCode ?: "none"}, allowsCodePaste=$needsPaste"
-                )
                 _phase.value = CliAuthPhase.AwaitingBrowser(
                     url = url,
                     deviceCode = deviceCode,
@@ -469,28 +342,14 @@ class CliAuthPtyManager(context: Context) {
 
     private fun extractLastMeaningfulLine(): String? {
         val raw = synchronized(bufferLock) { outputBuffer.toString() }
-        val allLines = cleanAnsi(raw)
+        val lines = cleanAnsi(raw)
             .lines()
             .map { it.trim() }
-            .filter { it.isNotBlank() }
-        val segfaultLine = allLines.firstOrNull {
-            it.contains("terminated with signal 11", ignoreCase = true) ||
-                it.contains("segmentation fault", ignoreCase = true)
-        }
-        if (segfaultLine != null) {
-            return "${activeEngine.displayName} CLI crashed with a segmentation fault (signal 11) under PRoot. Use a GitHub PAT token below or check Copilot logs."
-        }
-        val lines = allLines.filter {
-            !it.startsWith("proot info", ignoreCase = true) &&
-                !it.startsWith("proot warning", ignoreCase = true)
-        }
-        val nodeApiLine = lines.firstOrNull {
-            it.contains("Node-API symbol", ignoreCase = true) ||
-                it.contains("has not been loaded", ignoreCase = true)
-        }
-        if (nodeApiLine != null) {
-            return "GitHub Copilot runtime error ($nodeApiLine). Try reinstalling Copilot or signing in again."
-        }
+            .filter {
+                it.isNotBlank() &&
+                    !it.startsWith("proot info", ignoreCase = true) &&
+                    !it.startsWith("proot warning", ignoreCase = true)
+            }
         return lines.lastOrNull()?.take(180)
     }
 
@@ -523,8 +382,7 @@ class CliAuthPtyManager(context: Context) {
             val lower = url.lowercase()
             return !lower.contains("models.dev") &&
                 !lower.contains("github.com/anomalyco") &&
-                !lower.contains("github.com/openai/codex") &&
-                !lower.contains("github.com/github/copilot-cli")
+                !lower.contains("github.com/openai/codex")
         }
 
         internal fun extractDeviceCode(cleaned: String): String? {

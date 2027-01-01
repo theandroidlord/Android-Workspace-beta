@@ -427,14 +427,12 @@ fun ChatScreen(
     val selectedEngine by viewModel.selectedEngine.collectAsState()
     val openCodeModel by viewModel.openCodeModel.collectAsState()
     val codexModel by viewModel.codexModel.collectAsState()
-    val copilotModel by viewModel.copilotModel.collectAsState()
     val openCodeInstallState by viewModel.openCodeInstallState.collectAsState()
     val openCodeFreeModels by viewModel.openCodeFreeModels.collectAsState()
     val openCodeAllModels by viewModel.openCodeAllModels.collectAsState()
     val isRefreshingOpenCodeModels by viewModel.isRefreshingOpenCodeModels.collectAsState()
     val openCodeModelError by viewModel.openCodeModelError.collectAsState()
     val codexInstallState by viewModel.codexInstallState.collectAsState()
-    val copilotInstallState by viewModel.copilotInstallState.collectAsState()
     val isAgyaInstalled by viewModel.isAgyaInstalled.collectAsState()
     val engineSwitchPill by viewModel.engineSwitchPill.collectAsState()
     val isRemoteAgentSession by viewModel.isRemoteAgentSession.collectAsState()
@@ -1439,7 +1437,6 @@ fun ChatScreen(
                 val activeCliModel = when (selectedEngine) {
                     EngineType.OPENCODE -> openCodeModel
                     EngineType.CODEX -> codexModel
-                    EngineType.COPILOT -> copilotModel
                     EngineType.AGY -> ""
                 }
                 val isExternalEngine = selectedEngine.isExternalCli
@@ -1553,9 +1550,7 @@ fun ChatScreen(
                 val isEngineInstalling = openCodeInstallState is OpenCodeInstallState.Downloading ||
                     openCodeInstallState is OpenCodeInstallState.Extracting ||
                     codexInstallState is CodexInstallState.Downloading ||
-                    codexInstallState is CodexInstallState.Extracting ||
-                    copilotInstallState is com.androidworkspace.runtime.CopilotInstallState.Downloading ||
-                    copilotInstallState is com.androidworkspace.runtime.CopilotInstallState.Extracting
+                    codexInstallState is CodexInstallState.Extracting
                 val hasEngineBadge = isEngineInstalling || selectedEngine.isExternalCli
                 val engineHubContentDescription = "AI Engines: ${selectedEngine.displayName}. Open multi-engine install and sign-in hub."
                 IconButton(
@@ -2043,7 +2038,6 @@ fun ChatScreen(
                                     when (selectedEngine) {
                                         EngineType.OPENCODE -> openCodeModel.ifBlank { "OpenCode" }
                                         EngineType.CODEX -> codexModel.ifBlank { "Codex" }
-                                        EngineType.COPILOT -> copilotModel.ifBlank { "Copilot" }
                                         EngineType.AGY -> selectedModel
                                     }
                                 } else {
@@ -2238,7 +2232,6 @@ fun ChatScreen(
                 EngineType.AGY -> isAgyaInstalled
                 EngineType.OPENCODE -> openCodeInstallState is OpenCodeInstallState.Ready
                 EngineType.CODEX -> codexInstallState is com.androidworkspace.runtime.CodexInstallState.Ready
-                EngineType.COPILOT -> copilotInstallState is com.androidworkspace.runtime.CopilotInstallState.Ready
             }
             AnimatedVisibility(
                 visible = !isSelectedCliReady,
@@ -2263,10 +2256,7 @@ fun ChatScreen(
                                 openCodeInstallState is OpenCodeInstallState.Extracting)) ||
                             (selectedEngine == EngineType.CODEX &&
                                 (codexInstallState is CodexInstallState.Downloading ||
-                                    codexInstallState is CodexInstallState.Extracting)) ||
-                            (selectedEngine == EngineType.COPILOT &&
-                                (copilotInstallState is com.androidworkspace.runtime.CopilotInstallState.Downloading ||
-                                    copilotInstallState is com.androidworkspace.runtime.CopilotInstallState.Extracting))
+                                    codexInstallState is CodexInstallState.Extracting))
                         if (isCurrentEngineInstalling) {
                             LoadingMorphIndicator(
                                 size = 20.dp,
@@ -2304,17 +2294,6 @@ fun ChatScreen(
                                 CodexInstallState.NotInstalled ->
                                     "Codex runtime is not installed yet."
                                 is CodexInstallState.Ready -> ""
-                            }
-                            EngineType.COPILOT -> when (val state = copilotInstallState) {
-                                is com.androidworkspace.runtime.CopilotInstallState.Downloading ->
-                                    state.phaseLabel.ifBlank { "Installing GitHub Copilot runtime..." }
-                                is com.androidworkspace.runtime.CopilotInstallState.Extracting ->
-                                    state.statusLabel.ifBlank { "Extracting GitHub Copilot runtime..." }
-                                is com.androidworkspace.runtime.CopilotInstallState.Error ->
-                                    "GitHub Copilot setup needs attention in Engine Hub."
-                                com.androidworkspace.runtime.CopilotInstallState.NotInstalled ->
-                                    "GitHub Copilot runtime is not installed yet."
-                                is com.androidworkspace.runtime.CopilotInstallState.Ready -> ""
                             }
                             EngineType.AGY -> "Antigravity runtime is not installed yet."
                         }
@@ -4158,9 +4137,6 @@ fun ChatScreen(
             codexModel = codexModel,
             onUpdateCodexModel = { viewModel.setCodexModel(it) },
             codexInstallState = codexInstallState,
-            copilotModel = copilotModel,
-            onUpdateCopilotModel = { viewModel.setCopilotModel(it) },
-            copilotInstallState = copilotInstallState,
             onOpenEngineHub = onOpenEngineHub,
             isRemoteAgentSession = isRemoteAgentSession,
             onStartRemoteSession = {

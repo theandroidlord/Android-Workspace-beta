@@ -544,7 +544,7 @@ private fun AddMcpServerDialog(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Also add to all installed engines (Antigravity, OpenCode, Codex, Copilot)",
+                        text = "Also add to all installed engines (Antigravity, OpenCode, Codex)",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1312,9 +1312,9 @@ private fun CreateEcosystemConfigDialog(
                 Text(
                     text = when {
                         category == EcosystemConfigCategory.SKILL ->
-                            "Shared across Antigravity, OpenCode, Codex, and Copilot (~/.agents/skills)."
+                            "Shared across Antigravity, OpenCode, and Codex (~/.agents/skills)."
                         category == EcosystemConfigCategory.RULE && name.trim().equals("AGENTS.md", ignoreCase = true) ->
-                            "Portable instructions synced for Antigravity, OpenCode, Codex, and Copilot."
+                            "Portable instructions synced for Antigravity, OpenCode, and Codex."
                         else ->
                             "Antigravity-only rule/hook configuration."
                     },

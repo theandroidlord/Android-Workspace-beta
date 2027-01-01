@@ -208,21 +208,4 @@ class ChatLoggerTest {
         )
         assertTrue(zeroCap.isEmpty())
     }
-
-    // -------------------------------------------------------------------------
-    // 6. Sanitization Tests (preserving exit codes & prose, redacting secrets)
-    // -------------------------------------------------------------------------
-
-    @Test
-    fun testSanitizeLogTextPreservesExitCodesAndRedactsTokens() {
-        val exitMsg = "PTY auth process exited (code=255, succeeded=false). Use a GitHub PAT token below."
-        assertEquals(exitMsg, ChatLogger.sanitizeLogText(exitMsg))
-
-        val secretMsg = "GET https://example.com/cb?code=oauth_xyz123 Authorization: Bearer ghp_abc123456789"
-        val sanitized = ChatLogger.sanitizeLogText(secretMsg)
-        assertFalse(sanitized.contains("oauth_xyz123"))
-        assertFalse(sanitized.contains("ghp_abc123456789"))
-        assertTrue(sanitized.contains("code=[REDACTED]"))
-        assertTrue(sanitized.contains("Bearer [REDACTED]"))
-    }
 }

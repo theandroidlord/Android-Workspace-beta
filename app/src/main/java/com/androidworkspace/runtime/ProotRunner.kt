@@ -742,8 +742,7 @@ object ProotRunner {
         command: List<String>,
         workingDir: String = "/root",
         extraBinds: List<String> = emptyList(),
-        timeoutMs: Long = DEFAULT_TIMEOUT_MS,
-        extraEnv: Map<String, String> = emptyMap()
+        timeoutMs: Long = DEFAULT_TIMEOUT_MS
     ): CommandResult = withContext(Dispatchers.IO) {
         val startTime = System.currentTimeMillis()
         val fullArgs = buildProotArgs(context, alpineDir, command, workingDir, extraBinds)
@@ -758,9 +757,6 @@ object ProotRunner {
         EnvironmentBootstrapper(context).clearedVars.forEach { env.remove(it) }
         env.remove("LD_LIBRARY_PATH")
         for ((k, v) in prootEnv) {
-            env[k] = v
-        }
-        for ((k, v) in extraEnv) {
             env[k] = v
         }
 

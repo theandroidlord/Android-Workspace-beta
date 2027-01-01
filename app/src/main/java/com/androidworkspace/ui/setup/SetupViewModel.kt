@@ -15,9 +15,6 @@ import com.androidworkspace.runtime.AuthManager
 import com.androidworkspace.runtime.CodexAuthManager
 import com.androidworkspace.runtime.CodexInstallManager
 import com.androidworkspace.runtime.CodexInstallState
-import com.androidworkspace.runtime.CopilotAuthManager
-import com.androidworkspace.runtime.CopilotInstallManager
-import com.androidworkspace.runtime.CopilotInstallState
 import com.androidworkspace.runtime.EnvironmentBootstrapper
 import com.androidworkspace.runtime.GlibcSymlinkManager
 import com.androidworkspace.runtime.OpenCodeAuthEntry
@@ -63,21 +60,18 @@ internal data class SetupDiskState(
     val agyaInstalled: Boolean,
     val openCodeInstalled: Boolean,
     val codexInstalled: Boolean,
-    val copilotInstalled: Boolean = false,
     val hasAgyaAuth: Boolean,
     val hasOpenCodeAuth: Boolean,
     val hasCodexAuth: Boolean,
-    val hasCopilotAuth: Boolean = false,
     val authStepSatisfied: Boolean = false
 ) {
     val anyEngineInstalled: Boolean
-        get() = agyaInstalled || openCodeInstalled || codexInstalled || copilotInstalled
+        get() = agyaInstalled || openCodeInstalled || codexInstalled
 
     fun isEngineInstalled(engine: EngineType): Boolean = when (engine) {
         EngineType.AGY -> agyaInstalled
         EngineType.OPENCODE -> openCodeInstalled
         EngineType.CODEX -> codexInstalled
-        EngineType.COPILOT -> copilotInstalled
     }
 
     fun isSelectedEngineInstalled(): Boolean = isEngineInstalled(selectedEngine)
@@ -86,7 +80,6 @@ internal data class SetupDiskState(
         EngineType.AGY -> hasAgyaAuth
         EngineType.OPENCODE -> hasOpenCodeAuth
         EngineType.CODEX -> hasCodexAuth
-        EngineType.COPILOT -> hasCopilotAuth
     }
 }
 
@@ -113,7 +106,6 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
             if (state.isSelectedEngineInstalled()) return state.selectedEngine
             return when {
                 state.codexInstalled -> EngineType.CODEX
-                state.copilotInstalled -> EngineType.COPILOT
                 state.openCodeInstalled -> EngineType.OPENCODE
                 state.agyaInstalled -> EngineType.AGY
                 else -> null
@@ -131,8 +123,6 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
     private val openCodeAuthManager = OpenCodeAuthManager(application)
     private val codexInstallManager = CodexInstallManager.getInstance(application)
     private val codexAuthManager = CodexAuthManager(application)
-    private val copilotInstallManager = CopilotInstallManager.getInstance(application)
-    private val copilotAuthManager = CopilotAuthManager(application)
     private val logger = ChatLogger.getInstance(application)
     private val homeDir = File(application.filesDir, "home")
 
@@ -146,7 +136,6 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
     val selectedEngine: StateFlow<EngineType> = appSettings.selectedEngine
     val openCodeInstallState: StateFlow<OpenCodeInstallState> = openCodeInstallManager.installState
     val codexInstallState: StateFlow<CodexInstallState> = codexInstallManager.installState
-    val copilotInstallState: StateFlow<CopilotInstallState> = copilotInstallManager.installState
 
     private val _isAgyaInstalled = MutableStateFlow(false)
     val isAgyaInstalled: StateFlow<Boolean> = _isAgyaInstalled.asStateFlow()
@@ -156,9 +145,6 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _codexAuthPreview = MutableStateFlow<String?>(null)
     val codexAuthPreview: StateFlow<String?> = _codexAuthPreview.asStateFlow()
-
-    private val _copilotAuthPreview = MutableStateFlow<String?>(null)
-    val copilotAuthPreview: StateFlow<String?> = _copilotAuthPreview.asStateFlow()
 
     val isCheckingEngine: StateFlow<Boolean> = engineUpdateManager.isChecking
     val isDownloadingEngine: StateFlow<Boolean> = combine(
@@ -183,7 +169,6 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
     private val isStartingAuthSession = AtomicBoolean(false)
     private val isInstallingOpenCode = AtomicBoolean(false)
     private val isInstallingCodex = AtomicBoolean(false)
-    private val isInstallingCopilot = AtomicBoolean(false)
     private val stageSyncMutex = Mutex()
 
     @Volatile
@@ -191,9 +176,6 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
 
     @Volatile
     private var codexBrowserAuthBaselineMtime: Long = 0L
-
-    @Volatile
-    private var copilotBrowserAuthBaselineMtime: Long = 0L
 
     @Volatile
     private var openCodeBrowserAuthBaselineMtime: Long = 0L
@@ -215,7 +197,7 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
         _currentStage.value = initialStage
         logger.logProcess(
             "SETUP_INIT",
-            "SetupViewModel initialized. Stage: $initialStage, Alpine: ${disk.alpineInstalled}, Engine: ${disk.selectedEngine}, Agya: ${disk.agyaInstalled}, OpenCode: ${disk.openCodeInstalled}, Codex: ${disk.codexInstalled}, Copilot: ${disk.copilotInstalled}"
+            "SetupViewModel initialized. Stage: $initialStage, Alpine: ${disk.alpineInstalled}, Engine: ${disk.selectedEngine}, Agya: ${disk.agyaInstalled}, OpenCode: ${disk.openCodeInstalled}, Codex: ${disk.codexInstalled}"
         )
         onStageEntered(initialStage)
     }
@@ -227,13 +209,10 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
         }
         openCodeInstallManager.refreshStatus()
         codexInstallManager.refreshStatus()
-        copilotInstallManager.refreshStatus()
         val ocEntries = openCodeAuthManager.listEntries()
         val codexPreview = codexAuthManager.getMaskedPreview()
-        val copilotPreview = copilotAuthManager.getMaskedPreview()
         _openCodeAuthEntries.value = ocEntries
         _codexAuthPreview.value = codexPreview
-        _copilotAuthPreview.value = copilotPreview
 
         SetupDiskState(
             setupCompleted = appSettings.setupCompleted.value,
@@ -243,11 +222,9 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
             agyaInstalled = glibcManager.isEngineInstalled(),
             openCodeInstalled = openCodeInstallManager.isInstalled(),
             codexInstalled = codexInstallManager.isInstalled(),
-            copilotInstalled = copilotInstallManager.isInstalled(),
             hasAgyaAuth = authManager.hasSavedCredentials(homeDir),
             hasOpenCodeAuth = ocEntries.isNotEmpty(),
             hasCodexAuth = codexAuthManager.hasCredentials(),
-            hasCopilotAuth = copilotAuthManager.hasCredentials(),
             authStepSatisfied = authStepSatisfied
         )
     }
@@ -275,7 +252,7 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 startCredentialMonitor()
             }
-            EngineType.CODEX, EngineType.OPENCODE, EngineType.COPILOT -> {
+            EngineType.CODEX, EngineType.OPENCODE -> {
                 ptyAuthManager.terminate()
                 refreshExternalAuthStatus()
             }
@@ -324,7 +301,6 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             _openCodeAuthEntries.value = openCodeAuthManager.listEntries()
             _codexAuthPreview.value = codexAuthManager.getMaskedPreview()
-            _copilotAuthPreview.value = copilotAuthManager.getMaskedPreview()
         }
     }
 
@@ -398,7 +374,6 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
                 EngineType.AGY -> installAgyaInternal()
                 EngineType.OPENCODE -> installOpenCodeInternal()
                 EngineType.CODEX -> installCodexInternal()
-                EngineType.COPILOT -> installCopilotInternal()
             }
             if (installSuccess && autoAdvance && _currentStage.value == SetupStage.ENGINE_SELECT) {
                 continueFromEngineSelect()
@@ -462,25 +437,6 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
             return false
         } finally {
             isInstallingCodex.set(false)
-        }
-    }
-
-    private suspend fun installCopilotInternal(): Boolean {
-        if (!isInstallingCopilot.compareAndSet(false, true)) return false
-        try {
-            logger.logProcess("SETUP_ENGINE", "Starting GitHub Copilot CLI download...")
-            val res = copilotInstallManager.install()
-            if (res.isSuccess) {
-                appSettings.setAlpineInstalled(true)
-                appSettings.setUseAlpineEnvironment(true)
-                logger.logProcess("SETUP_ENGINE", "GitHub Copilot CLI installed.")
-                return true
-            }
-            val err = res.exceptionOrNull()
-            logger.logError("SETUP_ENGINE", "GitHub Copilot install failed: ${err?.message}", err)
-            return false
-        } finally {
-            isInstallingCopilot.set(false)
         }
     }
 
@@ -555,16 +511,6 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
                             false
                         }
                     }
-                    EngineType.COPILOT -> {
-                        val mtime = copilotAuthManager.getAuthSnapshotTimestamp()
-                        val hasCreds = copilotAuthManager.hasCredentials()
-                        if (hasCreds && mtime > copilotBrowserAuthBaselineMtime) {
-                            _copilotAuthPreview.value = copilotAuthManager.getMaskedPreview()
-                            true
-                        } else {
-                            false
-                        }
-                    }
                     EngineType.OPENCODE -> {
                         val file = openCodeAuthManager.getAuthFile()
                         val mtime = if (file.exists()) file.lastModified() else 0L
@@ -591,15 +537,6 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
     fun prepareCodexBrowserSignIn() {
         val file = codexAuthManager.getAuthFile()
         codexBrowserAuthBaselineMtime = if (file.exists()) file.lastModified() else 0L
-        startCredentialMonitor()
-    }
-
-    fun prepareCopilotBrowserSignIn() {
-        copilotBrowserAuthBaselineMtime = copilotAuthManager.getAuthSnapshotTimestamp()
-        logger.logCopilot(
-            "Setup: Preparing Copilot browser sign-in",
-            "baselineMtime=$copilotBrowserAuthBaselineMtime, ${copilotAuthManager.describeAuthStateForLog()}"
-        )
         startCredentialMonitor()
     }
 
@@ -635,48 +572,6 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
             val res = withContext(Dispatchers.IO) { codexAuthManager.clearAuth() }
             if (res.isSuccess) {
                 _codexAuthPreview.value = null
-            }
-            onResult(res)
-        }
-    }
-
-    fun saveCopilotToken(token: String, onResult: (Result<Unit>) -> Unit) {
-        viewModelScope.launch {
-            logger.logCopilot("Setup: Saving & verifying Copilot PAT token")
-            val res = withContext(Dispatchers.IO) {
-                val saveRes = copilotAuthManager.saveToken(token)
-                if (saveRes.isFailure) return@withContext saveRes
-                val verifyRes = copilotAuthManager.verifySavedCredentials()
-                if (verifyRes.isFailure) {
-                    logger.logCopilot(
-                        "Setup: Copilot verification failed; rolling back saved token",
-                        verifyRes.exceptionOrNull()?.message,
-                        com.androidworkspace.service.LogLevel.WARN
-                    )
-                    copilotAuthManager.clearAuth()
-                    return@withContext verifyRes
-                }
-                Result.success(Unit)
-            }
-            val preview = withContext(Dispatchers.IO) { copilotAuthManager.getMaskedPreview() }
-            _copilotAuthPreview.value = preview
-            logger.logCopilot(
-                if (res.isSuccess) "Setup: Copilot token verified & saved" else "Setup: Copilot token flow failed",
-                "preview=${preview ?: "none"}, error=${res.exceptionOrNull()?.message ?: "none"}",
-                if (res.isSuccess) com.androidworkspace.service.LogLevel.INFO else com.androidworkspace.service.LogLevel.ERROR
-            )
-            if (res.isSuccess) {
-                advanceAfterAuthSuccess()
-            }
-            onResult(res)
-        }
-    }
-
-    fun clearCopilotAuth(onResult: (Result<Unit>) -> Unit) {
-        viewModelScope.launch {
-            val res = withContext(Dispatchers.IO) { copilotAuthManager.clearAuth() }
-            if (res.isSuccess) {
-                _copilotAuthPreview.value = null
             }
             onResult(res)
         }

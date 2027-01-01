@@ -89,8 +89,7 @@ object PortableEcosystemBridge {
         val targetDirs = listOf(
             File(alpineDir, "root/.agents"),
             File(alpineDir, "root/.codex"),
-            File(alpineDir, "root/.config/opencode"),
-            File(alpineDir, "root/.copilot")
+            File(alpineDir, "root/.config/opencode")
         )
 
         val userContent = sourceFile?.let { runCatching { it.readText(Charsets.UTF_8) }.getOrNull() }

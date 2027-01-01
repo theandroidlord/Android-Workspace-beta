@@ -24,7 +24,6 @@ import com.androidworkspace.ui.theme.LocalIsDarkTheme
  * - Antigravity ([EngineType.AGY]): Colorful arched "A" mark (light/dark adaptive asset)
  * - OpenCode ([EngineType.OPENCODE]): Geometric nested-square OpenCode brand mark
  * - Codex ([EngineType.CODEX]): OpenAI Codex geometric rosette mark
- * - GitHub Copilot ([EngineType.COPILOT]): GitHub Copilot visor emblem
  */
 @Composable
 fun EngineLogo(
@@ -81,24 +80,6 @@ fun EngineLogo(
                     contentDescription = contentDescription,
                     tint = if (isDark) Color(0xFF34D399) else Color.White,
                     modifier = Modifier.size(size * 0.64f)
-                )
-            }
-        }
-
-        EngineType.COPILOT -> {
-            val containerBg = if (isDark) Color(0xFF1F2328) else Color(0xFF24292F)
-            Box(
-                modifier = modifier
-                    .size(size)
-                    .clip(RoundedCornerShape(cornerRadius))
-                    .background(containerBg),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    painter = painterResource(id = R.drawable.ic_engine_copilot),
-                    contentDescription = contentDescription,
-                    tint = Color(0xFFE6EDF3),
-                    modifier = Modifier.size(size * 0.66f)
                 )
             }
         }

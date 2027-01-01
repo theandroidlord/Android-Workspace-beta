@@ -18,11 +18,9 @@ class SetupStageTest {
         agyaInstalled: Boolean = false,
         openCodeInstalled: Boolean = false,
         codexInstalled: Boolean = false,
-        copilotInstalled: Boolean = false,
         hasAgyaAuth: Boolean = false,
         hasOpenCodeAuth: Boolean = false,
         hasCodexAuth: Boolean = false,
-        hasCopilotAuth: Boolean = false,
         authStepSatisfied: Boolean = false
     ) = SetupDiskState(
         setupCompleted = setupCompleted,
@@ -32,11 +30,9 @@ class SetupStageTest {
         agyaInstalled = agyaInstalled,
         openCodeInstalled = openCodeInstalled,
         codexInstalled = codexInstalled,
-        copilotInstalled = copilotInstalled,
         hasAgyaAuth = hasAgyaAuth,
         hasOpenCodeAuth = hasOpenCodeAuth,
         hasCodexAuth = hasCodexAuth,
-        hasCopilotAuth = hasCopilotAuth,
         authStepSatisfied = authStepSatisfied
     )
 
@@ -121,39 +117,6 @@ class SetupStageTest {
     }
 
     @Test
-    fun testCopilotSelectedAndInstalledMovesToAuthThenBatteryAndCompleted() {
-        val authStage = SetupViewModel.resolveStage(
-            baseState(
-                alpineInstalled = true,
-                selectedEngine = EngineType.COPILOT,
-                copilotInstalled = true
-            )
-        )
-        assertEquals(SetupStage.AUTH_LOGIN, authStage)
-
-        val batteryStage = SetupViewModel.resolveStage(
-            baseState(
-                alpineInstalled = true,
-                selectedEngine = EngineType.COPILOT,
-                copilotInstalled = true,
-                hasCopilotAuth = true
-            )
-        )
-        assertEquals(SetupStage.BATTERY_OPTIMIZATION, batteryStage)
-
-        val completedStage = SetupViewModel.resolveStage(
-            baseState(
-                setupCompleted = true,
-                alpineInstalled = true,
-                selectedEngine = EngineType.COPILOT,
-                copilotInstalled = true,
-                hasCopilotAuth = true
-            )
-        )
-        assertEquals(SetupStage.COMPLETED, completedStage)
-    }
-
-    @Test
     fun testOpenCodeFreeModeSatisfiedAdvancesToBattery() {
         val stage = SetupViewModel.resolveStage(
             baseState(
@@ -188,12 +151,6 @@ class SetupStageTest {
             EngineType.CODEX,
             SetupViewModel.resolveFallbackInstalledEngine(
                 baseState(selectedEngine = EngineType.AGY, codexInstalled = true)
-            )
-        )
-        assertEquals(
-            EngineType.COPILOT,
-            SetupViewModel.resolveFallbackInstalledEngine(
-                baseState(selectedEngine = EngineType.AGY, copilotInstalled = true)
             )
         )
         assertEquals(
